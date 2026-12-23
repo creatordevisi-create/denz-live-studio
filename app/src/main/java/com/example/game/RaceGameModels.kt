@@ -88,13 +88,13 @@ data class RaceParticipant(
     val isStunned: Boolean get() = stunRemainingSeconds > 0.05f
     val isFinished: Boolean get() = finishOrder != null || progress >= 1f
     val isJogging: Boolean get() = !isStunned && !isFinished && jogCooldownSeconds > 0.05f
-    val isMoving: Boolean get() = !isStunned && !isFinished && (currentSpeed > 0.002f || isBoosted || isJogging)
+    val isMoving: Boolean get() = !isStunned && !isFinished && (currentSpeed > 0.00025f || isBoosted || isJogging)
     val strideIntensity: Float
         get() = when {
             isStunned || isFinished -> 0f
             isBoosted -> maxOf(1.25f, tapIntensity)
-            currentSpeed > 0.002f -> tapIntensity.coerceIn(0.45f, 1.5f)
-            isJogging -> (jogCooldownSeconds / 4.0f).coerceIn(0.18f, 0.45f)
+            currentSpeed > 0.00025f -> tapIntensity.coerceIn(0.50f, 1.5f)
+            isJogging -> (jogCooldownSeconds / 4.0f).coerceIn(0.28f, 0.52f)
             else -> 0f
         }
 }

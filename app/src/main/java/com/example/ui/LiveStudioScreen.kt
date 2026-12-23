@@ -409,10 +409,11 @@ fun LiveStudioScreen(
                     }
 
                     if (raceGameState.isGameModeVisible) {
-                        // MODE BALAP LARI LIVE (LANDSCAPE FULLSCREEN)
+                        // MODE BALAP LARI LIVE (LANDSCAPE FULLSCREEN - latar rumput stadion penuh)
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .background(Color(0xFF1E4822))
                                 .statusBarsPadding()
                                 .navigationBarsPadding()
                                 .displayCutoutPadding()

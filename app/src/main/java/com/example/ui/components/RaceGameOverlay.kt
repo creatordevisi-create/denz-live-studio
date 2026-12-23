@@ -204,6 +204,14 @@ fun RaceGameOverlay(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF285D29),
+                        Color(0xFF1E4921)
+                    )
+                )
+            )
             .graphicsLayer {
                 translationX = shakeAnim.value * 14f
                 translationY = shakeAnim.value * 8f
@@ -1221,9 +1229,9 @@ private fun RaceTrackStadiumBoard(
                     val activeRunner = runningNow && (r.isMoving || r.isBoosted || r.isStunned || r.strideIntensity > 0.05f)
                     if (activeRunner) {
                         val angularSpeed = when {
-                            r.isStunned -> 8.0f
-                            r.isBoosted -> 24f + (r.boostMultiplier.coerceAtMost(4f) * 2.2f)
-                            else -> 6.5f + r.strideIntensity.coerceIn(0f, 1.6f) * 14f
+                            r.isStunned -> 8.5f
+                            r.isBoosted -> 25f + (r.boostMultiplier.coerceAtMost(4f) * 2.5f)
+                            else -> 8.5f + r.strideIntensity.coerceIn(0f, 1.6f) * 15f
                         }
                         phase += angularSpeed * dtSec
                         anyAnimating = true
@@ -1304,12 +1312,14 @@ private fun RaceTrackStadiumBoard(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        // Area stadion oval 100% transparan di luar & di dalam lintasan agar preview kamera tetap jelas
+        // Area stadion oval ditutup penuh rumput hijau stadion berpola garis (stripes) agar kotak kamera belakang tidak menembus
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .clipToBounds()
+                .clip(RoundedCornerShape(14.dp))
+                .background(GrassBottom)
+                .border(1.5.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
                 .pointerInput(Unit) {
                     detectTapGestures {
                         onTapTrackLeader()
@@ -1356,12 +1366,67 @@ private fun RaceTrackStadiumBoard(
                 return computeOvalTrackPoint(lapFrac, cx, cy, rx, ry)
             }
 
-            // 1. Gambar cincin lintasan atletik oval 6 jalur (PathFillType.EvenOdd -> tengah & luar TRANSPARAN)
+            // 1. Gambar rumput hijau stadion berpola garis (stripes) penuh + cincin lintasan atletik oval 6 jalur
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val canvasW = size.width
+                val canvasH = size.height
                 val outerRectLeft = cx - outerRx
                 val outerRectTop = cy - outerRy
                 val innerRectLeft = cx - innerRx
                 val innerRectTop = cy - innerRy
+
+                // Latar rumput hijau stadion penuh berpola garis vertikal (mowed turf stripes)
+                val turfLight = Color(0xFF5BB948)
+                val turfDark = Color(0xFF479F37)
+                drawRect(color = turfDark)
+                val stripeCount = 16
+                val stripeW = canvasW / stripeCount.toFloat()
+                for (s in 0 until stripeCount) {
+                    if (s % 2 == 0) {
+                        drawRect(
+                            color = turfLight,
+                            topLeft = Offset(s * stripeW, 0f),
+                            size = Size(stripeW + 0.5f, canvasH)
+                        )
+                    }
+                }
+                // Efek pencahayaan stadion halus dari atas ke bawah
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.08f),
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.12f)
+                        )
+                    )
+                )
+
+                // Garis kapur putih tepi lapangan & penanda lapangan tengah (infield)
+                val fieldMargin = 6.dp.toPx()
+                drawRect(
+                    color = Color.White.copy(alpha = 0.24f),
+                    topLeft = Offset(fieldMargin, fieldMargin),
+                    size = Size(
+                        (canvasW - fieldMargin * 2f).coerceAtLeast(10f),
+                        (canvasH - fieldMargin * 2f).coerceAtLeast(10f)
+                    ),
+                    style = Stroke(width = 1.4.dp.toPx())
+                )
+                drawLine(
+                    color = Color.White.copy(alpha = 0.22f),
+                    start = Offset(cx, cy - innerRy + 4.dp.toPx()),
+                    end = Offset(cx, cy + innerRy - 4.dp.toPx()),
+                    strokeWidth = 1.4.dp.toPx()
+                )
+                val centerCircleR = minOf(innerRx, innerRy) * 0.36f
+                if (centerCircleR > 8f) {
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.22f),
+                        radius = centerCircleR,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 1.4.dp.toPx())
+                    )
+                }
 
                 trackRingPath.reset()
                 trackRingPath.addOval(
@@ -1384,26 +1449,26 @@ private fun RaceTrackStadiumBoard(
                 // Bayangan lembut tepat di bawah cincin lintasan
                 drawPath(
                     path = trackRingPath,
-                    color = Color.Black.copy(alpha = 0.24f),
+                    color = Color.Black.copy(alpha = 0.28f),
                     style = Stroke(width = 6.dp.toPx())
                 )
 
-                // Permukaan lintasan tanah liat / tartan oranye-merah semi-transparan
+                // Permukaan lintasan tanah liat / tartan oranye-merah solid (100% opaque)
                 drawPath(
                     path = trackRingPath,
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            TrackClayTop.copy(alpha = 0.62f),
-                            TrackClayBottom.copy(alpha = 0.68f)
+                            TrackClayTop,
+                            TrackClayBottom
                         ),
                         startY = outerRectTop,
                         endY = cy + outerRy
                     )
                 )
 
-                // Tepi rumput tipis hanya di bibir dalam lintasan (area tengah tetap 100% transparan!)
+                // Tepi rumput hijau cerah di bibir dalam lintasan
                 drawOval(
-                    color = GrassTop.copy(alpha = 0.72f),
+                    color = GrassTop,
                     topLeft = Offset(innerRectLeft + 2.dp.toPx(), innerRectTop + 2.dp.toPx()),
                     size = Size((innerRx - 2.dp.toPx()) * 2f, (innerRy - 2.dp.toPx()) * 2f),
                     style = Stroke(width = 3.5.dp.toPx())
@@ -1423,16 +1488,27 @@ private fun RaceTrackStadiumBoard(
                     )
                 }
 
-                // Penanda sektor tiap 1/4 putaran (100m, 200m, 300m)
+                // Penanda sektor tiap 1/8 (50m) & garis tegas tiap 1/4 putaran (100m, 200m, 300m)
+                val minorFracs = floatArrayOf(0.125f, 0.375f, 0.625f, 0.875f)
+                for (mf in minorFracs) {
+                    val pIn = computeOvalTrackPoint(mf, cx, cy, innerRx, innerRy)
+                    val pOut = computeOvalTrackPoint(mf, cx, cy, outerRx, outerRy)
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.28f),
+                        start = Offset(pIn.x, pIn.y),
+                        end = Offset(pOut.x, pOut.y),
+                        strokeWidth = 1.0.dp.toPx()
+                    )
+                }
                 val sectorFracs = floatArrayOf(0.25f, 0.50f, 0.75f)
                 for (sf in sectorFracs) {
                     val pIn = computeOvalTrackPoint(sf, cx, cy, innerRx, innerRy)
                     val pOut = computeOvalTrackPoint(sf, cx, cy, outerRx, outerRy)
                     drawLine(
-                        color = Color.White.copy(alpha = 0.48f),
+                        color = Color.White.copy(alpha = 0.58f),
                         start = Offset(pIn.x, pIn.y),
                         end = Offset(pOut.x, pOut.y),
-                        strokeWidth = 1.6.dp.toPx()
+                        strokeWidth = 1.8.dp.toPx()
                     )
                 }
 
@@ -1469,7 +1545,8 @@ private fun RaceTrackStadiumBoard(
                 )
             }
 
-            // Label kecil START / FINISH tepat di bawah garis papan catur
+            val metersPerLap = (RACE_TRACK_METERS / safeLaps).coerceAtLeast(100)
+            // Label kecil START / FINISH + jarak per lap tepat di bawah garis papan catur
             Surface(
                 shape = RoundedCornerShape(6.dp),
                 color = Color(0xFF131A20).copy(alpha = 0.86f),
@@ -1477,21 +1554,62 @@ private fun RaceTrackStadiumBoard(
                 modifier = Modifier
                     .offset {
                         IntOffset(
-                            x = (cx - 42.dp.toPx()).roundToInt(),
+                            x = (cx - 56.dp.toPx()).roundToInt(),
                             y = (cy + outerRy + 3.dp.toPx()).coerceAtMost(trackHeightPx - 20.dp.toPx()).roundToInt()
                         )
                     }
-                    .width(84.dp)
+                    .width(112.dp)
             ) {
                 Text(
-                    text = stringResource(R.string.race_start_marker),
-                    fontSize = 7.5.sp,
+                    text = "${stringResource(R.string.race_start_marker)} • ${metersPerLap}m",
+                    fontSize = 7.2.sp,
                     fontWeight = FontWeight.Black,
                     color = GiftGold,
                     maxLines = 1,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.5.dp)
                 )
+            }
+
+            // Label jarak sektor di tepi luar lintasan oval (100m, 200m, 300m untuk lap 400m)
+            val sectorLabels = listOf(0.25f, 0.50f, 0.75f)
+            sectorLabels.forEach { sf ->
+                val markerMeters = (metersPerLap * sf).roundToInt()
+                val labelPt = computeOvalTrackPoint(sf, cx, cy, outerRx, outerRy)
+                val badgeW = 34.dp
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xFF131A20).copy(alpha = 0.76f),
+                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .offset {
+                            val halfW = (badgeW / 2).toPx()
+                            val xShift = when {
+                                sf == 0.25f -> 4.dp.toPx()
+                                sf == 0.75f -> -badgeW.toPx() - 4.dp.toPx()
+                                else -> -halfW
+                            }
+                            val yShift = when {
+                                sf == 0.50f -> -18.dp.toPx()
+                                else -> -8.dp.toPx()
+                            }
+                            IntOffset(
+                                x = (labelPt.x + xShift).coerceIn(2f, (totalWidthPx - badgeW.toPx() - 2f).coerceAtLeast(2f)).roundToInt(),
+                                y = (labelPt.y + yShift).coerceIn(2f, (trackHeightPx - 18.dp.toPx()).coerceAtLeast(2f)).roundToInt()
+                            )
+                        }
+                        .width(badgeW)
+                ) {
+                    Text(
+                        text = "${markerMeters}m",
+                        fontSize = 7.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
+                    )
+                }
             }
 
             // Label mini putaran aktif di tepi atas bagian dalam lintasan (tengah lapangan tetap kosong & transparan!)
@@ -1503,18 +1621,19 @@ private fun RaceTrackStadiumBoard(
                     modifier = Modifier
                         .offset {
                             IntOffset(
-                                x = (cx - 44.dp.toPx()).roundToInt(),
+                                x = (cx - 58.dp.toPx()).roundToInt(),
                                 y = (cy - innerRy + 5.dp.toPx()).coerceAtLeast(4f).roundToInt()
                             )
                         }
-                        .width(88.dp)
+                        .width(116.dp)
                 ) {
                     Text(
-                        text = stringResource(R.string.race_lap_badge, leaderLap, safeLaps),
-                        fontSize = 9.sp,
+                        text = "${stringResource(R.string.race_lap_badge, leaderLap, safeLaps)} • ${RACE_TRACK_METERS}m",
+                        fontSize = 8.5.sp,
                         fontWeight = FontWeight.Black,
                         color = GiftGold,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        maxLines = 1,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }

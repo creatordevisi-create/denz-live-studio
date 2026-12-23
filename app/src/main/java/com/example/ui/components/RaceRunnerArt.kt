@@ -188,9 +188,9 @@ internal fun DrawScope.drawCartoonRunnerSprite(
     val strideSin = sin(effectivePhase)
     val strideCos = cos(effectivePhase)
     // Gerakan naik-turun halus (vertical bobbing) + sedikit dorongan maju setiap langkah kaki
-    val bob = if (isVisiblyRunning) -abs(strideSin) * (h * 0.145f * amp) else 0f
-    val lungeX = if (isVisiblyRunning) cos(effectivePhase * 2f) * (w * 0.022f * amp) else 0f
-    val swing = if (isVisiblyRunning) strideSin * amp.coerceAtLeast(0.55f) else 0.08f
+    val bob = if (isVisiblyRunning) -abs(strideSin) * (h * 0.165f * amp) else 0f
+    val lungeX = if (isVisiblyRunning) cos(effectivePhase * 2f) * (w * 0.026f * amp) else 0f
+    val swing = if (isVisiblyRunning) strideSin * amp.coerceAtLeast(0.60f) else 0.08f
 
     val spriteCenterX = left + w * 0.50f
     val cx = left + w * 0.54f + lungeX
@@ -216,13 +216,15 @@ internal fun DrawScope.drawCartoonRunnerSprite(
 
     // Mode padat (120+ pelari non-Top-10): super ringan 60fps dengan ayunan kaki/lengan besar & debu
     if (compactMode && !isBoosted && !isStunned) {
-        if (isVisiblyRunning && activePower >= 0.30f) {
-            val dustCycle = ((effectivePhase / PI.toFloat()) % 1f + 1f) % 1f
-            drawCircle(
-                color = Color(0xFFFFF3E0).copy(alpha = (1f - dustCycle) * 0.45f),
-                radius = h * (0.045f + dustCycle * 0.055f),
-                center = Offset(cx - w * (0.18f + dustCycle * 0.34f), baseFootY - h * (0.04f + dustCycle * 0.08f))
-            )
+        if (isVisiblyRunning && activePower >= 0.22f) {
+            for (p in 0..1) {
+                val dustCycle = (((effectivePhase / PI.toFloat()) + p * 0.5f) % 1f + 1f) % 1f
+                drawCircle(
+                    color = Color(0xFFFFFBE6).copy(alpha = (1f - dustCycle) * 0.65f),
+                    radius = h * (0.052f + dustCycle * 0.062f),
+                    center = Offset(cx - w * (0.18f + dustCycle * 0.40f), baseFootY - h * (0.04f + dustCycle * 0.09f))
+                )
+            }
         }
         val leanDeg = if (activePower >= 0.45f) 16f else if (isVisiblyRunning) 8f else 0f
         rotate(degrees = leanDeg, pivot = Offset(cx, hipY)) {
@@ -309,16 +311,16 @@ internal fun DrawScope.drawCartoonRunnerSprite(
     // Kemiringan badan ke depan (forward lean) meningkat otomatis saat ngebut / boost
     val tiltAngle = when {
         isStunned -> -72f + sin(effectivePhase * 2.4f) * 6f
-        isBoosted -> 25f + sin(effectivePhase * 2f) * 2.5f
-        activePower >= 0.45f -> 15f + (activePower * 5.0f)
-        isVisiblyRunning -> 8f
+        isBoosted -> 27f + sin(effectivePhase * 2f) * 2.8f
+        activePower >= 0.45f -> 17f + (activePower * 5.0f)
+        isVisiblyRunning -> 10f
         else -> 0f
     }
     val pivot = if (isStunned) Offset(cx - w * 0.06f + stunnedShakeX, hipY + h * 0.12f) else Offset(cx, hipY)
 
     // Sudut ayunan trigonometri lengan & kaki (berlawanan fase agar terlihat atletik & hidup)
-    val maxHipRad = if (isVisiblyRunning) (0.94f * amp).coerceIn(0.32f, 1.08f) else 0.10f
-    val maxArmRad = if (isVisiblyRunning) (1.06f * amp).coerceIn(0.36f, 1.22f) else 0.14f
+    val maxHipRad = if (isVisiblyRunning) (1.02f * amp).coerceIn(0.42f, 1.16f) else 0.10f
+    val maxArmRad = if (isVisiblyRunning) (1.14f * amp).coerceIn(0.48f, 1.30f) else 0.14f
     val thighLen = h * 0.175f
     val shinLen = h * 0.165f
     val upperArmLen = h * 0.125f
@@ -761,20 +763,20 @@ private fun DrawScope.drawRunningDustAndSpeedLines(
     phase: Float,
     intensity: Float
 ) {
-    val norm = ((intensity - 0.10f) / 1.0f).coerceIn(0.28f, 1.15f)
+    val norm = ((intensity + 0.14f) / 1.0f).coerceIn(0.45f, 1.25f)
     // 4 kepulan debu halus mengembang di belakang sepatu mengikuti ritme langkah
-    val puffCount = if (intensity >= 0.65f) 4 else 3
+    val puffCount = if (intensity >= 0.50f) 4 else 3
     for (p in 0 until puffCount) {
         val cycle = (((phase / PI.toFloat()) + p * (1f / puffCount)) % 1f + 1f) % 1f
-        val alpha = ((1f - cycle) * 0.78f * norm).coerceIn(0f, 0.78f)
-        val dx = cx - w * (0.20f + cycle * 0.56f)
-        val dy = baseFootY - h * (0.04f + cycle * 0.15f) + sin(phase + p * 1.4f) * (h * 0.02f)
-        val radius = h * (0.048f + cycle * 0.075f) * norm.coerceAtMost(1.05f)
+        val alpha = ((1f - cycle) * 0.88f * norm).coerceIn(0f, 0.88f)
+        val dx = cx - w * (0.20f + cycle * 0.58f)
+        val dy = baseFootY - h * (0.04f + cycle * 0.16f) + sin(phase + p * 1.4f) * (h * 0.022f)
+        val radius = h * (0.052f + cycle * 0.082f) * norm.coerceAtMost(1.10f)
         drawCircle(
             color = if (p % 2 == 0) {
-                Color(0xFFFFF8E1).copy(alpha = alpha)
+                Color(0xFFFFFBE6).copy(alpha = alpha)
             } else {
-                Color(0xFFEFEBE9).copy(alpha = alpha * 0.85f)
+                Color(0xFFF5F0E6).copy(alpha = alpha * 0.90f)
             },
             radius = radius,
             center = Offset(dx, dy)
