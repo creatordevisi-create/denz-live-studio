@@ -1,0 +1,705 @@
+package com.example.ui
+
+import android.app.Application
+import android.content.Intent
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.R
+import com.example.audio.IndonesianTtsManager
+import com.example.model.CameraEffect
+import com.example.model.GiftVideoMapping
+import com.example.model.LiveStudioUiState
+import com.example.model.QueuedGiftVideo
+import com.example.model.StreamConnectionState
+import com.example.model.StreamMode
+import com.example.model.TikTokLikeEvent
+import com.example.network.TikTokWebSocketManager
+import com.example.overlay.FloatingOverlayService
+import com.example.stream.LiveStreamManager
+import com.example.stream.ScreenCaptureService
+import com.example.stream.StreamForegroundService
+import com.example.stream.StreamStateBridge
+import com.pedro.library.view.OpenGlView
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+class LiveStudioViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val webSocketManager = TikTokWebSocketManager()
+    private val indonesianTtsManager = IndonesianTtsManager(application.applicationContext)
+
+    private val _uiState = MutableStateFlow(LiveStudioUiState())
+    val uiState: StateFlow<LiveStudioUiState> = _uiState.asStateFlow()
+    val likeEvents: SharedFlow<TikTokLikeEvent> = webSocketManager.likeEvents
+
+    private var giftBannerJob: Job? = null
+    private var joinBannerJob: Job? = null
+    private var liveTimerJob: Job? = null
+
+    private val liveStreamManager = LiveStreamManager(
+        context = application.applicationContext,
+        onConnectionSuccess = {
+            _uiState.update { state ->
+                state.copy(
+                    streamState = StreamConnectionState.LIVE,
+                    config = state.config.copy(isLive = true),
+                    statusMessage = "Terhubung ke server RTMP!"
+                )
+            }
+            startLiveTimer()
+        },
+        onConnectionFailed = { reason ->
+            StreamForegroundService.stop(getApplication())
+            stopLiveTimer()
+            _uiState.update { state ->
+                state.copy(
+                    streamState = StreamConnectionState.ERROR,
+                    config = state.config.copy(isLive = false),
+                    bitrateKbps = 0,
+                    statusMessage = "Gagal stream: $reason"
+                )
+            }
+        },
+        onDisconnect = {
+            StreamForegroundService.stop(getApplication())
+            stopLiveTimer()
+            _uiState.update { state ->
+                state.copy(
+                    streamState = StreamConnectionState.OFFLINE,
+                    config = state.config.copy(isLive = false),
+                    bitrateKbps = 0,
+                    liveElapsedSeconds = 0L
+                )
+            }
+        },
+        onBitrateUpdated = { kbps ->
+            _uiState.update { it.copy(bitrateKbps = kbps) }
+        },
+        onResolutionChanged = { resLabel ->
+            _uiState.update { it.copy(resolutionLabel = resLabel) }
+        }
+    )
+
+    init {
+        viewModelScope.launch {
+            combine(
+                webSocketManager.comments,
+                webSocketManager.status,
+                webSocketManager.viewerCount,
+                webSocketManager.likeCount,
+                webSocketManager.errorMessage
+            ) { comments, wsStatus, viewers, likes, wsError ->
+                WsSnapshot(comments, wsStatus, viewers, likes, wsError)
+            }.collect { (comments, wsStatus, viewers, likes, wsError) ->
+                _uiState.update { state ->
+                    state.copy(
+                        comments = comments,
+                        wsStatus = wsStatus,
+                        viewerCount = viewers,
+                        likeCount = likes,
+                        statusMessage = wsError ?: state.statusMessage
+                    )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            webSocketManager.giftEvents.collect { gift ->
+                giftBannerJob?.cancel()
+                val giftName = gift.giftName ?: "Rose"
+                val mapping = findMappingForGift(giftName)
+                val queuedVideo = QueuedGiftVideo(
+                    giftName = giftName,
+                    username = gift.username,
+                    videoUri = mapping?.videoUri
+                )
+
+                val isGameOverlayActive = _uiState.value.streamMode == StreamMode.GAME_SCREEN &&
+                    (_uiState.value.streamState == StreamConnectionState.LIVE ||
+                        _uiState.value.streamState == StreamConnectionState.CONNECTING)
+
+                if (isGameOverlayActive) {
+                    StreamStateBridge.emitQueuedGiftVideo(queuedVideo)
+                } else {
+                    _uiState.update { state ->
+                        val shouldEnqueue = state.currentGiftVideo != null
+                        state.copy(
+                            activeGiftEvent = gift,
+                            currentGiftVideo = if (shouldEnqueue) state.currentGiftVideo else queuedVideo,
+                            giftVideoQueue = if (shouldEnqueue) state.giftVideoQueue + queuedVideo else state.giftVideoQueue
+                        )
+                    }
+                }
+
+                if (_uiState.value.streamMode == StreamMode.CAMERA &&
+                    _uiState.value.config.isGiftOverlayEnabled
+                ) {
+                    liveStreamManager.showGiftOverlay(
+                        username = gift.username,
+                        giftName = giftName,
+                        durationMs = GIFT_DURATION_MS
+                    )
+                }
+
+                giftBannerJob = launch {
+                    delay(GIFT_DURATION_MS)
+                    _uiState.update { it.copy(activeGiftEvent = null) }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            webSocketManager.joinEvents.collect { joinEvent ->
+                joinBannerJob?.cancel()
+                _uiState.update { it.copy(activeJoinGreeting = joinEvent.username) }
+                if (_uiState.value.isTtsGreetingEnabled) {
+                    indonesianTtsManager.speakGreetingIfAllowed(joinEvent.username)
+                }
+                joinBannerJob = launch {
+                    delay(JOIN_BANNER_DURATION_MS)
+                    _uiState.update { it.copy(activeJoinGreeting = null) }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            StreamStateBridge.screenStreamState.collect { screenState ->
+                if (_uiState.value.streamMode != StreamMode.GAME_SCREEN) return@collect
+                val wasActive = _uiState.value.streamState == StreamConnectionState.LIVE ||
+                    _uiState.value.streamState == StreamConnectionState.CONNECTING
+                when (screenState) {
+                    StreamConnectionState.LIVE -> startLiveTimer()
+                    StreamConnectionState.OFFLINE, StreamConnectionState.ERROR -> {
+                        stopLiveTimer()
+                        FloatingOverlayService.stop(getApplication())
+                        if (wasActive) {
+                            webSocketManager.disconnect()
+                        }
+                    }
+                    StreamConnectionState.CONNECTING -> Unit
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        streamState = screenState,
+                        config = state.config.copy(isLive = screenState == StreamConnectionState.LIVE),
+                        bitrateKbps = if (screenState == StreamConnectionState.LIVE) state.bitrateKbps else 0,
+                        liveElapsedSeconds = if (screenState == StreamConnectionState.OFFLINE ||
+                            screenState == StreamConnectionState.ERROR
+                        ) 0L else state.liveElapsedSeconds
+                    )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            StreamStateBridge.screenBitrateKbps.collect { kbps ->
+                if (_uiState.value.streamMode == StreamMode.GAME_SCREEN) {
+                    _uiState.update { it.copy(bitrateKbps = kbps) }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            StreamStateBridge.screenResolution.collect { res ->
+                if (_uiState.value.streamMode == StreamMode.GAME_SCREEN) {
+                    _uiState.update { it.copy(resolutionLabel = res) }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            StreamStateBridge.screenStatusMessage.collect { msg ->
+                _uiState.update { it.copy(statusMessage = msg) }
+            }
+        }
+
+        viewModelScope.launch {
+            StreamStateBridge.stopGameLiveSignal.collect {
+                stopGameModeLive()
+            }
+        }
+    }
+
+    fun attachOpenGlView(view: OpenGlView) {
+        liveStreamManager.attachOpenGlView(view)
+        val state = _uiState.value
+        val cfg = state.config
+        if (state.activeCameraEffect != CameraEffect.NORMAL) {
+            liveStreamManager.setCameraEffect(state.activeCameraEffect)
+        }
+        if (cfg.isTextOverlayEnabled) {
+            liveStreamManager.setTextOverlay(true, cfg.overlayText)
+        }
+    }
+
+    fun onPermissionsGranted() {
+        if (_uiState.value.streamMode == StreamMode.CAMERA) {
+            liveStreamManager.startPreviewSafe()
+        }
+    }
+
+    fun onHostResume() {
+        if (_uiState.value.streamMode == StreamMode.CAMERA) {
+            liveStreamManager.onHostResume()
+        }
+    }
+
+    fun onHostPause() {
+        if (_uiState.value.streamMode == StreamMode.CAMERA) {
+            liveStreamManager.onHostPause()
+        }
+    }
+
+    fun toggleStreamMode() {
+        val current = _uiState.value
+        if (current.streamState == StreamConnectionState.LIVE ||
+            current.streamState == StreamConnectionState.CONNECTING
+        ) {
+            _uiState.update {
+                it.copy(statusMessage = "Hentikan siaran terlebih dahulu sebelum ganti mode")
+            }
+            return
+        }
+
+        val nextMode = if (current.streamMode == StreamMode.CAMERA) {
+            StreamMode.GAME_SCREEN
+        } else {
+            StreamMode.CAMERA
+        }
+        applyStreamMode(
+            nextMode = nextMode,
+            customStatus = if (nextMode == StreamMode.GAME_SCREEN) {
+                "Mode Game (Share Screen) aktif"
+            } else {
+                "Mode Kamera aktif"
+            }
+        )
+    }
+
+    private fun applyStreamMode(nextMode: StreamMode, customStatus: String? = null) {
+        if (nextMode == StreamMode.GAME_SCREEN) {
+            liveStreamManager.onHostPause()
+            _uiState.update {
+                it.copy(
+                    streamMode = StreamMode.GAME_SCREEN,
+                    resolutionLabel = "1080x1920",
+                    statusMessage = customStatus ?: it.statusMessage
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    streamMode = StreamMode.CAMERA,
+                    statusMessage = customStatus ?: it.statusMessage
+                )
+            }
+            liveStreamManager.startPreviewSafe()
+        }
+    }
+
+    fun validateRtmpConfigOrOpenSettings(): Boolean {
+        val cfg = _uiState.value.config
+        if (cfg.rtmpUrl.isBlank() || cfg.streamKey.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    isSettingsSheetOpen = true,
+                    statusMessage = "Isi RTMP Server URL dan Stream Key terlebih dahulu"
+                )
+            }
+            return false
+        }
+        return true
+    }
+
+    fun startGameModeLive(resultCode: Int, projectionData: Intent) {
+        val cfg = _uiState.value.config
+        val fullUrl = cfg.buildFullRtmpUrl()
+        val app = getApplication<Application>()
+        StreamStateBridge.updateFloatingInteractionEnabled(cfg.isFloatingInteractionEnabled)
+        _uiState.update {
+            it.copy(
+                streamState = StreamConnectionState.CONNECTING,
+                statusMessage = app.getString(R.string.msg_game_mode_active)
+            )
+        }
+        ScreenCaptureService.start(
+            context = app,
+            fullRtmpUrl = fullUrl,
+            resultCode = resultCode,
+            projectionData = projectionData,
+            textOverlayEnabled = cfg.isTextOverlayEnabled,
+            overlayText = cfg.overlayText
+        )
+        FloatingOverlayService.start(app)
+        autoConnectTikTokWebSocket()
+    }
+
+    fun stopGameModeLive() {
+        val app = getApplication<Application>()
+        ScreenCaptureService.stop(app)
+        FloatingOverlayService.stop(app)
+        webSocketManager.disconnect()
+        stopLiveTimer()
+        _uiState.update {
+            it.copy(
+                streamState = StreamConnectionState.OFFLINE,
+                config = it.config.copy(isLive = false),
+                bitrateKbps = 0,
+                liveElapsedSeconds = 0L,
+                statusMessage = "Siaran Game & koneksi TikTok dihentikan"
+            )
+        }
+    }
+
+    fun notifyOverlayPermissionRequired() {
+        val app = getApplication<Application>()
+        _uiState.update {
+            it.copy(statusMessage = app.getString(R.string.msg_overlay_permission_needed))
+        }
+    }
+
+    fun notifyScreenCaptureDenied() {
+        val app = getApplication<Application>()
+        _uiState.update {
+            it.copy(statusMessage = app.getString(R.string.msg_screen_capture_denied))
+        }
+    }
+
+    fun toggleLive() {
+        val current = _uiState.value
+        if (current.streamState == StreamConnectionState.LIVE ||
+            current.streamState == StreamConnectionState.CONNECTING
+        ) {
+            liveStreamManager.stopStream()
+            StreamForegroundService.stop(getApplication())
+            webSocketManager.disconnect()
+            stopLiveTimer()
+            _uiState.update {
+                it.copy(
+                    streamState = StreamConnectionState.OFFLINE,
+                    config = it.config.copy(isLive = false),
+                    bitrateKbps = 0,
+                    liveElapsedSeconds = 0L,
+                    statusMessage = "Siaran dihentikan"
+                )
+            }
+        } else {
+            val fullUrl = current.config.buildFullRtmpUrl()
+            if (current.config.rtmpUrl.isBlank() || current.config.streamKey.isBlank()) {
+                _uiState.update {
+                    it.copy(
+                        isSettingsSheetOpen = true,
+                        statusMessage = "Isi RTMP Server URL dan Stream Key terlebih dahulu"
+                    )
+                }
+                return
+            }
+            _uiState.update {
+                it.copy(
+                    streamState = StreamConnectionState.CONNECTING,
+                    statusMessage = "Menghubungkan ke server RTMP & TikTok…"
+                )
+            }
+            StreamForegroundService.start(getApplication())
+            val started = liveStreamManager.startStream(fullUrl)
+            if (!started) {
+                StreamForegroundService.stop(getApplication())
+                _uiState.update { it.copy(streamState = StreamConnectionState.ERROR) }
+            } else {
+                autoConnectTikTokWebSocket()
+            }
+        }
+    }
+
+    private fun autoConnectTikTokWebSocket() {
+        val cfg = _uiState.value.config
+        if (cfg.wsUrl.isNotBlank()) {
+            webSocketManager.connect(cfg.wsUrl, cfg.tiktokUsername)
+        }
+    }
+
+    fun switchCamera() {
+        if (_uiState.value.streamMode != StreamMode.CAMERA) return
+        val isFront = liveStreamManager.switchCamera()
+        _uiState.update { state ->
+            state.copy(config = state.config.copy(isFrontCamera = isFront))
+        }
+    }
+
+    fun toggleTextOverlay() {
+        val current = _uiState.value.config
+        val nextEnabled = !current.isTextOverlayEnabled
+        liveStreamManager.setTextOverlay(nextEnabled, current.overlayText)
+        _uiState.update { state ->
+            state.copy(
+                config = state.config.copy(isTextOverlayEnabled = nextEnabled),
+                statusMessage = if (nextEnabled) "Overlay teks aktif" else "Overlay teks dimatikan"
+            )
+        }
+    }
+
+    fun toggleGiftOverlay() {
+        val nextEnabled = !_uiState.value.config.isGiftOverlayEnabled
+        if (!nextEnabled) {
+            liveStreamManager.clearGiftOverlay()
+        }
+        _uiState.update { state ->
+            state.copy(
+                config = state.config.copy(isGiftOverlayEnabled = nextEnabled),
+                statusMessage = if (nextEnabled) "Overlay gift di video aktif" else "Overlay gift di video dimatikan"
+            )
+        }
+    }
+
+    fun openCameraEffectsSheet() {
+        _uiState.update { it.copy(isCameraEffectsSheetOpen = true) }
+    }
+
+    fun closeCameraEffectsSheet() {
+        _uiState.update { it.copy(isCameraEffectsSheetOpen = false) }
+    }
+
+    fun selectCameraEffect(effect: CameraEffect) {
+        liveStreamManager.setCameraEffect(effect)
+        val label = when (effect) {
+            CameraEffect.NORMAL -> "Normal (Tanpa efek)"
+            CameraEffect.BEAUTY -> "Beauty"
+            CameraEffect.HORROR_DARK -> "Horor Gelap / Vignette"
+            CameraEffect.SEPIA -> "Sepia"
+            CameraEffect.BLACK_WHITE -> "Black & White"
+            CameraEffect.GLITCH_NOISE -> "Glitch / Noise"
+        }
+        _uiState.update { state ->
+            state.copy(
+                activeCameraEffect = effect,
+                statusMessage = "Efek kamera: $label"
+            )
+        }
+    }
+
+    fun simulateComment() {
+        webSocketManager.simulateComment()
+    }
+
+    fun simulateGift() {
+        webSocketManager.simulateGift()
+    }
+
+    fun simulateGiftRose() {
+        webSocketManager.simulateGiftRose()
+    }
+
+    fun simulateJoin() {
+        webSocketManager.simulateJoin()
+    }
+
+    fun simulateLike() {
+        webSocketManager.simulateLike()
+    }
+
+    fun onGiftVideoFinished() {
+        _uiState.update { state ->
+            val nextVideo = state.giftVideoQueue.firstOrNull()
+            val remaining = if (nextVideo != null) state.giftVideoQueue.drop(1) else emptyList()
+            state.copy(
+                currentGiftVideo = nextVideo,
+                giftVideoQueue = remaining
+            )
+        }
+    }
+
+    fun openGiftMappingSheet() {
+        _uiState.update { it.copy(isGiftMappingSheetOpen = true) }
+    }
+
+    fun closeGiftMappingSheet() {
+        _uiState.update { it.copy(isGiftMappingSheetOpen = false) }
+    }
+
+    fun assignGiftVideo(giftName: String, uri: String?, label: String) {
+        _uiState.update { state ->
+            val updated = state.giftVideoMappings.map { item ->
+                if (item.giftName.equals(giftName, ignoreCase = true)) {
+                    item.copy(videoUri = uri, videoLabel = label)
+                } else {
+                    item
+                }
+            }
+            state.copy(
+                giftVideoMappings = updated,
+                statusMessage = "Video untuk $giftName diperbarui"
+            )
+        }
+    }
+
+    fun addGiftMapping(giftName: String) {
+        val clean = giftName.trim()
+        if (clean.isBlank()) return
+        _uiState.update { state ->
+            val exists = state.giftVideoMappings.any { it.giftName.equals(clean, ignoreCase = true) }
+            if (exists) {
+                state.copy(statusMessage = "$clean sudah ada di daftar")
+            } else {
+                state.copy(
+                    giftVideoMappings = state.giftVideoMappings + GiftVideoMapping(
+                        giftName = clean,
+                        videoUri = null,
+                        videoLabel = "Belum ada file video"
+                    )
+                )
+            }
+        }
+    }
+
+    fun toggleTtsGreeting(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                isTtsGreetingEnabled = enabled,
+                statusMessage = if (enabled) "Auto-greeting suara aktif" else "Auto-greeting suara dimatikan"
+            )
+        }
+    }
+
+    private fun findMappingForGift(giftName: String): GiftVideoMapping? {
+        val mappings = _uiState.value.giftVideoMappings
+        return mappings.firstOrNull { it.giftName.equals(giftName, ignoreCase = true) }
+            ?: if (giftName.equals("Mawar", ignoreCase = true)) {
+                mappings.firstOrNull { it.giftName.equals("Rose", ignoreCase = true) }
+            } else {
+                null
+            }
+    }
+
+    fun openSettings() {
+        _uiState.update { it.copy(isSettingsSheetOpen = true) }
+    }
+
+    fun closeSettings() {
+        _uiState.update { it.copy(isSettingsSheetOpen = false) }
+    }
+
+    fun saveSettings(
+        rtmpUrl: String,
+        streamKey: String,
+        wsUrl: String,
+        tiktokUsername: String,
+        overlayText: String,
+        connectWsNow: Boolean,
+        gameModeEnabled: Boolean,
+        floatingInteractionEnabled: Boolean
+    ) {
+        val cleanText = overlayText.ifBlank { "DenzLiveStudio • LIVE" }
+        val cleanUsername = tiktokUsername.trim()
+        val currentState = _uiState.value
+        val desiredMode = if (gameModeEnabled) StreamMode.GAME_SCREEN else StreamMode.CAMERA
+        val modeChanged = desiredMode != currentState.streamMode
+        val isBroadcastActive = currentState.streamState == StreamConnectionState.LIVE ||
+            currentState.streamState == StreamConnectionState.CONNECTING
+
+        StreamStateBridge.updateFloatingInteractionEnabled(floatingInteractionEnabled)
+
+        _uiState.update { state ->
+            state.copy(
+                config = state.config.copy(
+                    rtmpUrl = rtmpUrl.trim(),
+                    streamKey = streamKey.trim(),
+                    wsUrl = wsUrl.trim(),
+                    tiktokUsername = cleanUsername,
+                    overlayText = cleanText,
+                    isFloatingInteractionEnabled = floatingInteractionEnabled
+                ),
+                isSettingsSheetOpen = false,
+                statusMessage = if (modeChanged && isBroadcastActive) {
+                    "Pengaturan disimpan; hentikan siaran untuk mengganti mode"
+                } else {
+                    "Pengaturan disimpan"
+                }
+            )
+        }
+
+        if (modeChanged && !isBroadcastActive) {
+            applyStreamMode(
+                nextMode = desiredMode,
+                customStatus = if (desiredMode == StreamMode.GAME_SCREEN) {
+                    "Pengaturan disimpan • Mode Game aktif"
+                } else {
+                    "Pengaturan disimpan • Mode Kamera aktif"
+                }
+            )
+        }
+
+        if (_uiState.value.config.isTextOverlayEnabled) {
+            liveStreamManager.setTextOverlay(true, cleanText)
+        }
+        if (connectWsNow && wsUrl.isNotBlank()) {
+            webSocketManager.connect(wsUrl, cleanUsername)
+        }
+    }
+
+    fun connectWebSocket(wsUrl: String, tiktokUsername: String = _uiState.value.config.tiktokUsername) {
+        val cleanUsername = tiktokUsername.trim()
+        _uiState.update { state ->
+            state.copy(
+                config = state.config.copy(
+                    wsUrl = wsUrl.trim(),
+                    tiktokUsername = cleanUsername
+                )
+            )
+        }
+        webSocketManager.connect(wsUrl, cleanUsername)
+    }
+
+    fun disconnectWebSocket() {
+        webSocketManager.disconnect()
+    }
+
+    fun clearStatusMessage() {
+        _uiState.update { it.copy(statusMessage = null) }
+    }
+
+    private fun startLiveTimer() {
+        liveTimerJob?.cancel()
+        liveTimerJob = viewModelScope.launch {
+            while (true) {
+                delay(1000L)
+                _uiState.update { it.copy(liveElapsedSeconds = it.liveElapsedSeconds + 1L) }
+            }
+        }
+    }
+
+    private fun stopLiveTimer() {
+        liveTimerJob?.cancel()
+        liveTimerJob = null
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        stopLiveTimer()
+        giftBannerJob?.cancel()
+        joinBannerJob?.cancel()
+        indonesianTtsManager.shutdown()
+        liveStreamManager.release()
+        webSocketManager.release()
+        StreamForegroundService.stop(getApplication())
+    }
+
+    private data class WsSnapshot(
+        val comments: List<com.example.model.TikTokComment>,
+        val wsStatus: com.example.model.WebSocketStatus,
+        val viewers: Int,
+        val likes: Int,
+        val wsError: String?
+    )
+
+    companion object {
+        private const val GIFT_DURATION_MS = 4000L
+        private const val JOIN_BANNER_DURATION_MS = 3000L
+    }
+}

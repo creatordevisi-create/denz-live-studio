@@ -1,0 +1,6 @@
+{
+  "name": "DenzLiveStudio",
+  "description": "Vertical 9:16 TikTok RTMP live streaming studio with multi-layer OpenGL overlays and real-time WebSocket comments and gift detection.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

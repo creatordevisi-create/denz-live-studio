@@ -1,0 +1,310 @@
+package com.example.network
+
+import com.example.model.TikTokComment
+import com.example.model.TikTokJoinEvent
+import com.example.model.TikTokLikeEvent
+import com.example.model.WebSocketStatus
+import com.example.stream.StreamStateBridge
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+class TikTokWebSocketManager {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private var hasInitializedClient = false
+    private val client: OkHttpClient by lazy {
+        hasInitializedClient = true
+        OkHttpClient.Builder()
+            .pingInterval(20, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
+    private var webSocket: WebSocket? = null
+
+    private val _comments = MutableStateFlow<List<TikTokComment>>(emptyList())
+    val comments: StateFlow<List<TikTokComment>> = _comments.asStateFlow()
+
+    private val _giftEvents = MutableSharedFlow<TikTokComment>(extraBufferCapacity = 16)
+    val giftEvents: SharedFlow<TikTokComment> = _giftEvents.asSharedFlow()
+
+    private val _joinEvents = MutableSharedFlow<TikTokJoinEvent>(extraBufferCapacity = 32)
+    val joinEvents: SharedFlow<TikTokJoinEvent> = _joinEvents.asSharedFlow()
+
+    private val _likeEvents = MutableSharedFlow<TikTokLikeEvent>(extraBufferCapacity = 32)
+    val likeEvents: SharedFlow<TikTokLikeEvent> = _likeEvents.asSharedFlow()
+
+    private val _status = MutableStateFlow(WebSocketStatus.DISCONNECTED)
+    val status: StateFlow<WebSocketStatus> = _status.asStateFlow()
+
+    private val _viewerCount = MutableStateFlow(0)
+    val viewerCount: StateFlow<Int> = _viewerCount.asStateFlow()
+
+    private val _likeCount = MutableStateFlow(0)
+    val likeCount: StateFlow<Int> = _likeCount.asStateFlow()
+
+    private val _errorMessage = MutableStateFlow<String?>(null)
+    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
+
+    private var simIndex = 0
+    private var pendingTikTokUsername: String = ""
+
+    fun connect(wsUrl: String, tiktokUsername: String = "") {
+        val trimmedUrl = wsUrl.trim()
+        if (trimmedUrl.isBlank() || (!trimmedUrl.startsWith("ws://") && !trimmedUrl.startsWith("wss://"))) {
+            _status.value = WebSocketStatus.ERROR
+            _errorMessage.value = "URL WebSocket harus diawali ws:// atau wss://"
+            return
+        }
+
+        disconnect()
+        pendingTikTokUsername = tiktokUsername.trim().removePrefix("@")
+        _status.value = WebSocketStatus.CONNECTING
+        _errorMessage.value = null
+
+        val request = Request.Builder()
+            .url(trimmedUrl)
+            .build()
+
+        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                _status.value = WebSocketStatus.CONNECTED
+                _errorMessage.value = null
+                if (pendingTikTokUsername.isNotBlank()) {
+                    val connectPayload = JSONObject().apply {
+                        put("action", "connect")
+                        put("event", "connect")
+                        put("username", pendingTikTokUsername)
+                    }.toString()
+                    webSocket.send(connectPayload)
+                }
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                handleIncomingJson(text)
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(1000, null)
+                _status.value = WebSocketStatus.DISCONNECTED
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                _status.value = WebSocketStatus.DISCONNECTED
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                _status.value = WebSocketStatus.ERROR
+                _errorMessage.value = t.localizedMessage ?: "Koneksi WebSocket terputus"
+            }
+        })
+    }
+
+    fun disconnect() {
+        webSocket?.close(1000, "Client disconnected")
+        webSocket = null
+        _status.value = WebSocketStatus.DISCONNECTED
+    }
+
+    internal fun handleIncomingJson(rawJson: String) {
+        try {
+            val json = JSONObject(rawJson)
+            val event = json.optString("event", "").lowercase()
+            val user = json.optString("user", "Penonton").ifBlank { "Penonton" }
+            val avatar = json.optString("avatar", buildAvatarUrl(user))
+
+            when (event) {
+                "chat", "comment" -> {
+                    val commentText = json.optString("comment", "").ifBlank {
+                        json.optString("message", "")
+                    }
+                    if (commentText.isNotBlank()) {
+                        appendComment(
+                            TikTokComment(
+                                username = user,
+                                avatarUrl = avatar,
+                                comment = commentText,
+                                isGift = false
+                            )
+                        )
+                    }
+                }
+
+                "gift" -> {
+                    val giftName = json.optString("giftName", "").ifBlank {
+                        json.optString("name", "Rose")
+                    }.ifBlank { "Rose" }
+                    val giftComment = TikTokComment(
+                        username = user,
+                        avatarUrl = avatar,
+                        comment = "mengirim $giftName!",
+                        isGift = true,
+                        giftName = giftName
+                    )
+                    appendComment(giftComment)
+                    StreamStateBridge.emitGift(giftComment)
+                    _giftEvents.tryEmit(giftComment)
+                }
+
+                "join" -> {
+                    val joinEvent = TikTokJoinEvent(username = user)
+                    StreamStateBridge.emitJoin(joinEvent)
+                    _joinEvents.tryEmit(joinEvent)
+                    if (_viewerCount.value == 0) {
+                        _viewerCount.value = 1
+                    } else {
+                        _viewerCount.update { it + 1 }
+                    }
+                }
+
+                "like" -> {
+                    val count = json.optInt("count", 1).coerceAtLeast(1)
+                    val total = json.optInt("totalLikeCount", -1)
+                    if (total >= 0) {
+                        _likeCount.value = total
+                    } else {
+                        _likeCount.update { it + count }
+                    }
+                    val likeEvent = TikTokLikeEvent(username = user, count = count)
+                    StreamStateBridge.emitLike(likeEvent)
+                    _likeEvents.tryEmit(likeEvent)
+                }
+
+                "roomuser", "room_user", "viewer", "viewers", "room" -> {
+                    val count = when {
+                        json.has("viewerCount") -> json.optInt("viewerCount", -1)
+                        json.has("count") -> json.optInt("count", -1)
+                        json.has("viewers") -> json.optInt("viewers", -1)
+                        else -> -1
+                    }
+                    if (count >= 0) {
+                        _viewerCount.value = count
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Abaikan payload non-JSON (misal heartbeat/echo plain text)
+        }
+    }
+
+    fun simulateComment() {
+        val sampleComments = listOf(
+            "denz_creator" to "Kualitas videonya bening banget bang!",
+            "nadia.live" to "Suaranya jernih, lanjut terus 🔥",
+            "rizky_gamers" to "Halo dari Bandung! Semangat live-nya",
+            "salsa_queen" to "Bisa request lagu kak?",
+            "arief.tech" to "Overlay-nya rapi banget mirip OBS!"
+        )
+        val (user, text) = sampleComments[simIndex % sampleComments.size]
+        simIndex++
+        appendComment(
+            TikTokComment(
+                username = user,
+                avatarUrl = buildAvatarUrl(user),
+                comment = text,
+                isGift = false
+            )
+        )
+        if (_viewerCount.value == 0) {
+            _viewerCount.value = 128
+        } else {
+            _viewerCount.update { it + 1 }
+        }
+    }
+
+    fun simulateGift(specificGiftName: String? = null) {
+        val sampleGifts = listOf(
+            "sultan_muda" to "TikTok Universe",
+            "aurel.vip" to "Rose",
+            "bima_pro" to "Galaxy",
+            "caca_luv" to "Donut",
+            "raja_gift" to "Lion"
+        )
+        val (defaultUser, defaultGift) = sampleGifts[simIndex % sampleGifts.size]
+        val user = if (specificGiftName != null) "mawar_lovers_${(simIndex % 9) + 1}" else defaultUser
+        val giftName = specificGiftName ?: defaultGift
+        simIndex++
+        val giftComment = TikTokComment(
+            username = user,
+            avatarUrl = buildAvatarUrl(user),
+            comment = "mengirim $giftName!",
+            isGift = true,
+            giftName = giftName
+        )
+        appendComment(giftComment)
+        StreamStateBridge.emitGift(giftComment)
+        _giftEvents.tryEmit(giftComment)
+        if (_viewerCount.value < 150) {
+            _viewerCount.value = 245
+        }
+    }
+
+    fun simulateGiftRose() {
+        simulateGift("Rose")
+    }
+
+    fun simulateJoin() {
+        val sampleViewers = listOf(
+            "Dian Permata",
+            "Raka Pratama",
+            "Siti Rahma",
+            "Budi Santoso",
+            "Nisa Putri"
+        )
+        val viewerName = sampleViewers[simIndex % sampleViewers.size]
+        simIndex++
+        val joinEvent = TikTokJoinEvent(username = viewerName)
+        StreamStateBridge.emitJoin(joinEvent)
+        _joinEvents.tryEmit(joinEvent)
+        _viewerCount.update { if (it == 0) 101 else it + 1 }
+    }
+
+    fun simulateLike() {
+        val likeEvent = TikTokLikeEvent(username = "fans_${(simIndex % 9) + 1}", count = 5)
+        simIndex++
+        _likeCount.update { it + likeEvent.count }
+        StreamStateBridge.emitLike(likeEvent)
+        _likeEvents.tryEmit(likeEvent)
+    }
+
+    private fun appendComment(item: TikTokComment) {
+        _comments.update { current ->
+            val next = (current + item).takeLast(MAX_COMMENTS)
+            StreamStateBridge.updateComments(next)
+            next
+        }
+    }
+
+    private fun buildAvatarUrl(seed: String): String {
+        return "https://api.dicebear.com/9.x/avataaars/png?seed=${seed.replace(" ", "_")}"
+    }
+
+    fun release() {
+        disconnect()
+        if (hasInitializedClient) {
+            client.dispatcher.executorService.shutdown()
+        }
+    }
+
+    companion object {
+        private const val MAX_COMMENTS = 20
+    }
+}

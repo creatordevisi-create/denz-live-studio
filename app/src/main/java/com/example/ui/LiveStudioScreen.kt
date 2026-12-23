@@ -1,0 +1,1766 @@
+package com.example.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AlternateEmail
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Cameraswitch
+import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.ScreenShare
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import com.example.ui.components.CameraEffectsSheet
+import com.example.ui.components.GiftMappingSheet
+import com.example.ui.components.GiftVideoOverlay
+import com.example.ui.components.JoinGreetingBanner
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.model.CameraEffect
+import com.example.model.LiveStudioUiState
+import com.example.model.StreamConnectionState
+import com.example.model.StreamMode
+import com.example.model.TikTokComment
+import com.example.model.TikTokLikeEvent
+import com.example.model.WebSocketStatus
+import com.example.ui.theme.CommentUsernameGray
+import com.example.ui.theme.ConnectedGreen
+import com.example.ui.theme.ConnectingAmber
+import com.example.ui.theme.GiftAmber
+import com.example.ui.theme.GiftGold
+import com.example.ui.theme.LiveRed
+import com.example.ui.theme.StudioCharcoal
+import com.example.ui.theme.StudioObsidian
+import com.example.ui.theme.StudioOutline
+import com.example.ui.theme.StudioSurfaceElevated
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.TikTokCyan
+import com.example.ui.theme.TikTokRose
+import com.pedro.library.view.OpenGlView
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
+import java.util.Locale
+import java.util.UUID
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LiveStudioScreen(
+    uiState: LiveStudioUiState,
+    likeEvents: Flow<TikTokLikeEvent> = emptyFlow(),
+    hasPermissions: Boolean,
+    hasOverlayPermission: Boolean,
+    onRequestPermissions: () -> Unit,
+    onRequestOverlayPermission: () -> Unit,
+    onAttachOpenGlView: (OpenGlView) -> Unit,
+    onHostResume: () -> Unit,
+    onHostPause: () -> Unit,
+    onToggleLive: () -> Unit,
+    onToggleStreamMode: () -> Unit,
+    onSwitchCamera: () -> Unit,
+    onToggleTextOverlay: () -> Unit,
+    onToggleGiftOverlay: () -> Unit,
+    onSimulateComment: () -> Unit,
+    onSimulateGift: () -> Unit,
+    onSimulateGiftRose: () -> Unit,
+    onSimulateJoin: () -> Unit,
+    onSimulateLike: () -> Unit,
+    onGiftVideoFinished: () -> Unit,
+    onOpenGiftMappingSheet: () -> Unit,
+    onCloseGiftMappingSheet: () -> Unit,
+    onAssignGiftVideo: (String, String?, String) -> Unit,
+    onAddGiftMapping: (String) -> Unit,
+    onToggleTtsGreeting: (Boolean) -> Unit,
+    onOpenSettings: () -> Unit,
+    onCloseSettings: () -> Unit,
+    onSaveSettings: (String, String, String, String, String, Boolean, Boolean, Boolean) -> Unit,
+    onConnectWebSocket: (String, String) -> Unit,
+    onDisconnectWebSocket: () -> Unit,
+    onClearStatusMessage: () -> Unit,
+    onOpenCameraEffects: () -> Unit = {},
+    onCloseCameraEffects: () -> Unit = {},
+    onSelectCameraEffect: (CameraEffect) -> Unit = {}
+) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner, hasPermissions) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (!hasPermissions) return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> onHostResume()
+                Lifecycle.Event.ON_PAUSE -> onHostPause()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(uiState.statusMessage) {
+        val msg = uiState.statusMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            onClearStatusMessage()
+        }
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = StudioObsidian,
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.navigationBarsPadding()
+            )
+        }
+    ) { _ ->
+        if (!hasPermissions) {
+            PermissionPromptContent(
+                onRequestPermissions = onRequestPermissions
+            )
+        } else {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(StudioObsidian),
+                contentAlignment = Alignment.Center
+            ) {
+                val previewModifier = if (maxWidth / maxHeight.coerceAtLeast(1.dp) > 0.65f) {
+                    Modifier
+                        .aspectRatio(9f / 16f)
+                        .fillMaxSize()
+                } else {
+                    Modifier.fillMaxSize()
+                }
+
+                Box(modifier = previewModifier) {
+                    // 1. Layar Preview Penuh OpenGlView (9:16)
+                    AndroidView(
+                        factory = { ctx ->
+                            OpenGlView(ctx).also { glView ->
+                                onAttachOpenGlView(glView)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("opengl_preview")
+                    )
+
+                    if (uiState.streamMode == StreamMode.GAME_SCREEN) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            StudioObsidian,
+                                            StudioCharcoal,
+                                            StudioObsidian
+                                        )
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                color = StudioSurfaceElevated.copy(alpha = 0.88f),
+                                shape = RoundedCornerShape(22.dp),
+                                border = BorderStroke(1.dp, TikTokCyan.copy(alpha = 0.45f)),
+                                modifier = Modifier.padding(horizontal = 28.dp)
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ScreenShare,
+                                        contentDescription = null,
+                                        tint = TikTokCyan,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.mode_game),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = "${uiState.resolutionLabel} • 30 fps • 3000 kbps (Portrait 9:16)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TikTokCyan
+                                    )
+                                    Text(
+                                        text = "Tekan GO LIVE lalu buka aplikasi game Anda. Floating komentar & tombol STOP LIVE akan tampil di atas layar.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 1b. Layer Video Hantu Otomatis Full-Screen (Antrean FIFO)
+                    GiftVideoOverlay(
+                        currentVideo = uiState.currentGiftVideo,
+                        remainingQueueCount = uiState.giftVideoQueue.size,
+                        onVideoFinished = onGiftVideoFinished
+                    )
+
+                    // Scrim atas & bawah untuk keterbacaan HUD di segala kondisi pencahayaan
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp)
+                            .align(Alignment.TopCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = 0.72f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.78f)
+                                    )
+                                )
+                            )
+                    )
+
+                    // 2. Status Bar Atas
+                    TopBroadcastBar(
+                        uiState = uiState,
+                        onSwitchCamera = onSwitchCamera,
+                        onOpenSettings = onOpenSettings,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
+
+                    // 3. Banner Animasi Gift (Tampil 4 detik saat event gift diterima)
+                    AnimatedVisibility(
+                        visible = uiState.activeGiftEvent != null,
+                        enter = scaleIn(
+                            initialScale = 0.85f,
+                            animationSpec = spring(dampingRatio = 0.65f)
+                        ) + fadeIn(tween(220)) + slideInVertically { -it / 2 },
+                        exit = scaleOut(targetScale = 0.9f) + fadeOut(tween(250)) + slideOutVertically { -it / 2 },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(top = 84.dp, start = 20.dp, end = 20.dp)
+                    ) {
+                        uiState.activeGiftEvent?.let { gift ->
+                            GiftTriggerBanner(gift = gift)
+                        }
+                    }
+
+                    // 4. Notifikasi Penonton Masuk + Overlay Komentar, Animasi Like & Kontrol Bawah
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        FloatingHeartsOverlay(
+                            likeEvents = likeEvents,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(bottom = 136.dp, end = 4.dp)
+                                .width(110.dp)
+                                .height(220.dp)
+                        )
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            JoinGreetingBanner(
+                                viewerName = uiState.activeJoinGreeting,
+                                modifier = Modifier.align(Alignment.Start)
+                            )
+
+                            TikTokCommentOverlay(
+                                comments = uiState.comments,
+                                modifier = Modifier
+                                    .fillMaxWidth(0.68f)
+                                    .height(220.dp)
+                            )
+
+                            BottomControlDock(
+                                uiState = uiState,
+                                onToggleLive = onToggleLive,
+                                onToggleStreamMode = onToggleStreamMode,
+                                onToggleTextOverlay = onToggleTextOverlay,
+                                onToggleGiftOverlay = onToggleGiftOverlay,
+                                onOpenCameraEffects = onOpenCameraEffects,
+                                onOpenGiftMappingSheet = onOpenGiftMappingSheet,
+                                onSimulateComment = onSimulateComment,
+                                onSimulateGift = onSimulateGift,
+                                onSimulateGiftRose = onSimulateGiftRose,
+                                onSimulateJoin = onSimulateJoin,
+                                onSimulateLike = onSimulateLike
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (uiState.isSettingsSheetOpen) {
+            StreamSettingsBottomSheet(
+                uiState = uiState,
+                hasOverlayPermission = hasOverlayPermission,
+                onRequestOverlayPermission = onRequestOverlayPermission,
+                onDismiss = onCloseSettings,
+                onSave = onSaveSettings,
+                onConnectWs = onConnectWebSocket,
+                onDisconnectWs = onDisconnectWebSocket
+            )
+        }
+
+        if (uiState.isGiftMappingSheetOpen) {
+            GiftMappingSheet(
+                mappings = uiState.giftVideoMappings,
+                isTtsGreetingEnabled = uiState.isTtsGreetingEnabled,
+                onDismiss = onCloseGiftMappingSheet,
+                onAssignVideo = onAssignGiftVideo,
+                onAddGiftMapping = onAddGiftMapping,
+                onToggleTtsGreeting = onToggleTtsGreeting,
+                onTestGiftRose = onSimulateGiftRose,
+                onTestJoinViewer = onSimulateJoin
+            )
+        }
+
+        if (uiState.isCameraEffectsSheetOpen) {
+            CameraEffectsSheet(
+                activeEffect = uiState.activeCameraEffect,
+                isGameMode = uiState.streamMode == StreamMode.GAME_SCREEN,
+                onSelectEffect = onSelectCameraEffect,
+                onDismiss = onCloseCameraEffects
+            )
+        }
+    }
+}
+
+@Composable
+internal fun TopBroadcastBar(
+    uiState: LiveStudioUiState,
+    onSwitchCamera: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isLive = uiState.streamState == StreamConnectionState.LIVE
+    val isConnecting = uiState.streamState == StreamConnectionState.CONNECTING
+
+    val pulseTransition = rememberInfiniteTransition(label = "live_dot_pulse")
+    val liveDotAlpha by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 650),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "live_dot_alpha"
+    )
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Pill Status LIVE / OFFLINE
+                Surface(
+                    color = when {
+                        isLive -> LiveRed.copy(alpha = 0.92f)
+                        isConnecting -> ConnectingAmber.copy(alpha = 0.9f)
+                        else -> Color.Black.copy(alpha = 0.55f)
+                    },
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isLive) Color.White.copy(alpha = 0.28f) else StudioOutline
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FiberManualRecord,
+                            contentDescription = null,
+                            tint = if (isLive) Color.White.copy(alpha = liveDotAlpha)
+                            else if (isConnecting) StudioObsidian
+                            else TextSecondary,
+                            modifier = Modifier.size(10.dp)
+                        )
+                        Text(
+                            text = when (uiState.streamState) {
+                                StreamConnectionState.LIVE -> stringResource(R.string.status_live)
+                                StreamConnectionState.CONNECTING -> stringResource(R.string.status_connecting)
+                                StreamConnectionState.ERROR -> stringResource(R.string.status_error)
+                                StreamConnectionState.OFFLINE -> stringResource(R.string.status_offline)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isConnecting) StudioObsidian else Color.White
+                        )
+                        if (isLive) {
+                            Text(
+                                text = formatElapsedTime(uiState.liveElapsedSeconds),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.95f)
+                            )
+                        }
+                    }
+                }
+
+                // Pill Indikator Status Koneksi TikTok
+                Surface(
+                    color = Color.Black.copy(alpha = 0.58f),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(
+                        1.dp,
+                        when (uiState.wsStatus) {
+                            WebSocketStatus.CONNECTED -> ConnectedGreen.copy(alpha = 0.65f)
+                            WebSocketStatus.CONNECTING -> ConnectingAmber.copy(alpha = 0.65f)
+                            WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed.copy(alpha = 0.55f)
+                        }
+                    ),
+                    modifier = Modifier.testTag("tiktok_connection_status_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when (uiState.wsStatus) {
+                                        WebSocketStatus.CONNECTED -> ConnectedGreen
+                                        WebSocketStatus.CONNECTING -> ConnectingAmber
+                                        WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed
+                                    }
+                                )
+                        )
+                        Text(
+                            text = when (uiState.wsStatus) {
+                                WebSocketStatus.CONNECTED -> stringResource(R.string.tiktok_ws_connected)
+                                WebSocketStatus.CONNECTING -> stringResource(R.string.tiktok_ws_connecting)
+                                WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> stringResource(R.string.tiktok_ws_disconnected)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when (uiState.wsStatus) {
+                                WebSocketStatus.CONNECTED -> ConnectedGreen
+                                WebSocketStatus.CONNECTING -> ConnectingAmber
+                                WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> TextPrimary
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Sub-info penonton, total like, resolusi & bitrate RTMP
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.48f),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Visibility,
+                                contentDescription = null,
+                                tint = TextPrimary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = uiState.viewerCount.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextPrimary
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Favorite,
+                                contentDescription = null,
+                                tint = TikTokRose,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = uiState.likeCount.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextPrimary,
+                                modifier = Modifier.testTag("like_counter_text")
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    color = Color.Black.copy(alpha = 0.42f),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = if (isLive && uiState.bitrateKbps > 0) {
+                            "${uiState.resolutionLabel} • ${uiState.bitrateKbps} kbps"
+                        } else {
+                            "${uiState.resolutionLabel} • 30fps"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TikTokCyan,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+
+        // Tombol Ganti Kamera & Settings (min 48.dp touch target)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            IconButton(
+                onClick = onSwitchCamera,
+                enabled = uiState.streamMode == StreamMode.CAMERA,
+                colors = IconButtonDefaults.iconButtonColors(
+                    containerColor = Color.Black.copy(alpha = 0.52f),
+                    contentColor = Color.White,
+                    disabledContainerColor = Color.Black.copy(alpha = 0.25f),
+                    disabledContentColor = TextSecondary.copy(alpha = 0.45f)
+                ),
+                modifier = Modifier.testTag("switch_camera_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Cameraswitch,
+                    contentDescription = stringResource(R.string.cd_switch_camera),
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onOpenSettings,
+                colors = IconButtonDefaults.iconButtonColors(
+                    containerColor = Color.Black.copy(alpha = 0.52f),
+                    contentColor = Color.White
+                ),
+                modifier = Modifier.testTag("settings_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = stringResource(R.string.cd_open_settings),
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TikTokCommentOverlay(
+    comments: List<TikTokComment>,
+    modifier: Modifier = Modifier
+) {
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(comments.size, comments.lastOrNull()?.id) {
+        if (comments.isNotEmpty()) {
+            listState.animateScrollToItem(comments.lastIndex)
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.22f to Color.Black,
+                        1.0f to Color.Black
+                    ),
+                    blendMode = BlendMode.DstIn
+                )
+            }
+    ) {
+        if (comments.isEmpty()) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.4f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.align(Alignment.BottomStart)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChatBubbleOutline,
+                        contentDescription = null,
+                        tint = TextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.empty_comments_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom),
+                contentPadding = PaddingValues(top = 24.dp, bottom = 2.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(comments, key = { it.id }) { item ->
+                    CommentCapsuleItem(item = item)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommentCapsuleItem(item: TikTokComment) {
+    val backgroundColor = if (item.isGift) {
+        Color(0xFF2B1D06).copy(alpha = 0.72f)
+    } else {
+        Color.Black.copy(alpha = 0.4f)
+    }
+
+    val borderStroke = if (item.isGift) {
+        BorderStroke(1.dp, GiftGold.copy(alpha = 0.65f))
+    } else {
+        null
+    }
+
+    Surface(
+        color = backgroundColor,
+        shape = RoundedCornerShape(14.dp),
+        border = borderStroke
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(if (item.isGift) GiftAmber else StudioSurfaceElevated)
+                    .border(
+                        width = 1.dp,
+                        color = if (item.isGift) GiftGold else Color.White.copy(alpha = 0.25f),
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = item.username.firstOrNull()?.uppercase() ?: "?",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (item.isGift) StudioObsidian else TextPrimary,
+                    fontSize = 10.sp
+                )
+                AsyncImage(
+                    model = item.avatarUrl,
+                    contentDescription = stringResource(R.string.cd_user_avatar),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f, fill = false)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = item.username,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (item.isGift) GiftGold else CommentUsernameGray,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (item.isGift) {
+                        Icon(
+                            imageVector = Icons.Rounded.CardGiftcard,
+                            contentDescription = stringResource(R.string.cd_gift_icon),
+                            tint = GiftGold,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = item.comment,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (item.isGift) Color(0xFFFFF8E1) else Color.White
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GiftTriggerBanner(gift: TikTokComment) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.5.dp, GiftGold),
+        shadowElevation = 10.dp,
+        color = Color.Transparent,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("gift_trigger_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            TikTokRose.copy(alpha = 0.92f),
+                            GiftAmber.copy(alpha = 0.92f)
+                        )
+                    )
+                )
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.2f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = stringResource(R.string.cd_gift_icon),
+                    tint = GiftGold,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "@${gift.username}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${stringResource(R.string.gift_banner_subtitle)} ${gift.giftName ?: "Gift"}",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color(0xFFFFF8E1),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.CardGiftcard,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(28.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun BottomControlDock(
+    uiState: LiveStudioUiState,
+    onToggleLive: () -> Unit,
+    onToggleStreamMode: () -> Unit,
+    onToggleTextOverlay: () -> Unit,
+    onToggleGiftOverlay: () -> Unit,
+    onOpenCameraEffects: () -> Unit = {},
+    onOpenGiftMappingSheet: () -> Unit,
+    onSimulateComment: () -> Unit,
+    onSimulateGift: () -> Unit,
+    onSimulateGiftRose: () -> Unit,
+    onSimulateJoin: () -> Unit,
+    onSimulateLike: () -> Unit
+) {
+    val isLive = uiState.streamState == StreamConnectionState.LIVE
+    val isConnecting = uiState.streamState == StreamConnectionState.CONNECTING
+    val isGameMode = uiState.streamMode == StreamMode.GAME_SCREEN
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            FilterChip(
+                selected = isGameMode,
+                onClick = onToggleStreamMode,
+                label = {
+                    Text(
+                        stringResource(
+                            if (isGameMode) R.string.mode_game else R.string.mode_camera
+                        )
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (isGameMode) Icons.Rounded.ScreenShare else Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = Color.Black.copy(alpha = 0.55f),
+                    labelColor = TextPrimary,
+                    iconColor = TextSecondary,
+                    selectedContainerColor = TikTokCyan.copy(alpha = 0.24f),
+                    selectedLabelColor = TikTokCyan,
+                    selectedLeadingIconColor = TikTokCyan
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = isGameMode,
+                    borderColor = StudioOutline,
+                    selectedBorderColor = TikTokCyan
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("toggle_stream_mode_button")
+            )
+
+            FilterChip(
+                selected = uiState.config.isTextOverlayEnabled,
+                onClick = onToggleTextOverlay,
+                label = { Text(stringResource(R.string.btn_overlay_text)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.TextFields,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = Color.Black.copy(alpha = 0.55f),
+                    labelColor = TextPrimary,
+                    iconColor = TextSecondary,
+                    selectedContainerColor = TikTokCyan.copy(alpha = 0.22f),
+                    selectedLabelColor = TikTokCyan,
+                    selectedLeadingIconColor = TikTokCyan
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = uiState.config.isTextOverlayEnabled,
+                    borderColor = StudioOutline,
+                    selectedBorderColor = TikTokCyan
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("toggle_text_overlay_button")
+            )
+
+            FilterChip(
+                selected = uiState.config.isGiftOverlayEnabled,
+                onClick = onToggleGiftOverlay,
+                label = { Text(stringResource(R.string.btn_overlay_gift)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.CardGiftcard,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = Color.Black.copy(alpha = 0.55f),
+                    labelColor = TextPrimary,
+                    iconColor = TextSecondary,
+                    selectedContainerColor = GiftGold.copy(alpha = 0.22f),
+                    selectedLabelColor = GiftGold,
+                    selectedLeadingIconColor = GiftGold
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = uiState.config.isGiftOverlayEnabled,
+                    borderColor = StudioOutline,
+                    selectedBorderColor = GiftGold
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("toggle_gift_overlay_button")
+            )
+
+            val isEffectActive = uiState.activeCameraEffect != CameraEffect.NORMAL
+            val effectShortLabel = when (uiState.activeCameraEffect) {
+                CameraEffect.NORMAL -> stringResource(R.string.btn_camera_effects)
+                CameraEffect.BEAUTY -> "${stringResource(R.string.btn_camera_effects)}: ${stringResource(R.string.effect_beauty_title)}"
+                CameraEffect.HORROR_DARK -> "${stringResource(R.string.btn_camera_effects)}: ${stringResource(R.string.effect_horror_short)}"
+                CameraEffect.SEPIA -> "${stringResource(R.string.btn_camera_effects)}: ${stringResource(R.string.effect_sepia_title)}"
+                CameraEffect.BLACK_WHITE -> "${stringResource(R.string.btn_camera_effects)}: ${stringResource(R.string.effect_bw_short)}"
+                CameraEffect.GLITCH_NOISE -> "${stringResource(R.string.btn_camera_effects)}: ${stringResource(R.string.effect_glitch_short)}"
+            }
+            FilterChip(
+                selected = isEffectActive,
+                onClick = onOpenCameraEffects,
+                label = { Text(effectShortLabel) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoFixHigh,
+                        contentDescription = stringResource(R.string.cd_camera_effects),
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = Color.Black.copy(alpha = 0.55f),
+                    labelColor = TextPrimary,
+                    iconColor = TextSecondary,
+                    selectedContainerColor = TikTokRose.copy(alpha = 0.24f),
+                    selectedLabelColor = TikTokRose,
+                    selectedLeadingIconColor = TikTokRose
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = isEffectActive,
+                    borderColor = StudioOutline,
+                    selectedBorderColor = TikTokRose
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("open_camera_effects_button")
+            )
+
+            OutlinedButton(
+                onClick = onOpenGiftMappingSheet,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = Color.Black.copy(alpha = 0.52f),
+                    contentColor = TikTokCyan
+                ),
+                border = BorderStroke(1.dp, TikTokCyan.copy(alpha = 0.6f)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("open_gift_video_panel_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Movie,
+                    contentDescription = stringResource(R.string.cd_gift_video_panel),
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.btn_gift_video_panel),
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+
+            OutlinedButton(
+                onClick = onSimulateComment,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = Color.Black.copy(alpha = 0.52f),
+                    contentColor = TextPrimary
+                ),
+                border = BorderStroke(1.dp, StudioOutline),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("test_comment_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.btn_test_comment),
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+
+            OutlinedButton(
+                onClick = onSimulateGift,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = Color.Black.copy(alpha = 0.52f),
+                    contentColor = GiftGold
+                ),
+                border = BorderStroke(1.dp, GiftGold.copy(alpha = 0.6f)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("test_gift_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.btn_test_gift),
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+
+            OutlinedButton(
+                onClick = onSimulateGiftRose,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = Color.Black.copy(alpha = 0.52f),
+                    contentColor = TikTokRose
+                ),
+                border = BorderStroke(1.dp, TikTokRose.copy(alpha = 0.65f)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("test_gift_rose_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.btn_test_gift_rose),
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+
+            OutlinedButton(
+                onClick = onSimulateJoin,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = Color.Black.copy(alpha = 0.52f),
+                    contentColor = TikTokCyan
+                ),
+                border = BorderStroke(1.dp, StudioOutline),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("test_join_viewer_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.btn_test_join),
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+
+            OutlinedButton(
+                onClick = onSimulateLike,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = Color.Black.copy(alpha = 0.52f),
+                    contentColor = TikTokRose
+                ),
+                border = BorderStroke(1.dp, TikTokRose.copy(alpha = 0.55f)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("test_like_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.btn_test_like),
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
+
+        // Tombol utama GO LIVE / STOP LIVE
+        Button(
+            onClick = onToggleLive,
+            shape = RoundedCornerShape(28.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (isLive || isConnecting) StudioSurfaceElevated else TikTokRose,
+                contentColor = Color.White
+            ),
+            border = if (isLive || isConnecting) BorderStroke(1.5.dp, LiveRed) else null,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .testTag("go_live_button")
+        ) {
+            Icon(
+                imageVector = if (isLive || isConnecting) Icons.Rounded.Stop else Icons.Rounded.Videocam,
+                contentDescription = null,
+                tint = if (isLive || isConnecting) LiveRed else Color.White,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (isLive || isConnecting) {
+                    stringResource(R.string.btn_stop_live)
+                } else {
+                    stringResource(R.string.btn_go_live)
+                },
+                style = MaterialTheme.typography.labelLarge
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun StreamSettingsBottomSheet(
+    uiState: LiveStudioUiState,
+    hasOverlayPermission: Boolean,
+    onRequestOverlayPermission: () -> Unit,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, String, String, Boolean, Boolean, Boolean) -> Unit,
+    onConnectWs: (String, String) -> Unit,
+    onDisconnectWs: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var rtmpUrl by rememberSaveable { mutableStateOf(uiState.config.rtmpUrl) }
+    var streamKey by rememberSaveable { mutableStateOf(uiState.config.streamKey) }
+    var wsUrl by rememberSaveable { mutableStateOf(uiState.config.wsUrl) }
+    var tiktokUsername by rememberSaveable { mutableStateOf(uiState.config.tiktokUsername) }
+    var overlayText by rememberSaveable { mutableStateOf(uiState.config.overlayText) }
+    var showStreamKey by rememberSaveable { mutableStateOf(false) }
+    var gameModeEnabled by rememberSaveable(uiState.streamMode) {
+        mutableStateOf(uiState.streamMode == StreamMode.GAME_SCREEN)
+    }
+    var floatingInteractionEnabled by rememberSaveable(uiState.config.isFloatingInteractionEnabled) {
+        mutableStateOf(uiState.config.isFloatingInteractionEnabled)
+    }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = TikTokCyan,
+        unfocusedBorderColor = StudioOutline,
+        focusedLabelColor = TikTokCyan,
+        unfocusedLabelColor = TextSecondary,
+        focusedTextColor = TextPrimary,
+        unfocusedTextColor = TextPrimary,
+        cursorColor = TikTokCyan
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = StudioCharcoal,
+        contentColor = TextPrimary,
+        modifier = Modifier.testTag("settings_sheet")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.settings_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary
+            )
+
+            OutlinedTextField(
+                value = rtmpUrl,
+                onValueChange = { rtmpUrl = it },
+                label = { Text(stringResource(R.string.label_rtmp_url)) },
+                singleLine = true,
+                colors = fieldColors,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("rtmp_url_input")
+            )
+
+            OutlinedTextField(
+                value = streamKey,
+                onValueChange = { streamKey = it },
+                label = { Text(stringResource(R.string.label_stream_key)) },
+                singleLine = true,
+                visualTransformation = if (showStreamKey) {
+                    VisualTransformation.None
+                } else {
+                    PasswordVisualTransformation()
+                },
+                trailingIcon = {
+                    IconButton(
+                        onClick = { showStreamKey = !showStreamKey },
+                        modifier = Modifier.testTag("toggle_stream_key_visibility")
+                    ) {
+                        Icon(
+                            imageVector = if (showStreamKey) {
+                                Icons.Rounded.VisibilityOff
+                            } else {
+                                Icons.Rounded.Visibility
+                            },
+                            contentDescription = stringResource(R.string.cd_toggle_stream_key),
+                            tint = TextSecondary
+                        )
+                    }
+                },
+                colors = fieldColors,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("stream_key_input")
+            )
+
+            OutlinedTextField(
+                value = tiktokUsername,
+                onValueChange = { tiktokUsername = it },
+                label = { Text(stringResource(R.string.label_tiktok_username)) },
+                placeholder = { Text(stringResource(R.string.placeholder_tiktok_username)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.AlternateEmail,
+                        contentDescription = null,
+                        tint = TikTokCyan
+                    )
+                },
+                singleLine = true,
+                colors = fieldColors,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tiktok_username_input")
+            )
+
+            OutlinedTextField(
+                value = wsUrl,
+                onValueChange = { wsUrl = it },
+                label = { Text(stringResource(R.string.label_ws_url)) },
+                singleLine = true,
+                colors = fieldColors,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ws_url_input")
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onConnectWs(wsUrl, tiktokUsername) },
+                    border = BorderStroke(1.dp, TikTokCyan),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TikTokCyan),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("connect_ws_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Link,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.btn_connect_ws))
+                }
+
+                OutlinedButton(
+                    onClick = onDisconnectWs,
+                    border = BorderStroke(1.dp, StudioOutline),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("disconnect_ws_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LinkOff,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.btn_disconnect_ws))
+                }
+            }
+
+            OutlinedTextField(
+                value = overlayText,
+                onValueChange = { overlayText = it },
+                label = { Text(stringResource(R.string.label_overlay_text)) },
+                singleLine = true,
+                colors = fieldColors,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("overlay_text_input")
+            )
+
+            // Bagian Pengaturan Berbagi Layar (Mode Game)
+            Surface(
+                color = StudioSurfaceElevated.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, StudioOutline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_game_mode_section")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ScreenShare,
+                            contentDescription = null,
+                            tint = TikTokCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_game_mode_section_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                    }
+
+                    HorizontalDivider(color = StudioOutline.copy(alpha = 0.6f))
+
+                    // 1. Switch Mode Berbagi Layar (Live Game Portrait)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.label_switch_screen_share_mode),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = stringResource(R.string.label_switch_screen_share_desc),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = gameModeEnabled,
+                            onCheckedChange = { gameModeEnabled = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = StudioObsidian,
+                                checkedTrackColor = TikTokCyan,
+                                uncheckedThumbColor = TextSecondary,
+                                uncheckedTrackColor = StudioObsidian
+                            ),
+                            modifier = Modifier.testTag("settings_game_mode_switch")
+                        )
+                    }
+
+                    // 2. Tombol Berikan Izin Overlay + Indikator Status Aktif / Belum Aktif
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Status Izin Overlay",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary
+                            )
+                            Surface(
+                                color = if (hasOverlayPermission) {
+                                    ConnectedGreen.copy(alpha = 0.18f)
+                                } else {
+                                    ConnectingAmber.copy(alpha = 0.18f)
+                                },
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (hasOverlayPermission) ConnectedGreen else ConnectingAmber
+                                ),
+                                modifier = Modifier.testTag("overlay_permission_status_badge")
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (hasOverlayPermission) R.string.overlay_status_active
+                                        else R.string.overlay_status_inactive
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (hasOverlayPermission) ConnectedGreen else ConnectingAmber,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onRequestOverlayPermission,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (hasOverlayPermission) ConnectedGreen.copy(alpha = 0.65f) else TikTokCyan
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = if (hasOverlayPermission) ConnectedGreen else TikTokCyan
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("grant_overlay_permission_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.btn_grant_overlay_permission),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // 3. Switch Tampilkan Komentar & Animasi Like/Gift Mengambang
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.label_switch_floating_interaction),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = stringResource(R.string.label_switch_floating_interaction_desc),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = floatingInteractionEnabled,
+                            onCheckedChange = { floatingInteractionEnabled = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = StudioObsidian,
+                                checkedTrackColor = TikTokRose,
+                                uncheckedThumbColor = TextSecondary,
+                                uncheckedTrackColor = StudioObsidian
+                            ),
+                            modifier = Modifier.testTag("settings_floating_overlay_switch")
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Button(
+                onClick = {
+                    onSave(
+                        rtmpUrl,
+                        streamKey,
+                        wsUrl,
+                        tiktokUsername,
+                        overlayText,
+                        true,
+                        gameModeEnabled,
+                        floatingInteractionEnabled
+                    )
+                },
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = TikTokRose,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("save_settings_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.btn_save_connect),
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
+    }
+}
+
+private data class FloatingHeartItem(
+    val id: String = UUID.randomUUID().toString(),
+    val color: Color,
+    val startXOffsetDp: Float,
+    val swayXDeltaDp: Float,
+    val sizeDp: Float
+)
+
+@Composable
+private fun FloatingHeartsOverlay(
+    likeEvents: Flow<TikTokLikeEvent>,
+    modifier: Modifier = Modifier
+) {
+    val hearts = remember { mutableStateListOf<FloatingHeartItem>() }
+    val palette = remember { listOf(TikTokRose, TikTokCyan, GiftGold) }
+
+    LaunchedEffect(likeEvents) {
+        likeEvents.collect { event ->
+            val burst = event.count.coerceIn(1, 5)
+            repeat(burst) { idx ->
+                launch {
+                    delay(idx * 90L)
+                    hearts += FloatingHeartItem(
+                        color = palette.random(),
+                        startXOffsetDp = (-36..8).random().toFloat(),
+                        swayXDeltaDp = (-18..18).random().toFloat(),
+                        sizeDp = (20..28).random().toFloat()
+                    )
+                }
+            }
+        }
+    }
+
+    Box(modifier = modifier) {
+        hearts.forEach { heart ->
+            key(heart.id) {
+                SingleFloatingHeart(
+                    heart = heart,
+                    onFinished = { hearts.removeAll { it.id == heart.id } },
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SingleFloatingHeart(
+    heart: FloatingHeartItem,
+    onFinished: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(heart.id) {
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 1350)
+        )
+        onFinished()
+    }
+    val density = LocalDensity.current
+    val yPx = with(density) { (-200f * progress.value).dp.toPx() }
+    val xPx = with(density) { (heart.startXOffsetDp + heart.swayXDeltaDp * progress.value).dp.toPx() }
+    val alpha = (1f - progress.value).coerceIn(0f, 1f)
+
+    Icon(
+        imageVector = Icons.Rounded.Favorite,
+        contentDescription = null,
+        tint = heart.color,
+        modifier = modifier
+            .offset { IntOffset(xPx.roundToInt(), yPx.roundToInt()) }
+            .graphicsLayer { this.alpha = alpha }
+            .size(heart.sizeDp.dp)
+    )
+}
+
+@Composable
+private fun PermissionPromptContent(
+    onRequestPermissions: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(StudioObsidian)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = StudioCharcoal,
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, StudioOutline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(TikTokRose.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        tint = TikTokRose,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+
+                Text(
+                    text = stringResource(R.string.permission_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary
+                )
+
+                Text(
+                    text = stringResource(R.string.permission_desc),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = TextSecondary
+                )
+
+                Button(
+                    onClick = onRequestPermissions,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = TikTokRose,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("grant_permissions_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.btn_grant_permissions),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatElapsedTime(seconds: Long): String {
+    val mins = seconds / 60
+    val secs = seconds % 60
+    return String.format(Locale.US, "%02d:%02d", mins, secs)
+}

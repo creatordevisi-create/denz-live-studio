@@ -1,0 +1,453 @@
+package com.example.stream
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.view.SurfaceHolder
+import com.example.model.CameraEffect
+import com.pedro.common.ConnectChecker
+import com.pedro.encoder.input.gl.render.filters.BaseFilterRender
+import com.pedro.encoder.input.gl.render.filters.BeautyFilterRender
+import com.pedro.encoder.input.gl.render.filters.BrightnessFilterRender
+import com.pedro.encoder.input.gl.render.filters.EarlyBirdFilterRender
+import com.pedro.encoder.input.gl.render.filters.GlitchFilterRender
+import com.pedro.encoder.input.gl.render.filters.GreyScaleFilterRender
+import com.pedro.encoder.input.gl.render.filters.NoiseFilterRender
+import com.pedro.encoder.input.gl.render.filters.SepiaFilterRender
+import com.pedro.encoder.input.gl.render.filters.`object`.GifObjectFilterRender
+import com.pedro.encoder.input.gl.render.filters.`object`.ImageObjectFilterRender
+import com.pedro.encoder.input.gl.render.filters.`object`.TextObjectFilterRender
+import com.pedro.encoder.input.video.CameraHelper
+import com.pedro.encoder.utils.gl.TranslateTo
+import com.pedro.library.rtmp.RtmpCamera2
+import com.pedro.library.view.OpenGlView
+import java.io.InputStream
+
+class LiveStreamManager(
+    private val context: Context,
+    private val onConnectionSuccess: () -> Unit,
+    private val onConnectionFailed: (String) -> Unit,
+    private val onDisconnect: () -> Unit,
+    private val onBitrateUpdated: (Int) -> Unit,
+    private val onResolutionChanged: (String) -> Unit
+) {
+
+    private var rtmpCamera2: RtmpCamera2? = null
+    private var openGlView: OpenGlView? = null
+    private var isSurfaceReady = false
+    private var isFrontCamera = true
+
+    private var currentCameraEffect: CameraEffect = CameraEffect.NORMAL
+    private val activeEffectFilters = mutableListOf<BaseFilterRender>()
+    private var textFilter: TextObjectFilterRender? = null
+    private var giftImageFilter: ImageObjectFilterRender? = null
+    private var giftGifFilter: GifObjectFilterRender? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var clearGiftRunnable: Runnable? = null
+
+    private val connectChecker = object : ConnectChecker {
+        override fun onConnectionStarted(url: String) {}
+
+        override fun onConnectionSuccess() {
+            mainHandler.post { onConnectionSuccess.invoke() }
+        }
+
+        override fun onConnectionFailed(reason: String) {
+            mainHandler.post {
+                stopStream()
+                onConnectionFailed.invoke(reason)
+            }
+        }
+
+        override fun onNewBitrate(bitrate: Long) {
+            val kbps = (bitrate / 1000L).toInt()
+            mainHandler.post { onBitrateUpdated.invoke(kbps) }
+        }
+
+        override fun onDisconnect() {
+            mainHandler.post { onDisconnect.invoke() }
+        }
+
+        override fun onAuthError() {
+            mainHandler.post {
+                stopStream()
+                onConnectionFailed.invoke("Autentikasi RTMP gagal")
+            }
+        }
+
+        override fun onAuthSuccess() {}
+    }
+
+    fun attachOpenGlView(view: OpenGlView) {
+        if (openGlView === view) return
+        openGlView = view
+        rtmpCamera2 = RtmpCamera2(view, connectChecker)
+
+        view.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                isSurfaceReady = holder.surface?.isValid == true
+                if (isSurfaceReady) {
+                    startPreviewSafe()
+                    if (currentCameraEffect != CameraEffect.NORMAL) {
+                        applyEffectFiltersOnGl(currentCameraEffect)
+                    }
+                }
+            }
+
+            override fun surfaceChanged(
+                holder: SurfaceHolder,
+                format: Int,
+                width: Int,
+                height: Int
+            ) {
+                isSurfaceReady = holder.surface?.isValid == true
+            }
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                isSurfaceReady = false
+                val camera = rtmpCamera2 ?: return
+                if (camera.isStreaming) {
+                    camera.stopStream()
+                }
+                // OpenGlView.surfaceDestroyed() already stops its GL thread;
+                // only stopPreview() if preview is still active and GL is still running.
+                if (camera.isOnPreview && view.isRunning) {
+                    try {
+                        camera.stopPreview()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        })
+    }
+
+    fun onHostResume() {
+        if (isSurfaceReady) {
+            startPreviewSafe()
+            if (currentCameraEffect != CameraEffect.NORMAL && activeEffectFilters.isEmpty()) {
+                applyEffectFiltersOnGl(currentCameraEffect)
+            }
+        }
+    }
+
+    fun onHostPause() {
+        val camera = rtmpCamera2 ?: return
+        try {
+            if (camera.isStreaming) {
+                camera.stopStream()
+            }
+            if (camera.isOnPreview) {
+                camera.stopPreview()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun startPreviewSafe() {
+        val camera = rtmpCamera2 ?: return
+        val view = openGlView ?: return
+        if (!isSurfaceReady || view.holder.surface?.isValid != true || camera.isOnPreview) return
+
+        val facing = if (isFrontCamera) CameraHelper.Facing.FRONT else CameraHelper.Facing.BACK
+        try {
+            val supportedSizes = if (isFrontCamera) {
+                camera.resolutionsFront
+            } else {
+                camera.resolutionsBack
+            }
+            val chosen = supportedSizes.firstOrNull { it.width == 1920 && it.height == 1080 }
+                ?: supportedSizes.firstOrNull { it.width == 1280 && it.height == 720 }
+                ?: supportedSizes.firstOrNull()
+
+            if (chosen != null) {
+                camera.startPreview(facing, chosen.width, chosen.height)
+                val portraitW = minOf(chosen.width, chosen.height)
+                val portraitH = maxOf(chosen.width, chosen.height)
+                onResolutionChanged("${portraitW}x${portraitH}")
+            } else {
+                camera.startPreview(facing)
+                onResolutionChanged("720x1280")
+            }
+        } catch (_: Exception) {
+            try {
+                if (!camera.isOnPreview && view.holder.surface?.isValid == true) {
+                    camera.startPreview(facing)
+                    onResolutionChanged("720x1280")
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun startStream(fullRtmpUrl: String): Boolean {
+        val camera = rtmpCamera2 ?: run {
+            onConnectionFailed("Kamera belum siap")
+            return false
+        }
+        if (fullRtmpUrl.isBlank() || !fullRtmpUrl.startsWith("rtmp")) {
+            onConnectionFailed("URL RTMP atau Stream Key tidak valid")
+            return false
+        }
+        if (camera.isStreaming) return true
+
+        val rotation = CameraHelper.getCameraOrientation(context)
+        val audioPrepared = camera.prepareAudio(128 * 1024, 44100, true)
+        if (!audioPrepared) {
+            onConnectionFailed("Gagal menyiapkan encoder audio (44100 Hz / 128 kbps)")
+            return false
+        }
+
+        // Prioritas resolusi vertikal 1080x1920 @ 30fps / 3000 kbps, fallback aman 720x1280
+        var videoPrepared = camera.prepareVideo(
+            1920,
+            1080,
+            30,
+            3000 * 1024,
+            rotation
+        )
+        if (videoPrepared) {
+            onResolutionChanged("1080x1920")
+        } else {
+            videoPrepared = camera.prepareVideo(
+                1280,
+                720,
+                30,
+                2500 * 1024,
+                rotation
+            )
+            if (videoPrepared) {
+                onResolutionChanged("720x1280")
+            }
+        }
+
+        if (!videoPrepared) {
+            onConnectionFailed("Perangkat tidak mendukung encoder video 1080p atau 720p")
+            return false
+        }
+
+        camera.startStream(fullRtmpUrl)
+        return true
+    }
+
+    fun stopStream() {
+        val camera = rtmpCamera2 ?: return
+        if (camera.isStreaming) {
+            camera.stopStream()
+        }
+    }
+
+    fun switchCamera(): Boolean {
+        val camera = rtmpCamera2 ?: return isFrontCamera
+        try {
+            camera.switchCamera()
+            isFrontCamera = !isFrontCamera
+        } catch (e: Exception) {
+            onConnectionFailed("Gagal mengganti kamera: ${e.localizedMessage}")
+        }
+        return isFrontCamera
+    }
+
+    fun setCameraEffect(effect: CameraEffect) {
+        currentCameraEffect = effect
+        if (!isSurfaceReady) return
+        applyEffectFiltersOnGl(effect)
+    }
+
+    private fun applyEffectFiltersOnGl(effect: CameraEffect) {
+        val camera = rtmpCamera2 ?: return
+        val view = openGlView ?: return
+        if (!view.isRunning) return
+
+        try {
+            // Hapus hanya filter efek kamera agar Text & Gift Overlay tetap utuh
+            activeEffectFilters.forEach { existing ->
+                try {
+                    camera.glInterface.removeFilter(existing)
+                } catch (_: Exception) {
+                }
+            }
+            activeEffectFilters.clear()
+
+            val newFilters: List<BaseFilterRender> = when (effect) {
+                CameraEffect.NORMAL -> emptyList()
+                CameraEffect.BEAUTY -> listOf(BeautyFilterRender())
+                CameraEffect.HORROR_DARK -> listOf(
+                    EarlyBirdFilterRender(),
+                    BrightnessFilterRender().apply { setBrightness(-0.08f) }
+                )
+                CameraEffect.SEPIA -> listOf(SepiaFilterRender())
+                CameraEffect.BLACK_WHITE -> listOf(GreyScaleFilterRender())
+                CameraEffect.GLITCH_NOISE -> listOf(
+                    GlitchFilterRender(),
+                    NoiseFilterRender().apply { strength = 18f }
+                )
+            }
+
+            // Sisipkan di indeks 0 secara terbalik agar urutan shader tetap benar & berada di belakang overlay teks/gift
+            newFilters.asReversed().forEach { filter ->
+                camera.glInterface.addFilter(0, filter)
+            }
+            activeEffectFilters.addAll(newFilters)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun setTextOverlay(enabled: Boolean, text: String) {
+        val camera = rtmpCamera2 ?: return
+        if (!isSurfaceReady) return
+        try {
+            textFilter?.let { existing ->
+                camera.glInterface.removeFilter(existing)
+                textFilter = null
+            }
+            if (enabled && text.isNotBlank()) {
+                val filter = TextObjectFilterRender()
+                camera.glInterface.addFilter(filter)
+                filter.setText(text, 28f, Color.WHITE)
+                filter.setDefaultScale(
+                    camera.streamWidth.coerceAtLeast(720),
+                    camera.streamHeight.coerceAtLeast(1280)
+                )
+                filter.setPosition(TranslateTo.TOP_LEFT)
+                textFilter = filter
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun showGiftOverlay(username: String, giftName: String, durationMs: Long = 4000L) {
+        val camera = rtmpCamera2 ?: return
+        if (!isSurfaceReady) return
+
+        clearGiftOverlay()
+        try {
+            val badgeBitmap = createGiftBadgeBitmap(username, giftName)
+            val filter = ImageObjectFilterRender()
+            camera.glInterface.addFilter(filter)
+            filter.setImage(badgeBitmap)
+            filter.setDefaultScale(
+                camera.streamWidth.coerceAtLeast(720),
+                camera.streamHeight.coerceAtLeast(1280)
+            )
+            filter.setPosition(TranslateTo.TOP)
+            giftImageFilter = filter
+
+            val runnable = Runnable { clearGiftOverlay() }
+            clearGiftRunnable = runnable
+            mainHandler.postDelayed(runnable, durationMs)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun showGiftGifOverlay(gifStream: InputStream, durationMs: Long = 4000L) {
+        val camera = rtmpCamera2 ?: return
+        if (!isSurfaceReady) return
+
+        clearGiftOverlay()
+        try {
+            val filter = GifObjectFilterRender()
+            camera.glInterface.addFilter(filter)
+            filter.setGif(gifStream)
+            filter.setDefaultScale(
+                camera.streamWidth.coerceAtLeast(720),
+                camera.streamHeight.coerceAtLeast(1280)
+            )
+            filter.setPosition(TranslateTo.CENTER)
+            giftGifFilter = filter
+
+            val runnable = Runnable { clearGiftOverlay() }
+            clearGiftRunnable = runnable
+            mainHandler.postDelayed(runnable, durationMs)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun clearGiftOverlay() {
+        clearGiftRunnable?.let { mainHandler.removeCallbacks(it) }
+        clearGiftRunnable = null
+        val camera = rtmpCamera2 ?: return
+        try {
+            giftImageFilter?.let {
+                camera.glInterface.removeFilter(it)
+                giftImageFilter = null
+            }
+            giftGifFilter?.let {
+                camera.glInterface.removeFilter(it)
+                giftGifFilter = null
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun isStreaming(): Boolean = rtmpCamera2?.isStreaming == true
+
+    fun release() {
+        clearGiftOverlay()
+        val camera = rtmpCamera2
+        try {
+            if (camera?.isStreaming == true) {
+                camera.stopStream()
+            }
+            if (camera?.isOnPreview == true) {
+                camera.stopPreview()
+            }
+        } catch (_: Exception) {
+        }
+        activeEffectFilters.clear()
+        rtmpCamera2 = null
+        openGlView = null
+        isSurfaceReady = false
+    }
+
+    private fun createGiftBadgeBitmap(username: String, giftName: String): Bitmap {
+        val width = 640
+        val height = 140
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, width.toFloat(), height.toFloat(),
+                intArrayOf(
+                    Color.argb(235, 254, 44, 85),
+                    Color.argb(235, 255, 160, 0)
+                ),
+                null,
+                Shader.TileMode.CLAMP
+            )
+        }
+        val rect = RectF(8f, 8f, width - 8f, height - 8f)
+        canvas.drawRoundRect(rect, 64f, 64f, bgPaint)
+
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+            color = Color.argb(255, 255, 213, 79)
+        }
+        canvas.drawRoundRect(rect, 64f, 64f, borderPaint)
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 34f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val subtitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(255, 255, 248, 225)
+            textSize = 28f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        }
+
+        canvas.drawText("★ GIFT: $giftName", 40f, 62f, titlePaint)
+        canvas.drawText("Dari @$username", 40f, 106f, subtitlePaint)
+        return bitmap
+    }
+}

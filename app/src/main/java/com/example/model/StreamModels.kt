@@ -1,0 +1,128 @@
+package com.example.model
+
+import java.util.UUID
+
+data class TikTokComment(
+    val id: String = UUID.randomUUID().toString(),
+    val username: String,
+    val avatarUrl: String,
+    val comment: String,
+    val isGift: Boolean = false,
+    val giftName: String? = null,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class StreamConfig(
+    val rtmpUrl: String = "rtmp://push.tiktokv.com/live/",
+    val streamKey: String = "",
+    val wsUrl: String = "wss://echo.websocket.events",
+    val tiktokUsername: String = "",
+    val overlayText: String = "DenzLiveStudio • LIVE",
+    val isTextOverlayEnabled: Boolean = false,
+    val isGiftOverlayEnabled: Boolean = true,
+    val isFloatingInteractionEnabled: Boolean = true,
+    val isLive: Boolean = false,
+    val isFrontCamera: Boolean = true
+) {
+    fun buildFullRtmpUrl(): String {
+        val base = rtmpUrl.trim().trimEnd('/')
+        val key = streamKey.trim().trimStart('/')
+        return if (key.isBlank()) base else "$base/$key"
+    }
+}
+
+enum class StreamMode {
+    CAMERA,
+    GAME_SCREEN
+}
+
+enum class StreamConnectionState {
+    OFFLINE,
+    CONNECTING,
+    LIVE,
+    ERROR
+}
+
+enum class WebSocketStatus {
+    DISCONNECTED,
+    CONNECTING,
+    CONNECTED,
+    ERROR
+}
+
+data class TikTokJoinEvent(
+    val id: String = UUID.randomUUID().toString(),
+    val username: String,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class TikTokLikeEvent(
+    val id: String = UUID.randomUUID().toString(),
+    val username: String,
+    val count: Int = 1,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class GiftVideoMapping(
+    val giftName: String,
+    val videoUri: String? = null,
+    val videoLabel: String = "Default Animasi Hantu Mawar"
+)
+
+data class QueuedGiftVideo(
+    val id: String = UUID.randomUUID().toString(),
+    val giftName: String,
+    val username: String,
+    val videoUri: String? = null
+)
+
+enum class CameraEffect {
+    NORMAL,
+    BEAUTY,
+    HORROR_DARK,
+    SEPIA,
+    BLACK_WHITE,
+    GLITCH_NOISE
+}
+
+data class LiveStudioUiState(
+    val config: StreamConfig = StreamConfig(),
+    val streamMode: StreamMode = StreamMode.CAMERA,
+    val activeCameraEffect: CameraEffect = CameraEffect.NORMAL,
+    val isCameraEffectsSheetOpen: Boolean = false,
+    val comments: List<TikTokComment> = emptyList(),
+    val activeGiftEvent: TikTokComment? = null,
+    val activeJoinGreeting: String? = null,
+    val giftVideoMappings: List<GiftVideoMapping> = defaultGiftMappings(),
+    val giftVideoQueue: List<QueuedGiftVideo> = emptyList(),
+    val currentGiftVideo: QueuedGiftVideo? = null,
+    val isTtsGreetingEnabled: Boolean = true,
+    val isGiftMappingSheetOpen: Boolean = false,
+    val streamState: StreamConnectionState = StreamConnectionState.OFFLINE,
+    val wsStatus: WebSocketStatus = WebSocketStatus.DISCONNECTED,
+    val viewerCount: Int = 0,
+    val likeCount: Int = 0,
+    val liveElapsedSeconds: Long = 0L,
+    val bitrateKbps: Int = 0,
+    val resolutionLabel: String = "1080x1920",
+    val statusMessage: String? = null,
+    val isSettingsSheetOpen: Boolean = false
+)
+
+fun defaultGiftMappings(): List<GiftVideoMapping> = listOf(
+    GiftVideoMapping(
+        giftName = "Rose",
+        videoUri = null,
+        videoLabel = "Default Video Hantu Mawar"
+    ),
+    GiftVideoMapping(
+        giftName = "TikTok Universe",
+        videoUri = null,
+        videoLabel = "Belum ada file video"
+    ),
+    GiftVideoMapping(
+        giftName = "Galaxy",
+        videoUri = null,
+        videoLabel = "Belum ada file video"
+    )
+)
