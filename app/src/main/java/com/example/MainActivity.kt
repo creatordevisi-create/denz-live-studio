@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
                 val studioViewModel: LiveStudioViewModel = viewModel()
                 val uiState by studioViewModel.uiState.collectAsStateWithLifecycle()
                 val raceGameState by studioViewModel.raceGameState.collectAsStateWithLifecycle()
+                val neuralTtsStatus by studioViewModel.neuralTtsStatus.collectAsStateWithLifecycle()
 
                 val projectionManager = remember(context) {
                     context.getSystemService(MediaProjectionManager::class.java)
@@ -243,7 +244,12 @@ class MainActivity : ComponentActivity() {
                     onToggleRaceSoundMute = studioViewModel::toggleRaceSoundMute,
                     onToggleRaceRegistrationMode = studioViewModel::toggleRaceRegistrationMode,
                     onSimulateRaceFinish = studioViewModel::simulateRaceFinish,
-                    onToggleCleanScreenMode = studioViewModel::toggleCleanScreenMode
+                    onToggleCleanScreenMode = studioViewModel::toggleCleanScreenMode,
+                    neuralTtsStatus = neuralTtsStatus,
+                    onToggleNeuralTts = studioViewModel::toggleNeuralTts,
+                    onDownloadNeuralModel = studioViewModel::downloadNeuralTtsModel,
+                    onCancelNeuralDownload = studioViewModel::cancelNeuralTtsDownload,
+                    onDeleteNeuralModel = studioViewModel::deleteNeuralTtsModel
                 )
             }
         }

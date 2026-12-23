@@ -20,9 +20,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.HowToReg
 import androidx.compose.material.icons.rounded.Leaderboard
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Stars
@@ -35,6 +38,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -63,6 +67,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.audio.NeuralTtsModelState
+import com.example.audio.NeuralTtsStatus
 import com.example.game.RaceGameSettings
 import com.example.game.RaceRegistrationMode
 import com.example.game.raceMaxParticipantOptions
@@ -90,7 +96,12 @@ fun RaceGameSettingsSheet(
     onSimulateTapLike: () -> Unit,
     onSimulateBoost1: () -> Unit,
     onSimulateBoost2: () -> Unit,
-    onSimulateRocket: () -> Unit
+    onSimulateRocket: () -> Unit,
+    neuralTtsStatus: NeuralTtsStatus = NeuralTtsStatus(),
+    onToggleNeuralTts: (Boolean) -> Unit = {},
+    onDownloadNeuralModel: () -> Unit = {},
+    onCancelNeuralDownload: () -> Unit = {},
+    onDeleteNeuralModel: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -543,6 +554,143 @@ fun RaceGameSettingsSheet(
 
                 Text(
                     text = stringResource(R.string.race_audio_raw_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+            }
+
+            // Mesin Suara Neural Offline (Sherpa-ONNX + Fallback Android TTS)
+            SlotSectionCard(
+                icon = Icons.Rounded.RecordVoiceOver,
+                title = stringResource(R.string.race_slot_neural_tts_title),
+                accent = TikTokCyan
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = neuralTtsStatus.activeEngineLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (neuralTtsStatus.modelState == NeuralTtsModelState.READY &&
+                            neuralTtsStatus.isNeuralEnabled &&
+                            neuralTtsStatus.isSherpaLibraryAvailable
+                        ) {
+                            ConnectedGreen
+                        } else {
+                            GiftGold
+                        }
+                    )
+                    if (neuralTtsStatus.modelState == NeuralTtsModelState.READY) {
+                        Switch(
+                            checked = neuralTtsStatus.isNeuralEnabled,
+                            onCheckedChange = onToggleNeuralTts,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = StudioCharcoal,
+                                checkedTrackColor = ConnectedGreen
+                            ),
+                            modifier = Modifier.testTag("race_switch_neural_tts")
+                        )
+                    }
+                }
+
+                Text(
+                    text = neuralTtsStatus.statusDetail,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+
+                when (neuralTtsStatus.modelState) {
+                    NeuralTtsModelState.NOT_DOWNLOADED, NeuralTtsModelState.ERROR -> {
+                        Button(
+                            onClick = onDownloadNeuralModel,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = TikTokCyan,
+                                contentColor = StudioCharcoal
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("race_btn_download_tts_model")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.race_btn_download_tts_model),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    NeuralTtsModelState.DOWNLOADING -> {
+                        LinearProgressIndicator(
+                            progress = { neuralTtsStatus.downloadProgress.coerceIn(0f, 1f) },
+                            color = TikTokCyan,
+                            trackColor = StudioOutline,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedButton(
+                            onClick = onCancelNeuralDownload,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, LiveRed),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = LiveRed),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("race_btn_cancel_tts_download")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.race_btn_cancel_tts_download),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    NeuralTtsModelState.READY -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.race_label_neural_tts_switch),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = onDeleteNeuralModel,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, StudioOutline),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("race_btn_delete_tts_model")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.race_btn_delete_tts_model),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = stringResource(R.string.race_label_neural_tts_hint),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary
                 )

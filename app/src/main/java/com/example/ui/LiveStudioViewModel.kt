@@ -6,6 +6,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.audio.IndonesianTtsManager
+import com.example.audio.NeuralTtsEngine
+import com.example.audio.NeuralTtsStatus
 import com.example.game.RaceGameController
 import com.example.game.RaceGameSettings
 import com.example.game.RaceGameUiState
@@ -38,13 +40,15 @@ import kotlinx.coroutines.launch
 class LiveStudioViewModel(application: Application) : AndroidViewModel(application) {
 
     private val webSocketManager = TikTokWebSocketManager()
-    private val indonesianTtsManager = IndonesianTtsManager(application.applicationContext)
+    private val neuralTtsEngine = NeuralTtsEngine(application.applicationContext)
+    private val indonesianTtsManager = IndonesianTtsManager(application.applicationContext, neuralTtsEngine)
     private val raceGameController = RaceGameController(viewModelScope)
     private val raceSoundManager = RaceSoundManager(application.applicationContext)
 
     private val _uiState = MutableStateFlow(LiveStudioUiState())
     val uiState: StateFlow<LiveStudioUiState> = _uiState.asStateFlow()
     val raceGameState: StateFlow<RaceGameUiState> = raceGameController.state
+    val neuralTtsStatus: StateFlow<NeuralTtsStatus> = neuralTtsEngine.status
     val likeEvents: SharedFlow<TikTokLikeEvent> = webSocketManager.likeEvents
 
     private var giftBannerJob: Job? = null
@@ -788,8 +792,14 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     fun toggleRaceAutoTapTest() = raceGameController.toggleAutoTapTest()
     fun toggleRaceSoundMute() {
         raceGameController.toggleSoundMute()
-        indonesianTtsManager.setCommentaryMuted(raceGameController.state.value.settings.isSoundMuted)
+        val isMuted = raceGameController.state.value.settings.isSoundMuted
+        indonesianTtsManager.setCommentaryMuted(isMuted)
+        neuralTtsEngine.setMuted(isMuted)
     }
+    fun toggleNeuralTts(enabled: Boolean) = neuralTtsEngine.setNeuralEnabled(enabled)
+    fun downloadNeuralTtsModel() = neuralTtsEngine.startModelDownload()
+    fun cancelNeuralTtsDownload() = neuralTtsEngine.cancelModelDownload()
+    fun deleteNeuralTtsModel() = neuralTtsEngine.deleteDownloadedModel()
     fun toggleRaceRegistrationMode() = raceGameController.toggleRegistrationMode()
 
     fun startRaceGame() {

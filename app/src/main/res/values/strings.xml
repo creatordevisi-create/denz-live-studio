@@ -197,4 +197,10 @@
     <string name="race_empty_auto_title">LIVE GRATIS! Masuk / Komen / Tap-Tap langsung ikut balap!</string>
     <string name="race_empty_auto_subtitle">Menunggu penonton pertama bergabung otomatis ke lintasan…</string>
     <string name="race_info_auto_entry">Masuk / Komen / Tap-Tap = Otomatis Ikut Balap!</string>
+    <string name="race_slot_neural_tts_title">Suara AI Natural (Offline)</string>
+    <string name="race_btn_download_tts_model">Unduh Model Suara</string>
+    <string name="race_btn_cancel_tts_download">Batal</string>
+    <string name="race_btn_delete_tts_model">Hapus Model</string>
+    <string name="race_label_neural_tts_switch">Gunakan Suara AI Natural (Neural)</string>
+    <string name="race_label_neural_tts_hint">Model disimpan sekali di penyimpanan internal (filesDir/tts_model) agar APK tetap ringan. Otomatis kembali ke TTS bawaan HP jika belum tersedia.</string>
 </resources>

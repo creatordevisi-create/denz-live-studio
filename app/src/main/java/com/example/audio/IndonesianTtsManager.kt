@@ -1,17 +1,15 @@
 package com.example.audio
 
 import android.content.Context
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import com.example.game.RaceCommentaryEvent
 import java.util.Locale
-import java.util.UUID
 
-class IndonesianTtsManager(context: Context) {
+class IndonesianTtsManager(
+    context: Context,
+    private val neuralTtsEngine: NeuralTtsEngine = NeuralTtsEngine(context.applicationContext)
+) {
 
     private val lock = Any()
-    private var tts: TextToSpeech? = null
-    private var isReady = false
     private var isSpeaking = false
     private var currentSpeakingPriority = 0
     private var currentSpeakingIsCommentary = false
@@ -148,54 +146,13 @@ class IndonesianTtsManager(context: Context) {
         )
     )
 
-    init {
-        tts = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                val engine = tts ?: return@TextToSpeech
-                val idLocale = Locale.forLanguageTag("id-ID")
-                val result = engine.setLanguage(idLocale)
-                val ready = result != TextToSpeech.LANG_MISSING_DATA &&
-                    result != TextToSpeech.LANG_NOT_SUPPORTED
-                if (!ready) {
-                    engine.language = Locale.getDefault()
-                }
-                engine.setSpeechRate(GREETING_SPEECH_RATE)
-                engine.setPitch(GREETING_PITCH)
-                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        synchronized(lock) {
-                            isSpeaking = true
-                        }
-                    }
-
-                    override fun onDone(utteranceId: String?) {
-                        onUtteranceFinished()
-                    }
-
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        onUtteranceFinished()
-                    }
-
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        onUtteranceFinished()
-                    }
-                })
-                synchronized(lock) {
-                    isReady = true
-                }
-                drainNextIfIdle()
-            }
-        }
-    }
-
     fun setCommentaryMuted(muted: Boolean) {
         var shouldStopActive = false
         synchronized(lock) {
             isCommentaryMuted = muted
             if (muted) {
-                pendingQueue.removeAll { it.isCommentary }
-                if (isSpeaking && currentSpeakingIsCommentary) {
+                pendingQueue.clear()
+                if (isSpeaking) {
                     shouldStopActive = true
                     isSpeaking = false
                     currentSpeakingPriority = 0
@@ -203,12 +160,9 @@ class IndonesianTtsManager(context: Context) {
                 }
             }
         }
+        neuralTtsEngine.setMuted(muted)
         if (shouldStopActive) {
-            try {
-                tts?.stop()
-            } catch (_: Exception) {
-            }
-            drainNextIfIdle()
+            neuralTtsEngine.stop()
         }
     }
 
@@ -376,10 +330,7 @@ class IndonesianTtsManager(context: Context) {
                 isSpeaking = false
                 currentSpeakingPriority = 0
                 currentSpeakingIsCommentary = false
-                try {
-                    tts?.stop()
-                } catch (_: Exception) {
-                }
+                neuralTtsEngine.stop()
             }
         }
 
@@ -416,42 +367,18 @@ class IndonesianTtsManager(context: Context) {
 
     private fun drainNextIfIdle() {
         val nextItem: QueuedUtterance
-        val engine: TextToSpeech
         synchronized(lock) {
-            if (!isReady || isSpeaking || pendingQueue.isEmpty()) return
-            engine = tts ?: return
+            if (isSpeaking || isCommentaryMuted || pendingQueue.isEmpty()) return
             nextItem = pendingQueue.removeAt(0)
-            if (nextItem.isCommentary && isCommentaryMuted) {
-                return
-            }
             isSpeaking = true
             currentSpeakingPriority = nextItem.priority
             currentSpeakingIsCommentary = nextItem.isCommentary
         }
-        val speakResult = try {
-            if (nextItem.isCommentary) {
-                engine.setSpeechRate(COMMENTARY_SPEECH_RATE)
-                engine.setPitch(COMMENTARY_PITCH)
-            } else {
-                engine.setSpeechRate(GREETING_SPEECH_RATE)
-                engine.setPitch(GREETING_PITCH)
-            }
-            engine.speak(
-                nextItem.text,
-                TextToSpeech.QUEUE_ADD,
-                null,
-                if (nextItem.isCommentary) "comm_${UUID.randomUUID()}" else "join_${UUID.randomUUID()}"
-            )
-        } catch (_: Exception) {
-            TextToSpeech.ERROR
-        }
-        if (speakResult == TextToSpeech.ERROR) {
-            synchronized(lock) {
-                isSpeaking = false
-                currentSpeakingPriority = 0
-                currentSpeakingIsCommentary = false
-            }
-        }
+        neuralTtsEngine.speak(
+            text = nextItem.text,
+            isCommentator = nextItem.isCommentary,
+            onComplete = { onUtteranceFinished() }
+        )
     }
 
     private fun sanitizeDisplayName(raw: String): String {
@@ -483,27 +410,18 @@ class IndonesianTtsManager(context: Context) {
             currentSpeakingPriority = 0
             currentSpeakingIsCommentary = false
         }
-        try {
-            tts?.stop()
-        } catch (_: Exception) {
-        }
+        neuralTtsEngine.stop()
     }
 
     fun shutdown() {
         synchronized(lock) {
             pendingQueue.clear()
             recentlyGreetedMs.clear()
-            isReady = false
             isSpeaking = false
             currentSpeakingPriority = 0
             currentSpeakingIsCommentary = false
         }
-        try {
-            tts?.stop()
-            tts?.shutdown()
-        } catch (_: Exception) {
-        }
-        tts = null
+        neuralTtsEngine.shutdown()
     }
 
     private data class QueuedUtterance(

@@ -122,6 +122,8 @@ dependencies {
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   implementation(libs.rootencoder)
+  // Opsional Sherpa-ONNX Offline TTS: letakkan sherpa-onnx-*.aar di folder app/libs/ lalu aktifkan baris di bawah
+  // implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

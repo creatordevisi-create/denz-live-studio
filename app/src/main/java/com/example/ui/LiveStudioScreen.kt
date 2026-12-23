@@ -67,6 +67,7 @@ import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import com.example.audio.NeuralTtsStatus
 import com.example.game.RaceGameSettings
 import com.example.game.RaceGameUiState
 import com.example.ui.components.CameraEffectsSheet
@@ -223,7 +224,12 @@ fun LiveStudioScreen(
     onToggleRaceSoundMute: () -> Unit = {},
     onToggleRaceRegistrationMode: () -> Unit = {},
     onSimulateRaceFinish: () -> Unit = {},
-    onToggleCleanScreenMode: () -> Unit = {}
+    onToggleCleanScreenMode: () -> Unit = {},
+    neuralTtsStatus: NeuralTtsStatus = NeuralTtsStatus(),
+    onToggleNeuralTts: (Boolean) -> Unit = {},
+    onDownloadNeuralModel: () -> Unit = {},
+    onCancelNeuralDownload: () -> Unit = {},
+    onDeleteNeuralModel: () -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -673,7 +679,12 @@ fun LiveStudioScreen(
                 onSimulateTapLike = onSimulateRaceTapLike,
                 onSimulateBoost1 = onSimulateRaceBoost1,
                 onSimulateBoost2 = onSimulateRaceBoost2,
-                onSimulateRocket = onSimulateRaceRocket
+                onSimulateRocket = onSimulateRaceRocket,
+                neuralTtsStatus = neuralTtsStatus,
+                onToggleNeuralTts = onToggleNeuralTts,
+                onDownloadNeuralModel = onDownloadNeuralModel,
+                onCancelNeuralDownload = onCancelNeuralDownload,
+                onDeleteNeuralModel = onDeleteNeuralModel
             )
         }
     }
