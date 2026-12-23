@@ -1159,9 +1159,11 @@ private fun RaceTrackStadiumBoard(
 
     val leaderKey = top10Runners.firstOrNull()?.userKey
     val leaderProgress = if (isRunning) (top10Runners.firstOrNull()?.progress ?: 0f) else 0f
-    val hasHighSpeedLeader = isRunning && top10Runners.any {
-        !it.isStunned && !it.isFinished && (it.isBoosted || it.strideIntensity >= 0.90f)
-    }
+    val hasHighSpeedLeader = isRunning && (
+        rockets.isNotEmpty() || top10Runners.any {
+            !it.isStunned && !it.isFinished && (it.isBoosted || it.strideIntensity >= 0.72f)
+        }
+    )
 
     // Cache interpolasi posisi total (0f..1f) & fase ayunan lari 60fps untuk semua pelari
     val smoothedProgressByKey = remember { HashMap<String, Float>(64) }
@@ -1234,8 +1236,8 @@ private fun RaceTrackStadiumBoard(
                     if (activeRunner) {
                         val angularSpeed = when {
                             r.isStunned -> 9.0f
-                            r.isBoosted -> 35f + (r.boostMultiplier.coerceAtMost(4f) * 3.8f)
-                            else -> 13.5f + r.strideIntensity.coerceIn(0f, 1.8f) * 21f
+                            r.isBoosted -> 42f + (r.boostMultiplier.coerceAtMost(4f) * 4.5f)
+                            else -> 17.5f + r.strideIntensity.coerceIn(0f, 1.8f) * 28f
                         }
                         phase += angularSpeed * dtSec
                         anyAnimating = true
@@ -1338,7 +1340,7 @@ private fun RaceTrackStadiumBoard(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        // Area stadion oval ditutup penuh rumput hijau stadion berpola garis (stripes) agar kotak kamera belakang tidak menembus
+        // Area stadion lurus side-scrolling ditutup penuh rumput hijau stadion berpola garis (stripes) agar kotak kamera belakang tidak menembus
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2058,7 +2060,7 @@ private fun RaceTrackStadiumBoard(
                 )
             }
 
-            // 8. Animasi ledakan besar saat roket mengenai lintasan oval
+            // 8. Animasi ledakan besar saat roket mengenai lintasan lurus
             explosions.forEach { blast ->
                 val blastSize = 220.dp
                 val bx = blast.centerNormalizedX * totalWidthPx
@@ -2078,7 +2080,7 @@ private fun RaceTrackStadiumBoard(
             }
         }
 
-        // Progress bar titik ringan untuk memantau progres total 5 Lap seluruh pelari
+        // Progress bar titik ringan untuk memantau progres total 500m seluruh pelari
         if (trailingRunnerCount > 0) {
             RacePackMinimapBar(
                 top10Participants = top10Runners,

@@ -1092,9 +1092,9 @@ class RaceGameController(
 
                             val nextProgress = (runner.progress + effectiveSpeed * dtSec).coerceAtMost(1f)
                             val phaseSpeedRad = when {
-                                isBoostingNow -> 34f + (boostMult * 4.0f)
-                                effectiveSpeed > IDLE_SPEED_THRESHOLD -> 14f + (nextIntensity * 22f)
-                                jogLeft > 0.05f -> 7.5f + (jogLeft / JOG_COOLDOWN_SECONDS) * 8f
+                                isBoostingNow -> 42f + (boostMult * 4.5f)
+                                effectiveSpeed > IDLE_SPEED_THRESHOLD -> 18f + (nextIntensity * 28f)
+                                jogLeft > 0.05f -> 9.0f + (jogLeft / JOG_COOLDOWN_SECONDS) * 10f
                                 else -> 0f
                             }
                             val nextPhase = runner.runPhase + (phaseSpeedRad * dtSec)
@@ -1575,9 +1575,9 @@ class RaceGameController(
     companion object {
         private const val TICK_INTERVAL_MS = 33L
         // Kalibrasi sprint panjang 500m: tap-tap super responsif namun lomba tetap seru (~1.5–4 menit)
-        private const val LIKE_INSTANT_STEP = 0.00055f
-        private const val TAP_VELOCITY_IMPULSE = 0.0022f
-        private const val MAX_TAP_SPEED = 0.0155f
+        private const val LIKE_INSTANT_STEP = 0.00072f
+        private const val TAP_VELOCITY_IMPULSE = 0.0032f
+        private const val MAX_TAP_SPEED = 0.0175f
         private const val BOOST_BASE_SPEED_PER_SEC = 0.0068f
         private const val IDLE_SPEED_THRESHOLD = 0.0003f
         private const val TAP_COAST_HOLD_MS = 1150L
