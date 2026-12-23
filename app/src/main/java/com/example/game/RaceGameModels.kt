@@ -49,6 +49,16 @@ sealed class RaceSoundEvent {
     data object RaceFinished : RaceSoundEvent()
 }
 
+sealed class RaceCommentaryEvent {
+    data object RaceStart : RaceCommentaryEvent()
+    data class LeaderOvertake(val runnerName: String) : RaceCommentaryEvent()
+    data class Boost(val runnerName: String, val giftLabel: String) : RaceCommentaryEvent()
+    data class Rocket(val senderName: String) : RaceCommentaryEvent()
+    data class PeriodicHype(val leaderName: String) : RaceCommentaryEvent()
+    data object FinalStretch : RaceCommentaryEvent()
+    data class RaceFinished(val winnerName: String) : RaceCommentaryEvent()
+}
+
 data class TrailingDotSample(
     val progress: Float,
     val colorHex: Long
@@ -155,7 +165,7 @@ data class RaceGameUiState(
 const val RACE_TOP_RENDER_LIMIT: Int = 10
 const val RACE_MAX_TRAILING_DOTS: Int = 50
 const val RACE_TOTAL_LAPS: Int = 5
-const val RACE_TRACK_METERS: Int = 500 // Lintasan lurus panjang 500m (penanda tiap 50m)
+const val RACE_TRACK_METERS: Int = 2000 // Lintasan lurus panjang 2000m (penanda tiap 50m)
 const val RACE_ROCKET_FLIGHT_SECONDS: Float = 10.0f
 val raceMaxParticipantOptions: List<Int> = listOf(10, 20, 50, 100, 0)
 

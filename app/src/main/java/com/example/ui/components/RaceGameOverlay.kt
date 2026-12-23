@@ -97,6 +97,7 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -1236,8 +1237,8 @@ private fun RaceTrackStadiumBoard(
                     if (activeRunner) {
                         val angularSpeed = when {
                             r.isStunned -> 9.0f
-                            r.isBoosted -> 42f + (r.boostMultiplier.coerceAtMost(4f) * 4.5f)
-                            else -> 17.5f + r.strideIntensity.coerceIn(0f, 1.8f) * 28f
+                            r.isBoosted -> 48f + (r.boostMultiplier.coerceAtMost(4f) * 5.0f)
+                            else -> 22f + r.strideIntensity.coerceIn(0f, 1.85f) * 32f
                         }
                         phase += angularSpeed * dtSec
                         anyAnimating = true
@@ -1373,9 +1374,9 @@ private fun RaceTrackStadiumBoard(
             val laneH = trackH / visibleLaneCount.toFloat()
             val baseSpriteHeightDp = (with(density) { laneH.toDp() } * 1.48f).coerceIn(30.dp, 50.dp)
 
-            // Skala dunia horizontal: 5x lebar layar untuk jarak 0m..500m (sehingga 50m = 0.5x layar, jelas & terasa panjang)
+            // Skala dunia horizontal panjang 2000m: 36x lebar layar (50m ≈ 0.90x layar) agar latar & garis jarak melesat cepat ke kiri!
             val startWorldX = totalWidthPx * 0.14f
-            val worldTrackSpanPx = totalWidthPx * 5.0f
+            val worldTrackSpanPx = totalWidthPx * 36.0f
             val finishWorldX = startWorldX + worldTrackSpanPx
             val maxCamWorldX = (finishWorldX + totalWidthPx * 0.16f - totalWidthPx).coerceAtLeast(0f)
             val camAnchorX = totalWidthPx * 0.68f
@@ -1488,18 +1489,18 @@ private fun RaceTrackStadiumBoard(
                     )
                 }
 
-                // Penanda jarak setiap 50m (50m, 100m, ..., 450m) melintasi semua jalur
+                // Penanda jarak setiap 50m (50m, 100m, ..., 1950m) melintasi semua jalur + lencana jarak di atas lintasan
                 val markerStepMeters = 50
                 var m = markerStepMeters
                 while (m < RACE_TRACK_METERS) {
                     val mx = (startWorldX + (m.toFloat() / RACE_TRACK_METERS) * worldTrackSpanPx) - camX
-                    if (mx in -20f..(canvasW + 20f)) {
+                    if (mx in -40f..(canvasW + 40f)) {
                         val isHundred = m % 100 == 0
                         drawLine(
-                            color = Color.White.copy(alpha = if (isHundred) 0.72f else 0.44f),
+                            color = Color.White.copy(alpha = if (isHundred) 0.78f else 0.48f),
                             start = Offset(mx, trackTopY),
                             end = Offset(mx, trackBottomY),
-                            strokeWidth = if (isHundred) 2.2.dp.toPx() else 1.3.dp.toPx()
+                            strokeWidth = if (isHundred) 2.4.dp.toPx() else 1.4.dp.toPx()
                         )
                     }
                     m += markerStepMeters
@@ -1531,7 +1532,7 @@ private fun RaceTrackStadiumBoard(
                     )
                 }
 
-                // Garis FINISH papan catur hitam-putih ganda + tepi emas di 500m
+                // Garis FINISH papan catur hitam-putih ganda + tepi emas di 2000m
                 val finishX = finishWorldX - camX
                 if (finishX in -48f..(canvasW + 48f)) {
                     val fCellW = 8.5.dp.toPx()
@@ -1551,92 +1552,104 @@ private fun RaceTrackStadiumBoard(
                     drawLine(GiftGold, Offset(fLeft + fCellW * fCols, trackTopY), Offset(fLeft + fCellW * fCols, trackBottomY), strokeWidth = 2.4.dp.toPx())
                 }
 
-                // Garis angin layar (screen-edge speed lines) saat ada pelari Boost / kecepatan tinggi
+                // Garis angin layar (screen-edge speed lines) saat pelari ngebut / Boost / Roket
                 if (hasHighSpeedLeader) {
-                    val streakCount = 10
+                    val streakCount = 12
                     for (k in 0 until streakCount) {
                         val yBand = if (k % 2 == 0) {
-                            (trackTopY * (0.18f + (k * 0.13f % 0.65f)))
+                            (trackTopY * (0.16f + (k * 0.13f % 0.66f)))
                         } else {
-                            trackBottomY + (canvasH - trackBottomY) * (0.20f + (k * 0.19f % 0.65f))
+                            trackBottomY + (canvasH - trackBottomY) * (0.18f + (k * 0.19f % 0.66f))
                         }
-                        val speedOff = ((animClockSec * 820f + k * 173f) % (canvasW + 220f))
-                        val lineLen = (55f + (k % 3) * 32f)
-                        val lxEnd = canvasW + 110f - speedOff
+                        val speedOff = ((animClockSec * 1080f + k * 173f) % (canvasW + 240f))
+                        val lineLen = (68f + (k % 3) * 38f)
+                        val lxEnd = canvasW + 120f - speedOff
                         val lxStart = lxEnd - lineLen
                         drawLine(
-                            color = Color.White.copy(alpha = 0.38f),
+                            color = Color.White.copy(alpha = 0.44f),
                             start = Offset(lxStart, yBand),
                             end = Offset(lxEnd, yBand),
-                            strokeWidth = 2.dp.toPx(),
+                            strokeWidth = 2.2.dp.toPx(),
                             cap = StrokeCap.Round
                         )
                     }
                 }
             }
 
-            // Label papan jarak di rumput atas lintasan (START, 50m, 100m, ..., 450m, FINISH) yang ikut bergeser
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = Color(0xFF131A20).copy(alpha = 0.88f),
-                border = BorderStroke(1.dp, GiftGold),
-                modifier = Modifier
-                    .offset {
-                        @Suppress("UNUSED_EXPRESSION")
-                        frameTick
-                        val sx = (startWorldX - cameraWorldX() - 26.dp.toPx()).roundToInt()
-                        val sy = (trackTopY - 26.dp.toPx()).coerceAtLeast(3f).roundToInt()
-                        IntOffset(x = sx, y = sy)
-                    }
-                    .width(52.dp)
-            ) {
-                Text(
-                    text = "START",
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.Black,
-                    color = GiftGold,
-                    maxLines = 1,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                )
+            // Label papan jarak di rumput atas lintasan (START, 50m..1950m) menggunakan 1 Canvas ringan agar tetap 60fps
+            val markerTextPaint = remember(density) {
+                android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    textAlign = android.graphics.Paint.Align.CENTER
+                    typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+                }
             }
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                @Suppress("UNUSED_EXPRESSION")
+                frameTick
+                val camX = cameraWorldX()
+                val pillTop = (trackTopY - 24.dp.toPx()).coerceAtLeast(3f)
+                val pillH = 16.dp.toPx()
+                val pillW = 46.dp.toPx()
+                val cornerR = CornerRadius(pillH * 0.5f, pillH * 0.5f)
+                val textBaselineY = pillTop + pillH * 0.71f
 
-            val distanceMarkers = remember { (50 until RACE_TRACK_METERS step 50).toList() }
-            distanceMarkers.forEach { markerMeters ->
-                val isHundred = markerMeters % 100 == 0
-                val markerFrac = markerMeters.toFloat() / RACE_TRACK_METERS.toFloat()
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (isHundred) Color(0xFF131A20).copy(alpha = 0.86f) else Color(0xFF131A20).copy(alpha = 0.68f),
-                    border = BorderStroke(if (isHundred) 1.dp else 0.7.dp, if (isHundred) GiftGold else Color.White.copy(alpha = 0.65f)),
-                    modifier = Modifier
-                        .offset {
-                            @Suppress("UNUSED_EXPRESSION")
-                            frameTick
-                            val mx = (startWorldX + markerFrac * worldTrackSpanPx) - cameraWorldX()
-                            val xPx = if (mx in -60f..(totalWidthPx + 60f)) {
-                                (mx - 20.dp.toPx()).roundToInt()
-                            } else {
-                                (-200.dp.toPx()).roundToInt()
-                            }
-                            val sy = (trackTopY - 24.dp.toPx()).coerceAtLeast(3f).roundToInt()
-                            IntOffset(x = xPx, y = sy)
-                        }
-                        .width(40.dp)
-                ) {
-                    Text(
-                        text = "${markerMeters}m",
-                        fontSize = if (isHundred) 8.sp else 7.2.sp,
-                        fontWeight = FontWeight.Black,
-                        color = if (isHundred) GiftGold else Color.White,
-                        maxLines = 1,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.5.dp)
+                // Label START
+                val startScreenX = startWorldX - camX
+                if (startScreenX in -60f..(size.width + 60f)) {
+                    val left = startScreenX - pillW * 0.55f
+                    val pw = pillW * 1.1f
+                    drawRoundRect(
+                        color = Color(0xFF131A20).copy(alpha = 0.90f),
+                        topLeft = Offset(left, pillTop),
+                        size = Size(pw, pillH),
+                        cornerRadius = cornerR
                     )
+                    drawRoundRect(
+                        color = GiftGold,
+                        topLeft = Offset(left, pillTop),
+                        size = Size(pw, pillH),
+                        cornerRadius = cornerR,
+                        style = Stroke(width = 1.2.dp.toPx())
+                    )
+                    markerTextPaint.color = android.graphics.Color.rgb(255, 213, 79)
+                    markerTextPaint.textSize = 8.5.sp.toPx()
+                    drawContext.canvas.nativeCanvas.drawText("START", startScreenX, textBaselineY, markerTextPaint)
+                }
+
+                // Label 50m..1950m (hanya gambar yang terlihat di viewport!)
+                val step = 50
+                var m = step
+                while (m < RACE_TRACK_METERS) {
+                    val mx = (startWorldX + (m.toFloat() / RACE_TRACK_METERS) * worldTrackSpanPx) - camX
+                    if (mx in -50f..(size.width + 50f)) {
+                        val isHundred = m % 100 == 0
+                        val left = mx - pillW * 0.5f
+                        drawRoundRect(
+                            color = Color(0xFF131A20).copy(alpha = if (isHundred) 0.88f else 0.70f),
+                            topLeft = Offset(left, pillTop),
+                            size = Size(pillW, pillH),
+                            cornerRadius = cornerR
+                        )
+                        drawRoundRect(
+                            color = if (isHundred) GiftGold else Color.White.copy(alpha = 0.65f),
+                            topLeft = Offset(left, pillTop),
+                            size = Size(pillW, pillH),
+                            cornerRadius = cornerR,
+                            style = Stroke(width = if (isHundred) 1.1.dp.toPx() else 0.8.dp.toPx())
+                        )
+                        markerTextPaint.color = if (isHundred) {
+                            android.graphics.Color.rgb(255, 213, 79)
+                        } else {
+                            android.graphics.Color.WHITE
+                        }
+                        markerTextPaint.textSize = if (isHundred) 8.2.sp.toPx() else 7.4.sp.toPx()
+                        drawContext.canvas.nativeCanvas.drawText("${m}m", mx, textBaselineY, markerTextPaint)
+                    }
+                    m += step
                 }
             }
 
-            // Gerbang & label FINISH 500m di ujung kanan lintasan
+            // Gerbang & label FINISH 2000m di ujung kanan lintasan
             FinishArchBadge(
                 modifier = Modifier.offset {
                     @Suppress("UNUSED_EXPRESSION")
@@ -2080,7 +2093,7 @@ private fun RaceTrackStadiumBoard(
             }
         }
 
-        // Progress bar titik ringan untuk memantau progres total 500m seluruh pelari
+        // Progress bar titik ringan untuk memantau progres total 2000m seluruh pelari
         if (trailingRunnerCount > 0) {
             RacePackMinimapBar(
                 top10Participants = top10Runners,

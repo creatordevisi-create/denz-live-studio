@@ -279,23 +279,11 @@ fun LiveStudioScreen(
                     .background(StudioObsidian),
                 contentAlignment = Alignment.Center
             ) {
-                // Kunci rasio preview kamera tepat 9:16 (1080x1920) di tengah layar
-                // agar proporsi wajah & objek tidak melar di layar HP tinggi maupun tablet.
-                val targetAspectRatio = 9f / 16f
-                val containerAspectRatio = if (maxHeight > 0.dp) maxWidth / maxHeight else targetAspectRatio
-                val cameraPreviewModifier = if (containerAspectRatio > targetAspectRatio) {
-                    Modifier
-                        .fillMaxHeight()
-                        .aspectRatio(targetAspectRatio, matchHeightConstraintsFirst = true)
-                } else {
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(targetAspectRatio, matchHeightConstraintsFirst = false)
-                }
-
-                // 1. Layar Preview Kamera OpenGlView (terkunci 9:16 dengan AspectRatioMode.Adjust)
+                // 1. Layar Preview Kamera OpenGlView full-screen dengan AspectRatioMode.Fill (FILL_CENTER/centerCrop)
+                // agar proporsi wajah & objek tidak pernah gepeng atau tertarik di semua rasio layar/orientasi.
                 Box(
-                    modifier = cameraPreviewModifier
+                    modifier = Modifier
+                        .fillMaxSize()
                         .clipToBounds()
                         .background(Color.Black),
                     contentAlignment = Alignment.Center
@@ -303,9 +291,12 @@ fun LiveStudioScreen(
                     AndroidView(
                         factory = { ctx ->
                             OpenGlView(ctx).also { glView ->
-                                glView.setAspectRatioMode(AspectRatioMode.Adjust)
+                                glView.setAspectRatioMode(AspectRatioMode.Fill)
                                 onAttachOpenGlView(glView)
                             }
+                        },
+                        update = { glView ->
+                            glView.setAspectRatioMode(AspectRatioMode.Fill)
                         },
                         modifier = Modifier
                             .fillMaxSize()

@@ -47,6 +47,8 @@ class LiveStreamManager(
     private var openGlView: OpenGlView? = null
     private var isSurfaceReady = false
     private var isFrontCamera = true
+    private var lastPreviewWidth = 1080
+    private var lastPreviewHeight = 1920
 
     private var currentCameraEffect: CameraEffect = CameraEffect.NORMAL
     private val activeEffectFilters = mutableListOf<BaseFilterRender>()
@@ -117,6 +119,7 @@ class LiveStreamManager(
                 isSurfaceReady = holder.surface?.isValid == true
                 if (isSurfaceReady) {
                     applyPreviewAspectRatio(view)
+                    syncCameraOrientation(view)
                 }
             }
 
@@ -163,7 +166,28 @@ class LiveStreamManager(
     private fun applyPreviewAspectRatio(view: OpenGlView? = openGlView) {
         val targetView = view ?: return
         try {
-            targetView.setAspectRatioMode(AspectRatioMode.Adjust)
+            // AspectRatioMode.Fill = FILL_CENTER (centerCrop) tanpa distorsi/gepeng
+            targetView.setAspectRatioMode(AspectRatioMode.Fill)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun resolveCameraRotation(): Int = CameraHelper.getCameraOrientation(context)
+
+    private fun syncCameraOrientation(
+        view: OpenGlView? = openGlView,
+        rawWidth: Int = lastPreviewWidth,
+        rawHeight: Int = lastPreviewHeight
+    ) {
+        val targetView = view ?: return
+        val rotation = resolveCameraRotation()
+        val isPortraitRotation = rotation == 90 || rotation == 270
+        val orientedW = if (isPortraitRotation) minOf(rawWidth, rawHeight) else maxOf(rawWidth, rawHeight)
+        val orientedH = if (isPortraitRotation) maxOf(rawWidth, rawHeight) else minOf(rawWidth, rawHeight)
+        try {
+            targetView.setAspectRatioMode(AspectRatioMode.Fill)
+            targetView.setRotation(rotation)
+            targetView.setEncoderSize(orientedW.coerceAtLeast(1), orientedH.coerceAtLeast(1))
         } catch (_: Exception) {
         }
     }
@@ -196,8 +220,13 @@ class LiveStreamManager(
     fun startPreviewSafe() {
         val camera = rtmpCamera2 ?: return
         val view = openGlView ?: return
-        if (!isSurfaceReady || view.holder.surface?.isValid != true || camera.isOnPreview) return
+        if (!isSurfaceReady || view.holder.surface?.isValid != true) return
+        if (camera.isOnPreview) {
+            syncCameraOrientation(view)
+            return
+        }
 
+        val rotation = resolveCameraRotation()
         applyPreviewAspectRatio(view)
         val facing = if (isFrontCamera) CameraHelper.Facing.FRONT else CameraHelper.Facing.BACK
         try {
@@ -209,20 +238,23 @@ class LiveStreamManager(
             val chosen = chooseBest16By9Size(supportedSizes)
 
             if (chosen != null) {
-                camera.startPreview(facing, chosen.width, chosen.height)
-                val portraitW = minOf(chosen.width, chosen.height)
-                val portraitH = maxOf(chosen.width, chosen.height)
-                onResolutionChanged("${portraitW}x${portraitH}")
+                lastPreviewWidth = chosen.width
+                lastPreviewHeight = chosen.height
+                camera.startPreview(facing, chosen.width, chosen.height, rotation)
+                val isPortraitRotation = rotation == 90 || rotation == 270
+                val displayW = if (isPortraitRotation) minOf(chosen.width, chosen.height) else maxOf(chosen.width, chosen.height)
+                val displayH = if (isPortraitRotation) maxOf(chosen.width, chosen.height) else minOf(chosen.width, chosen.height)
+                onResolutionChanged("${displayW}x${displayH}")
             } else {
                 camera.startPreview(facing)
                 onResolutionChanged("720x1280")
             }
-            applyPreviewAspectRatio(view)
+            syncCameraOrientation(view, lastPreviewWidth, lastPreviewHeight)
         } catch (_: Exception) {
             try {
                 if (!camera.isOnPreview && view.holder.surface?.isValid == true) {
                     camera.startPreview(facing)
-                    applyPreviewAspectRatio(view)
+                    syncCameraOrientation(view, lastPreviewWidth, lastPreviewHeight)
                     onResolutionChanged("720x1280")
                 }
             } catch (_: Exception) {
@@ -294,20 +326,24 @@ class LiveStreamManager(
         try {
             camera.switchCamera()
             isFrontCamera = !isFrontCamera
-            applyPreviewAspectRatio(view)
-            view?.post {
-                applyPreviewAspectRatio(view)
-                view.requestLayout()
-            }
             val supportedSizes = if (isFrontCamera) {
                 camera.resolutionsFront
             } else {
                 camera.resolutionsBack
             }
             chooseBest16By9Size(supportedSizes)?.let { chosen ->
-                val portraitW = minOf(chosen.width, chosen.height)
-                val portraitH = maxOf(chosen.width, chosen.height)
-                onResolutionChanged("${portraitW}x${portraitH}")
+                lastPreviewWidth = chosen.width
+                lastPreviewHeight = chosen.height
+                val rotation = resolveCameraRotation()
+                val isPortraitRotation = rotation == 90 || rotation == 270
+                val displayW = if (isPortraitRotation) minOf(chosen.width, chosen.height) else maxOf(chosen.width, chosen.height)
+                val displayH = if (isPortraitRotation) maxOf(chosen.width, chosen.height) else minOf(chosen.width, chosen.height)
+                onResolutionChanged("${displayW}x${displayH}")
+            }
+            syncCameraOrientation(view, lastPreviewWidth, lastPreviewHeight)
+            view?.post {
+                syncCameraOrientation(view, lastPreviewWidth, lastPreviewHeight)
+                view.requestLayout()
             }
         } catch (e: Exception) {
             onConnectionFailed("Gagal mengganti kamera: ${e.localizedMessage}")

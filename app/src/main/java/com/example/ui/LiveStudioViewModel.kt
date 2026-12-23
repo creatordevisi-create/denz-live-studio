@@ -284,7 +284,18 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         viewModelScope.launch {
+            raceGameController.commentaryEvents.collect { event ->
+                val raceState = raceGameController.state.value
+                indonesianTtsManager.speakRaceCommentary(
+                    event = event,
+                    isMuted = raceState.settings.isSoundMuted
+                )
+            }
+        }
+
+        viewModelScope.launch {
             raceGameController.state.collect { raceState ->
+                indonesianTtsManager.setCommentaryMuted(raceState.settings.isSoundMuted)
                 raceSoundManager.updateAudioState(
                     bgmVolume = raceState.settings.bgmVolume,
                     sfxVolume = raceState.settings.sfxVolume,
@@ -770,7 +781,10 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     fun toggleRaceTestPanel() = raceGameController.toggleTestPanel()
     fun toggleRaceLeaderboardTicker() = raceGameController.toggleLeaderboardTicker()
     fun toggleRaceAutoTapTest() = raceGameController.toggleAutoTapTest()
-    fun toggleRaceSoundMute() = raceGameController.toggleSoundMute()
+    fun toggleRaceSoundMute() {
+        raceGameController.toggleSoundMute()
+        indonesianTtsManager.setCommentaryMuted(raceGameController.state.value.settings.isSoundMuted)
+    }
     fun toggleRaceRegistrationMode() = raceGameController.toggleRegistrationMode()
 
     fun startRaceGame() {

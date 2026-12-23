@@ -27,6 +27,12 @@ class RaceGameController(
     )
     val soundEvents: SharedFlow<RaceSoundEvent> = _soundEvents.asSharedFlow()
 
+    private val _commentaryEvents = MutableSharedFlow<RaceCommentaryEvent>(
+        extraBufferCapacity = 16,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val commentaryEvents: SharedFlow<RaceCommentaryEvent> = _commentaryEvents.asSharedFlow()
+
     private var tickJob: Job? = null
     private var countdownJob: Job? = null
     private var autoTapJob: Job? = null
@@ -34,11 +40,13 @@ class RaceGameController(
     private var boomBannerJob: Job? = null
     private var raceStartElapsedMs: Long = 0L
     private var lastLeaderboardUpdateMs: Long = 0L
+    private var lastCommentaryEventMs: Long = 0L
     private var nextFinishOrder: Int = 1
     private var simRunnerIndex: Int = 0
     private var rocketLaunchToggle: Boolean = false
     private var lastLeaderKey: String? = null
     private var hasPlayedFinalStretchCheer: Boolean = false
+    private var hasAnnouncedFinalStretchCommentary: Boolean = false
 
     fun toggleGameVisibility() {
         _state.update { current ->
@@ -211,6 +219,8 @@ class RaceGameController(
         nextFinishOrder = 1
         lastLeaderKey = preparedRunners.firstOrNull()?.userKey
         hasPlayedFinalStretchCheer = false
+        hasAnnouncedFinalStretchCommentary = false
+        lastCommentaryEventMs = 0L
         lastLeaderboardUpdateMs = System.currentTimeMillis()
         val snapshot = computeRenderSnapshot(preparedRunners, RaceStatus.COUNTDOWN)
         val leaderboard = buildLeaderboardSnapshot(preparedRunners, RaceStatus.COUNTDOWN)
@@ -256,6 +266,7 @@ class RaceGameController(
                 )
             }
             showNotice("Lomba Ronde #${_state.value.roundNumber} (${RACE_TRACK_METERS}m) DIMULAI! Tap-tap layar untuk melesat!")
+            emitCommentary(RaceCommentaryEvent.RaceStart)
             startTickLoop()
             if (_state.value.isAutoTapTestEnabled) {
                 startAutoTapLoop()
@@ -864,6 +875,7 @@ class RaceGameController(
             )
         }
         _soundEvents.tryEmit(RaceSoundEvent.BoostPowerUp)
+        emitCommentary(RaceCommentaryEvent.Boost(runnerName = username, giftLabel = giftLabel))
         showNotice(customNotice ?: "@$username AUTO BOOST $giftLabel (${durationSeconds}d • x$multiplier)!")
     }
 
@@ -902,6 +914,7 @@ class RaceGameController(
             state.copy(activeRockets = state.activeRockets + newProjectiles)
         }
         _soundEvents.tryEmit(RaceSoundEvent.RocketLaunch)
+        emitCommentary(RaceCommentaryEvent.Rocket(senderName = senderName))
         showNotice("👑 BADAI ROKET SULTAN! ${picked.size} pelari acak dibidik @$senderName!")
     }
 
@@ -952,6 +965,7 @@ class RaceGameController(
             state.copy(activeRockets = state.activeRockets + projectile)
         }
         _soundEvents.tryEmit(RaceSoundEvent.RocketLaunch)
+        emitCommentary(RaceCommentaryEvent.Rocket(senderName = senderName))
         showNotice("🚀 ROKET MELUNCUR! 10 detik menuju ${selectedTargets.size} pelari!")
     }
 
@@ -1021,9 +1035,6 @@ class RaceGameController(
                         } else {
                             runner
                         }
-                    } else if (!hitByRocket && !hadBoost && !hadShield && !hadStun && !hadJog && runner.currentSpeed <= 0f) {
-                        // Fast-path: pelari diam tanpa boost/perisai/stun/jogging tidak perlu alokasi objek baru (hemat GC)
-                        runner
                     } else {
                         var boostLeft = (runner.boostRemainingSeconds - dtSec).coerceAtLeast(0f)
                         var boostMult = if (boostLeft > 0.05f) runner.boostMultiplier else 1f
@@ -1086,16 +1097,16 @@ class RaceGameController(
                                 jogLeft = 0f
                             }
                             val effectiveSpeed = when {
-                                isBoostingNow -> maxOf(decayedTapSpeed, BOOST_BASE_SPEED_PER_SEC * boostMult)
-                                else -> decayedTapSpeed
+                                isBoostingNow -> maxOf(BASE_RUN_SPEED_PER_SEC, decayedTapSpeed, BOOST_BASE_SPEED_PER_SEC * boostMult)
+                                else -> maxOf(BASE_RUN_SPEED_PER_SEC, decayedTapSpeed)
                             }
 
                             val nextProgress = (runner.progress + effectiveSpeed * dtSec).coerceAtMost(1f)
+                            val activeStrideIntensity = (effectiveSpeed / MAX_TAP_SPEED).coerceIn(0.45f, 1.85f)
                             val phaseSpeedRad = when {
-                                isBoostingNow -> 42f + (boostMult * 4.5f)
-                                effectiveSpeed > IDLE_SPEED_THRESHOLD -> 18f + (nextIntensity * 28f)
-                                jogLeft > 0.05f -> 9.0f + (jogLeft / JOG_COOLDOWN_SECONDS) * 10f
-                                else -> 0f
+                                isBoostingNow -> 48f + (boostMult * 5.0f)
+                                effectiveSpeed > BASE_RUN_SPEED_PER_SEC * 1.15f -> 24f + (activeStrideIntensity * 32f)
+                                else -> 20f + (activeStrideIntensity * 14f)
                             }
                             val nextPhase = runner.runPhase + (phaseSpeedRad * dtSec)
 
@@ -1123,9 +1134,9 @@ class RaceGameController(
                                     boostKind = activeBoostKind,
                                     shieldRemainingSeconds = shieldLeft,
                                     stunRemainingSeconds = stunLeft,
-                                    currentSpeed = decayedTapSpeed,
-                                    tapIntensity = nextIntensity,
-                                    jogCooldownSeconds = jogLeft,
+                                    currentSpeed = maxOf(decayedTapSpeed, BASE_RUN_SPEED_PER_SEC),
+                                    tapIntensity = maxOf(nextIntensity, activeStrideIntensity),
+                                    jogCooldownSeconds = maxOf(jogLeft, 0.35f),
                                     runPhase = nextPhase
                                 )
                             }
@@ -1191,14 +1202,25 @@ class RaceGameController(
                         val prevLeaderKey = lastLeaderKey
                         if (prevLeaderKey != null &&
                             currentLeader.userKey != prevLeaderKey &&
-                            currentLeader.progress > 0.05f
+                            currentLeader.progress > 0.02f
                         ) {
                             _soundEvents.tryEmit(RaceSoundEvent.LeaderOvertake)
+                            emitCommentary(RaceCommentaryEvent.LeaderOvertake(currentLeader.username))
                         }
                         lastLeaderKey = currentLeader.userKey
                         if (!hasPlayedFinalStretchCheer && currentLeader.progress >= 0.85f) {
                             hasPlayedFinalStretchCheer = true
                             _soundEvents.tryEmit(RaceSoundEvent.FinalStretch)
+                        }
+                        val finalStretchThreshold = ((RACE_TRACK_METERS - FINAL_STRETCH_METERS).toFloat() / RACE_TRACK_METERS)
+                            .coerceIn(0.75f, 0.96f)
+                        if (!hasAnnouncedFinalStretchCommentary && currentLeader.progress >= finalStretchThreshold) {
+                            hasAnnouncedFinalStretchCommentary = true
+                            emitCommentary(RaceCommentaryEvent.FinalStretch)
+                        } else if (lastCommentaryEventMs > 0L &&
+                            (nowMs - lastCommentaryEventMs) >= PERIODIC_HYPE_INTERVAL_MS
+                        ) {
+                            emitCommentary(RaceCommentaryEvent.PeriodicHype(currentLeader.username))
                         }
                     }
                     val nextLeaderboard = if (shouldRefreshLeaderboard) {
@@ -1271,6 +1293,9 @@ class RaceGameController(
         boomBannerJob?.cancel()
         val winner = _state.value.results.firstOrNull()?.username
         _soundEvents.tryEmit(RaceSoundEvent.RaceFinished)
+        if (!winner.isNullOrBlank()) {
+            emitCommentary(RaceCommentaryEvent.RaceFinished(winner))
+        }
         showNotice(
             if (winner != null) "SELESAI! Juara 1: @$winner" else "Waktu habis! Lomba selesai"
         )
@@ -1572,13 +1597,19 @@ class RaceGameController(
         boomBannerJob?.cancel()
     }
 
+    private fun emitCommentary(event: RaceCommentaryEvent) {
+        lastCommentaryEventMs = System.currentTimeMillis()
+        _commentaryEvents.tryEmit(event)
+    }
+
     companion object {
         private const val TICK_INTERVAL_MS = 33L
-        // Kalibrasi sprint panjang 500m: tap-tap super responsif namun lomba tetap seru (~1.5–4 menit)
-        private const val LIKE_INSTANT_STEP = 0.00072f
-        private const val TAP_VELOCITY_IMPULSE = 0.0032f
-        private const val MAX_TAP_SPEED = 0.0175f
-        private const val BOOST_BASE_SPEED_PER_SEC = 0.0068f
+        // Kalibrasi marathon panjang 2000m: pelari terlihat ngebut, tapi lomba tetap seru (~3–5 menit)
+        private const val BASE_RUN_SPEED_PER_SEC = 0.0018f
+        private const val LIKE_INSTANT_STEP = 0.00022f
+        private const val TAP_VELOCITY_IMPULSE = 0.00145f
+        private const val MAX_TAP_SPEED = 0.0088f
+        private const val BOOST_BASE_SPEED_PER_SEC = 0.0028f
         private const val IDLE_SPEED_THRESHOLD = 0.0003f
         private const val TAP_COAST_HOLD_MS = 1150L
         private const val TAP_STOP_TIMEOUT_MS = 4600L
@@ -1593,5 +1624,7 @@ class RaceGameController(
         private const val BOOM_BANNER_DURATION_MS = 3000L
         private const val LEADERBOARD_UPDATE_INTERVAL_MS = 750L
         private const val NOTICE_DURATION_MS = 3200L
+        private const val PERIODIC_HYPE_INTERVAL_MS = 13_500L
+        private const val FINAL_STRETCH_METERS = 250
     }
 }
