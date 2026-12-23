@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.DirectionsRun
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Link
@@ -63,10 +65,16 @@ import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import com.example.game.RaceGameSettings
+import com.example.game.RaceGameUiState
+import com.example.game.RaceStatus
 import com.example.ui.components.CameraEffectsSheet
 import com.example.ui.components.GiftMappingSheet
 import com.example.ui.components.GiftVideoOverlay
 import com.example.ui.components.JoinGreetingBanner
+import com.example.ui.components.RaceGameOverlay
+import com.example.ui.components.RaceGameSettingsSheet
+import com.example.ui.components.RaceWinnerOverlay
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -105,6 +113,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -146,6 +155,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TikTokCyan
 import com.example.ui.theme.TikTokRose
+import com.pedro.encoder.utils.gl.AspectRatioMode
 import com.pedro.library.view.OpenGlView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -191,7 +201,23 @@ fun LiveStudioScreen(
     onClearStatusMessage: () -> Unit,
     onOpenCameraEffects: () -> Unit = {},
     onCloseCameraEffects: () -> Unit = {},
-    onSelectCameraEffect: (CameraEffect) -> Unit = {}
+    onSelectCameraEffect: (CameraEffect) -> Unit = {},
+    raceGameState: RaceGameUiState = RaceGameUiState(),
+    onToggleRaceGame: () -> Unit = {},
+    onStartRaceGame: () -> Unit = {},
+    onResetRaceGame: () -> Unit = {},
+    onStartNewRaceRound: () -> Unit = {},
+    onOpenRaceGameSettings: () -> Unit = {},
+    onCloseRaceGameSettings: () -> Unit = {},
+    onSaveRaceGameSettings: (RaceGameSettings) -> Unit = {},
+    onSimulateRaceFollowOnly: () -> Unit = {},
+    onSimulateRaceRunnerJoin: () -> Unit = {},
+    onSimulateRaceTapLike: () -> Unit = {},
+    onSimulateRaceBoost1: () -> Unit = {},
+    onSimulateRaceBoost2: () -> Unit = {},
+    onSimulateRaceRocket: () -> Unit = {},
+    onToggleRaceTestPanel: () -> Unit = {},
+    onSimulateRaceFinish: () -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -240,19 +266,31 @@ fun LiveStudioScreen(
                     .background(StudioObsidian),
                 contentAlignment = Alignment.Center
             ) {
-                val previewModifier = if (maxWidth / maxHeight.coerceAtLeast(1.dp) > 0.65f) {
+                // Kunci rasio preview kamera tepat 9:16 (1080x1920) di tengah layar
+                // agar proporsi wajah & objek tidak melar di layar HP tinggi maupun tablet.
+                val targetAspectRatio = 9f / 16f
+                val containerAspectRatio = if (maxHeight > 0.dp) maxWidth / maxHeight else targetAspectRatio
+                val cameraPreviewModifier = if (containerAspectRatio > targetAspectRatio) {
                     Modifier
-                        .aspectRatio(9f / 16f)
-                        .fillMaxSize()
+                        .fillMaxHeight()
+                        .aspectRatio(targetAspectRatio, matchHeightConstraintsFirst = true)
                 } else {
-                    Modifier.fillMaxSize()
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(targetAspectRatio, matchHeightConstraintsFirst = false)
                 }
 
-                Box(modifier = previewModifier) {
-                    // 1. Layar Preview Penuh OpenGlView (9:16)
+                // 1. Layar Preview Kamera OpenGlView (terkunci 9:16 dengan AspectRatioMode.Adjust)
+                Box(
+                    modifier = cameraPreviewModifier
+                        .clipToBounds()
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center
+                ) {
                     AndroidView(
                         factory = { ctx ->
                             OpenGlView(ctx).also { glView ->
+                                glView.setAspectRatioMode(AspectRatioMode.Adjust)
                                 onAttachOpenGlView(glView)
                             }
                         },
@@ -260,6 +298,10 @@ fun LiveStudioScreen(
                             .fillMaxSize()
                             .testTag("opengl_preview")
                     )
+                }
+
+                // 2. Layer Mode Game, Video Gift & HUD Overlay memenuhi layar penuh
+                Box(modifier = Modifier.fillMaxSize()) {
 
                     if (uiState.streamMode == StreamMode.GAME_SCREEN) {
                         Box(
@@ -380,6 +422,45 @@ fun LiveStudioScreen(
                         }
                     }
 
+                    // 3b. Mini-Game Interaktif Balap Lari Live Overlay
+                    if (raceGameState.isGameModeVisible) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(top = 74.dp, start = 12.dp, end = 12.dp)
+                                .fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            RaceGameOverlay(
+                                state = raceGameState,
+                                onStartRace = onStartRaceGame,
+                                onResetRace = onResetRaceGame,
+                                onStartNewRound = onStartNewRaceRound,
+                                onOpenSettings = onOpenRaceGameSettings,
+                                onHideGame = onToggleRaceGame,
+                                onToggleTestPanel = onToggleRaceTestPanel,
+                                onSimulateFollowOnly = onSimulateRaceFollowOnly,
+                                onSimulateRunnerJoin = onSimulateRaceRunnerJoin,
+                                onSimulateTapLike = onSimulateRaceTapLike,
+                                onSimulateBoost1 = onSimulateRaceBoost1,
+                                onSimulateBoost2 = onSimulateRaceBoost2,
+                                onSimulateRocket = onSimulateRaceRocket,
+                                onSimulateFinish = onSimulateRaceFinish
+                            )
+
+                            if (raceGameState.status == RaceStatus.FINISHED) {
+                                RaceWinnerOverlay(
+                                    roundNumber = raceGameState.roundNumber,
+                                    results = raceGameState.results,
+                                    waitingQueueCount = raceGameState.waitingQueue.size,
+                                    onStartNewRound = onStartNewRaceRound,
+                                    onReset = onResetRaceGame
+                                )
+                            }
+                        }
+                    }
+
                     // 4. Notifikasi Penonton Masuk + Overlay Komentar, Animasi Like & Kontrol Bawah
                     Box(
                         modifier = Modifier
@@ -410,16 +491,18 @@ fun LiveStudioScreen(
                                 comments = uiState.comments,
                                 modifier = Modifier
                                     .fillMaxWidth(0.68f)
-                                    .height(220.dp)
+                                    .height(if (raceGameState.isGameModeVisible) 96.dp else 220.dp)
                             )
 
                             BottomControlDock(
                                 uiState = uiState,
+                                isRaceGameVisible = raceGameState.isGameModeVisible,
                                 onToggleLive = onToggleLive,
                                 onToggleStreamMode = onToggleStreamMode,
                                 onToggleTextOverlay = onToggleTextOverlay,
                                 onToggleGiftOverlay = onToggleGiftOverlay,
                                 onOpenCameraEffects = onOpenCameraEffects,
+                                onToggleRaceGame = onToggleRaceGame,
                                 onOpenGiftMappingSheet = onOpenGiftMappingSheet,
                                 onSimulateComment = onSimulateComment,
                                 onSimulateGift = onSimulateGift,
@@ -464,6 +547,20 @@ fun LiveStudioScreen(
                 isGameMode = uiState.streamMode == StreamMode.GAME_SCREEN,
                 onSelectEffect = onSelectCameraEffect,
                 onDismiss = onCloseCameraEffects
+            )
+        }
+
+        if (raceGameState.isSettingsSheetOpen) {
+            RaceGameSettingsSheet(
+                settings = raceGameState.settings,
+                onSave = onSaveRaceGameSettings,
+                onDismiss = onCloseRaceGameSettings,
+                onSimulateFollowOnly = onSimulateRaceFollowOnly,
+                onSimulateRunnerJoin = onSimulateRaceRunnerJoin,
+                onSimulateTapLike = onSimulateRaceTapLike,
+                onSimulateBoost1 = onSimulateRaceBoost1,
+                onSimulateBoost2 = onSimulateRaceBoost2,
+                onSimulateRocket = onSimulateRaceRocket
             )
         }
     }
@@ -917,11 +1014,13 @@ private fun GiftTriggerBanner(gift: TikTokComment) {
 @Composable
 internal fun BottomControlDock(
     uiState: LiveStudioUiState,
+    isRaceGameVisible: Boolean = false,
     onToggleLive: () -> Unit,
     onToggleStreamMode: () -> Unit,
     onToggleTextOverlay: () -> Unit,
     onToggleGiftOverlay: () -> Unit,
     onOpenCameraEffects: () -> Unit = {},
+    onToggleRaceGame: () -> Unit = {},
     onOpenGiftMappingSheet: () -> Unit,
     onSimulateComment: () -> Unit,
     onSimulateGift: () -> Unit,
@@ -1072,6 +1171,36 @@ internal fun BottomControlDock(
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("open_camera_effects_button")
+            )
+
+            FilterChip(
+                selected = isRaceGameVisible,
+                onClick = onToggleRaceGame,
+                label = { Text(stringResource(R.string.btn_race_game)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.DirectionsRun,
+                        contentDescription = stringResource(R.string.cd_race_game),
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = Color.Black.copy(alpha = 0.55f),
+                    labelColor = TextPrimary,
+                    iconColor = TextSecondary,
+                    selectedContainerColor = GiftGold.copy(alpha = 0.24f),
+                    selectedLabelColor = GiftGold,
+                    selectedLeadingIconColor = GiftGold
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = isRaceGameVisible,
+                    borderColor = StudioOutline,
+                    selectedBorderColor = GiftGold
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("toggle_race_game_button")
             )
 
             OutlinedButton(

@@ -56,7 +56,16 @@ function connectTikTok(rawUsername) {
     broadcast({
       event: 'gift',
       user: data.nickname || data.uniqueId || 'Penonton',
+      avatar: data.profilePictureUrl || '',
       giftName: data.giftName || 'Rose',
+    });
+  });
+
+  tiktokLive.on('follow', (data) => {
+    broadcast({
+      event: 'follow',
+      user: data.nickname || data.uniqueId || 'Penonton',
+      avatar: data.profilePictureUrl || '',
     });
   });
 
@@ -71,6 +80,7 @@ function connectTikTok(rawUsername) {
     broadcast({
       event: 'like',
       user: data.nickname || data.uniqueId || 'Penonton',
+      avatar: data.profilePictureUrl || '',
       count: data.likeCount || 1,
       totalLikeCount: typeof data.totalLikeCount === 'number' ? data.totalLikeCount : undefined,
     });

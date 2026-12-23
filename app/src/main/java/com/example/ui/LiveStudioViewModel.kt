@@ -6,6 +6,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.audio.IndonesianTtsManager
+import com.example.game.RaceGameController
+import com.example.game.RaceGameSettings
+import com.example.game.RaceGameUiState
 import com.example.model.CameraEffect
 import com.example.model.GiftVideoMapping
 import com.example.model.LiveStudioUiState
@@ -34,9 +37,11 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
 
     private val webSocketManager = TikTokWebSocketManager()
     private val indonesianTtsManager = IndonesianTtsManager(application.applicationContext)
+    private val raceGameController = RaceGameController(viewModelScope)
 
     private val _uiState = MutableStateFlow(LiveStudioUiState())
     val uiState: StateFlow<LiveStudioUiState> = _uiState.asStateFlow()
+    val raceGameState: StateFlow<RaceGameUiState> = raceGameController.state
     val likeEvents: SharedFlow<TikTokLikeEvent> = webSocketManager.likeEvents
 
     private var giftBannerJob: Job? = null
@@ -114,6 +119,11 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             webSocketManager.giftEvents.collect { gift ->
                 giftBannerJob?.cancel()
                 val giftName = gift.giftName ?: "Rose"
+                raceGameController.onGift(
+                    username = gift.username,
+                    avatarUrl = gift.avatarUrl,
+                    giftName = giftName
+                )
                 val mapping = findMappingForGift(giftName)
                 val queuedVideo = QueuedGiftVideo(
                     giftName = giftName,
@@ -166,6 +176,24 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                     delay(JOIN_BANNER_DURATION_MS)
                     _uiState.update { it.copy(activeJoinGreeting = null) }
                 }
+            }
+        }
+
+        viewModelScope.launch {
+            webSocketManager.followEvents.collect { followEvent ->
+                raceGameController.onFollow(
+                    username = followEvent.username,
+                    avatarUrl = followEvent.avatarUrl
+                )
+            }
+        }
+
+        viewModelScope.launch {
+            webSocketManager.likeEvents.collect { likeEvent ->
+                raceGameController.onLike(
+                    username = likeEvent.username,
+                    count = likeEvent.count
+                )
             }
         }
 
@@ -664,6 +692,22 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update { it.copy(statusMessage = null) }
     }
 
+    fun toggleRaceGameVisibility() = raceGameController.toggleGameVisibility()
+    fun toggleRaceTestPanel() = raceGameController.toggleTestPanel()
+    fun startRaceGame() = raceGameController.startRace()
+    fun resetRaceGame() = raceGameController.resetRace()
+    fun startNewRaceRound() = raceGameController.startNewRound()
+    fun openRaceGameSettings() = raceGameController.openSettings()
+    fun closeRaceGameSettings() = raceGameController.closeSettings()
+    fun saveRaceGameSettings(settings: RaceGameSettings) = raceGameController.saveSettings(settings)
+    fun simulateRaceFollowOnly() = raceGameController.simulateFollowOnly()
+    fun simulateRaceRunnerJoin() = raceGameController.simulateRunnerJoin()
+    fun simulateRaceTapLike() = raceGameController.simulateTapLikeForRandom()
+    fun simulateRaceBoost1() = raceGameController.simulateBoost1ForLeader()
+    fun simulateRaceBoost2() = raceGameController.simulateBoost2ForTrailing()
+    fun simulateRaceRocket() = raceGameController.simulateRocketAttack()
+    fun simulateRaceFinish() = raceGameController.simulateFinishRace()
+
     private fun startLiveTimer() {
         liveTimerJob?.cancel()
         liveTimerJob = viewModelScope.launch {
@@ -684,6 +728,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         stopLiveTimer()
         giftBannerJob?.cancel()
         joinBannerJob?.cancel()
+        raceGameController.clear()
         indonesianTtsManager.shutdown()
         liveStreamManager.release()
         webSocketManager.release()

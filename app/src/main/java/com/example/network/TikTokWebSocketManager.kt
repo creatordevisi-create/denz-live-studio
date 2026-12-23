@@ -1,6 +1,7 @@
 package com.example.network
 
 import com.example.model.TikTokComment
+import com.example.model.TikTokFollowEvent
 import com.example.model.TikTokJoinEvent
 import com.example.model.TikTokLikeEvent
 import com.example.model.WebSocketStatus
@@ -51,6 +52,9 @@ class TikTokWebSocketManager {
 
     private val _likeEvents = MutableSharedFlow<TikTokLikeEvent>(extraBufferCapacity = 32)
     val likeEvents: SharedFlow<TikTokLikeEvent> = _likeEvents.asSharedFlow()
+
+    private val _followEvents = MutableSharedFlow<TikTokFollowEvent>(extraBufferCapacity = 32)
+    val followEvents: SharedFlow<TikTokFollowEvent> = _followEvents.asSharedFlow()
 
     private val _status = MutableStateFlow(WebSocketStatus.DISCONNECTED)
     val status: StateFlow<WebSocketStatus> = _status.asStateFlow()
@@ -183,9 +187,21 @@ class TikTokWebSocketManager {
                     } else {
                         _likeCount.update { it + count }
                     }
-                    val likeEvent = TikTokLikeEvent(username = user, count = count)
+                    val likeEvent = TikTokLikeEvent(
+                        username = user,
+                        count = count,
+                        avatarUrl = avatar
+                    )
                     StreamStateBridge.emitLike(likeEvent)
                     _likeEvents.tryEmit(likeEvent)
+                }
+
+                "follow" -> {
+                    val followEvent = TikTokFollowEvent(
+                        username = user,
+                        avatarUrl = avatar
+                    )
+                    _followEvents.tryEmit(followEvent)
                 }
 
                 "roomuser", "room_user", "viewer", "viewers", "room" -> {
@@ -278,11 +294,28 @@ class TikTokWebSocketManager {
     }
 
     fun simulateLike() {
-        val likeEvent = TikTokLikeEvent(username = "fans_${(simIndex % 9) + 1}", count = 5)
+        val user = "fans_${(simIndex % 9) + 1}"
+        val likeEvent = TikTokLikeEvent(
+            username = user,
+            count = 5,
+            avatarUrl = buildAvatarUrl(user)
+        )
         simIndex++
         _likeCount.update { it + likeEvent.count }
         StreamStateBridge.emitLike(likeEvent)
         _likeEvents.tryEmit(likeEvent)
+    }
+
+    fun simulateFollow() {
+        val sampleFollowers = listOf("dina_run", "raka_flash", "salsa_pro", "budi_turbo")
+        val user = sampleFollowers[simIndex % sampleFollowers.size]
+        simIndex++
+        _followEvents.tryEmit(
+            TikTokFollowEvent(
+                username = user,
+                avatarUrl = buildAvatarUrl(user)
+            )
+        )
     }
 
     private fun appendComment(item: TikTokComment) {

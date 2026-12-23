@@ -60,6 +60,14 @@ data class TikTokLikeEvent(
     val id: String = UUID.randomUUID().toString(),
     val username: String,
     val count: Int = 1,
+    val avatarUrl: String = "",
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class TikTokFollowEvent(
+    val id: String = UUID.randomUUID().toString(),
+    val username: String,
+    val avatarUrl: String = "",
     val timestamp: Long = System.currentTimeMillis()
 )
 

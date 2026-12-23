@@ -1,0 +1,445 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.game.RaceGameSettings
+import com.example.ui.theme.ConnectedGreen
+import com.example.ui.theme.GiftAmber
+import com.example.ui.theme.GiftGold
+import com.example.ui.theme.LiveRed
+import com.example.ui.theme.StudioCharcoal
+import com.example.ui.theme.StudioOutline
+import com.example.ui.theme.StudioSurfaceElevated
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.TikTokCyan
+import com.example.ui.theme.TikTokRose
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun RaceGameSettingsSheet(
+    settings: RaceGameSettings,
+    onSave: (RaceGameSettings) -> Unit,
+    onDismiss: () -> Unit,
+    onSimulateFollowOnly: () -> Unit,
+    onSimulateRunnerJoin: () -> Unit,
+    onSimulateTapLike: () -> Unit,
+    onSimulateBoost1: () -> Unit,
+    onSimulateBoost2: () -> Unit,
+    onSimulateRocket: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var entryGift by rememberSaveable(settings) { mutableStateOf(settings.entryGiftName) }
+    var boost1Gift by rememberSaveable(settings) { mutableStateOf(settings.boost1GiftName) }
+    var boost1Duration by rememberSaveable(settings) { mutableStateOf(settings.boost1DurationSeconds.toString()) }
+    var boost1Multiplier by rememberSaveable(settings) { mutableStateOf(settings.boost1SpeedMultiplier.toString()) }
+    var boost2Gift by rememberSaveable(settings) { mutableStateOf(settings.boost2GiftName) }
+    var boost2Duration by rememberSaveable(settings) { mutableStateOf(settings.boost2DurationSeconds.toString()) }
+    var boost2Multiplier by rememberSaveable(settings) { mutableStateOf(settings.boost2SpeedMultiplier.toString()) }
+    var rocketGift by rememberSaveable(settings) { mutableStateOf(settings.rocketGiftName) }
+    var rocketStun by rememberSaveable(settings) { mutableStateOf(settings.rocketStunDurationSeconds.toString()) }
+    var raceMinutes by rememberSaveable(settings) { mutableStateOf(settings.raceDurationMinutes.toString()) }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = TikTokCyan,
+        unfocusedBorderColor = StudioOutline,
+        focusedTextColor = TextPrimary,
+        unfocusedTextColor = TextPrimary,
+        focusedLabelColor = TikTokCyan,
+        unfocusedLabelColor = TextSecondary,
+        cursorColor = TikTokCyan
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = StudioCharcoal,
+        contentColor = TextPrimary,
+        modifier = Modifier.testTag("race_settings_sheet")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.race_settings_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = stringResource(R.string.race_settings_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.cd_close_settings),
+                        tint = TextSecondary
+                    )
+                }
+            }
+
+            // Slot Gift Daftar / Tiket Masuk
+            SlotSectionCard(
+                icon = Icons.Rounded.CardGiftcard,
+                title = stringResource(R.string.race_slot_entry_title),
+                accent = TikTokRose
+            ) {
+                OutlinedTextField(
+                    value = entryGift,
+                    onValueChange = { entryGift = it },
+                    label = { Text(stringResource(R.string.race_label_entry_gift)) },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("race_input_entry_gift")
+                )
+            }
+
+            // Slot Gift Boost 1
+            SlotSectionCard(
+                icon = Icons.Rounded.Bolt,
+                title = stringResource(R.string.race_slot_boost1_title),
+                accent = GiftGold
+            ) {
+                OutlinedTextField(
+                    value = boost1Gift,
+                    onValueChange = { boost1Gift = it },
+                    label = { Text(stringResource(R.string.race_label_gift_name)) },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = boost1Duration,
+                        onValueChange = { boost1Duration = it.filter { ch -> ch.isDigit() } },
+                        label = { Text(stringResource(R.string.race_label_duration_sec)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = boost1Multiplier,
+                        onValueChange = { boost1Multiplier = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        label = { Text(stringResource(R.string.race_label_multiplier)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // Slot Gift Boost 2
+            SlotSectionCard(
+                icon = Icons.Rounded.Bolt,
+                title = stringResource(R.string.race_slot_boost2_title),
+                accent = GiftAmber
+            ) {
+                OutlinedTextField(
+                    value = boost2Gift,
+                    onValueChange = { boost2Gift = it },
+                    label = { Text(stringResource(R.string.race_label_gift_name)) },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = boost2Duration,
+                        onValueChange = { boost2Duration = it.filter { ch -> ch.isDigit() } },
+                        label = { Text(stringResource(R.string.race_label_duration_sec)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = boost2Multiplier,
+                        onValueChange = { boost2Multiplier = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        label = { Text(stringResource(R.string.race_label_multiplier)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // Slot Gift Bom / Roket
+            SlotSectionCard(
+                icon = Icons.Rounded.RocketLaunch,
+                title = stringResource(R.string.race_slot_rocket_title),
+                accent = LiveRed
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = rocketGift,
+                        onValueChange = { rocketGift = it },
+                        label = { Text(stringResource(R.string.race_label_rocket_gift)) },
+                        singleLine = true,
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1.3f)
+                    )
+                    OutlinedTextField(
+                        value = rocketStun,
+                        onValueChange = { rocketStun = it.filter { ch -> ch.isDigit() } },
+                        label = { Text(stringResource(R.string.race_label_stun_sec)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = fieldColors,
+                        modifier = Modifier.weight(0.9f)
+                    )
+                }
+            }
+
+            // Durasi Lomba
+            SlotSectionCard(
+                icon = Icons.Rounded.Timer,
+                title = stringResource(R.string.race_slot_duration_title),
+                accent = TikTokCyan
+            ) {
+                OutlinedTextField(
+                    value = raceMinutes,
+                    onValueChange = { raceMinutes = it.filter { ch -> ch.isDigit() } },
+                    label = { Text(stringResource(R.string.race_label_duration_min)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // Simpan Pengaturan
+            Button(
+                onClick = {
+                    onSave(
+                        RaceGameSettings(
+                            entryGiftName = entryGift,
+                            boost1GiftName = boost1Gift,
+                            boost1DurationSeconds = boost1Duration.toIntOrNull() ?: 3,
+                            boost1SpeedMultiplier = boost1Multiplier.toFloatOrNull() ?: 2.0f,
+                            boost2GiftName = boost2Gift,
+                            boost2DurationSeconds = boost2Duration.toIntOrNull() ?: 6,
+                            boost2SpeedMultiplier = boost2Multiplier.toFloatOrNull() ?: 3.2f,
+                            rocketGiftName = rocketGift,
+                            rocketStunDurationSeconds = rocketStun.toIntOrNull() ?: 3,
+                            raceDurationMinutes = raceMinutes.toIntOrNull() ?: 5
+                        )
+                    )
+                },
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ConnectedGreen,
+                    contentColor = StudioCharcoal
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("race_save_settings_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Save,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.race_btn_save_settings),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            HorizontalDivider(color = StudioOutline)
+
+            // Tombol Simulasi Cepat untuk Uji Coba
+            Text(
+                text = stringResource(R.string.race_sim_section_title),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = TextSecondary
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                SimChipButton(
+                    label = stringResource(R.string.race_sim_follow_only),
+                    borderColor = StudioOutline,
+                    contentColor = TextPrimary,
+                    onClick = onSimulateFollowOnly
+                )
+                SimChipButton(
+                    label = stringResource(R.string.race_sim_join_runner),
+                    borderColor = TikTokCyan,
+                    contentColor = TikTokCyan,
+                    onClick = onSimulateRunnerJoin
+                )
+                SimChipButton(
+                    label = stringResource(R.string.race_sim_like),
+                    borderColor = TikTokRose,
+                    contentColor = TikTokRose,
+                    onClick = onSimulateTapLike
+                )
+                SimChipButton(
+                    label = stringResource(R.string.race_sim_boost1),
+                    borderColor = GiftGold,
+                    contentColor = GiftGold,
+                    onClick = onSimulateBoost1
+                )
+                SimChipButton(
+                    label = stringResource(R.string.race_sim_boost2),
+                    borderColor = GiftAmber,
+                    contentColor = GiftAmber,
+                    onClick = onSimulateBoost2
+                )
+                SimChipButton(
+                    label = stringResource(R.string.race_sim_rocket),
+                    borderColor = LiveRed,
+                    contentColor = LiveRed,
+                    onClick = onSimulateRocket
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlotSectionCard(
+    icon: ImageVector,
+    title: String,
+    accent: Color,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = StudioSurfaceElevated,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SimChipButton(
+    label: String,
+    borderColor: Color,
+    contentColor: Color,
+    onClick: () -> Unit
+) {
+    OutlinedButton(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, borderColor.copy(alpha = 0.7f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = contentColor),
+        modifier = Modifier.heightIn(min = 48.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall
+        )
+    }
+}

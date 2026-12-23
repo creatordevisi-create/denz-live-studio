@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
                 val lifecycleOwner = LocalLifecycleOwner.current
                 val studioViewModel: LiveStudioViewModel = viewModel()
                 val uiState by studioViewModel.uiState.collectAsStateWithLifecycle()
+                val raceGameState by studioViewModel.raceGameState.collectAsStateWithLifecycle()
 
                 val projectionManager = remember(context) {
                     context.getSystemService(MediaProjectionManager::class.java)
@@ -206,7 +207,23 @@ class MainActivity : ComponentActivity() {
                     onClearStatusMessage = studioViewModel::clearStatusMessage,
                     onOpenCameraEffects = studioViewModel::openCameraEffectsSheet,
                     onCloseCameraEffects = studioViewModel::closeCameraEffectsSheet,
-                    onSelectCameraEffect = studioViewModel::selectCameraEffect
+                    onSelectCameraEffect = studioViewModel::selectCameraEffect,
+                    raceGameState = raceGameState,
+                    onToggleRaceGame = studioViewModel::toggleRaceGameVisibility,
+                    onStartRaceGame = studioViewModel::startRaceGame,
+                    onResetRaceGame = studioViewModel::resetRaceGame,
+                    onStartNewRaceRound = studioViewModel::startNewRaceRound,
+                    onOpenRaceGameSettings = studioViewModel::openRaceGameSettings,
+                    onCloseRaceGameSettings = studioViewModel::closeRaceGameSettings,
+                    onSaveRaceGameSettings = studioViewModel::saveRaceGameSettings,
+                    onSimulateRaceFollowOnly = studioViewModel::simulateRaceFollowOnly,
+                    onSimulateRaceRunnerJoin = studioViewModel::simulateRaceRunnerJoin,
+                    onSimulateRaceTapLike = studioViewModel::simulateRaceTapLike,
+                    onSimulateRaceBoost1 = studioViewModel::simulateRaceBoost1,
+                    onSimulateRaceBoost2 = studioViewModel::simulateRaceBoost2,
+                    onSimulateRaceRocket = studioViewModel::simulateRaceRocket,
+                    onToggleRaceTestPanel = studioViewModel::toggleRaceTestPanel,
+                    onSimulateRaceFinish = studioViewModel::simulateRaceFinish
                 )
             }
         }

@@ -11,6 +11,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
+import android.util.Size
 import android.view.SurfaceHolder
 import com.example.model.CameraEffect
 import com.pedro.common.ConnectChecker
@@ -26,10 +27,12 @@ import com.pedro.encoder.input.gl.render.filters.`object`.GifObjectFilterRender
 import com.pedro.encoder.input.gl.render.filters.`object`.ImageObjectFilterRender
 import com.pedro.encoder.input.gl.render.filters.`object`.TextObjectFilterRender
 import com.pedro.encoder.input.video.CameraHelper
+import com.pedro.encoder.utils.gl.AspectRatioMode
 import com.pedro.encoder.utils.gl.TranslateTo
 import com.pedro.library.rtmp.RtmpCamera2
 import com.pedro.library.view.OpenGlView
 import java.io.InputStream
+import kotlin.math.abs
 
 class LiveStreamManager(
     private val context: Context,
@@ -90,12 +93,14 @@ class LiveStreamManager(
     fun attachOpenGlView(view: OpenGlView) {
         if (openGlView === view) return
         openGlView = view
+        applyPreviewAspectRatio(view)
         rtmpCamera2 = RtmpCamera2(view, connectChecker)
 
         view.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
                 isSurfaceReady = holder.surface?.isValid == true
                 if (isSurfaceReady) {
+                    applyPreviewAspectRatio(view)
                     startPreviewSafe()
                     if (currentCameraEffect != CameraEffect.NORMAL) {
                         applyEffectFiltersOnGl(currentCameraEffect)
@@ -110,6 +115,9 @@ class LiveStreamManager(
                 height: Int
             ) {
                 isSurfaceReady = holder.surface?.isValid == true
+                if (isSurfaceReady) {
+                    applyPreviewAspectRatio(view)
+                }
             }
 
             override fun surfaceDestroyed(holder: SurfaceHolder) {
@@ -152,11 +160,45 @@ class LiveStreamManager(
         }
     }
 
+    private fun applyPreviewAspectRatio(view: OpenGlView? = openGlView) {
+        val targetView = view ?: return
+        try {
+            targetView.setAspectRatioMode(AspectRatioMode.Adjust)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun chooseBest16By9Size(supportedSizes: List<Size>): Size? {
+        if (supportedSizes.isEmpty()) return null
+
+        val exact1080p = supportedSizes.firstOrNull {
+            (it.width == 1920 && it.height == 1080) || (it.width == 1080 && it.height == 1920)
+        }
+        if (exact1080p != null) return exact1080p
+
+        val exact720p = supportedSizes.firstOrNull {
+            (it.width == 1280 && it.height == 720) || (it.width == 720 && it.height == 1280)
+        }
+        if (exact720p != null) return exact720p
+
+        val targetRatio = 16f / 9f
+        val best16By9 = supportedSizes
+            .filter { size ->
+                val longSide = maxOf(size.width, size.height).toFloat()
+                val shortSide = minOf(size.width, size.height).toFloat().coerceAtLeast(1f)
+                abs((longSide / shortSide) - targetRatio) <= 0.05f
+            }
+            .maxByOrNull { it.width * it.height }
+
+        return best16By9 ?: supportedSizes.maxByOrNull { it.width * it.height }
+    }
+
     fun startPreviewSafe() {
         val camera = rtmpCamera2 ?: return
         val view = openGlView ?: return
         if (!isSurfaceReady || view.holder.surface?.isValid != true || camera.isOnPreview) return
 
+        applyPreviewAspectRatio(view)
         val facing = if (isFrontCamera) CameraHelper.Facing.FRONT else CameraHelper.Facing.BACK
         try {
             val supportedSizes = if (isFrontCamera) {
@@ -164,9 +206,7 @@ class LiveStreamManager(
             } else {
                 camera.resolutionsBack
             }
-            val chosen = supportedSizes.firstOrNull { it.width == 1920 && it.height == 1080 }
-                ?: supportedSizes.firstOrNull { it.width == 1280 && it.height == 720 }
-                ?: supportedSizes.firstOrNull()
+            val chosen = chooseBest16By9Size(supportedSizes)
 
             if (chosen != null) {
                 camera.startPreview(facing, chosen.width, chosen.height)
@@ -177,10 +217,12 @@ class LiveStreamManager(
                 camera.startPreview(facing)
                 onResolutionChanged("720x1280")
             }
+            applyPreviewAspectRatio(view)
         } catch (_: Exception) {
             try {
                 if (!camera.isOnPreview && view.holder.surface?.isValid == true) {
                     camera.startPreview(facing)
+                    applyPreviewAspectRatio(view)
                     onResolutionChanged("720x1280")
                 }
             } catch (_: Exception) {
@@ -234,6 +276,7 @@ class LiveStreamManager(
             return false
         }
 
+        applyPreviewAspectRatio()
         camera.startStream(fullRtmpUrl)
         return true
     }
@@ -247,9 +290,25 @@ class LiveStreamManager(
 
     fun switchCamera(): Boolean {
         val camera = rtmpCamera2 ?: return isFrontCamera
+        val view = openGlView
         try {
             camera.switchCamera()
             isFrontCamera = !isFrontCamera
+            applyPreviewAspectRatio(view)
+            view?.post {
+                applyPreviewAspectRatio(view)
+                view.requestLayout()
+            }
+            val supportedSizes = if (isFrontCamera) {
+                camera.resolutionsFront
+            } else {
+                camera.resolutionsBack
+            }
+            chooseBest16By9Size(supportedSizes)?.let { chosen ->
+                val portraitW = minOf(chosen.width, chosen.height)
+                val portraitH = maxOf(chosen.width, chosen.height)
+                onResolutionChanged("${portraitW}x${portraitH}")
+            }
         } catch (e: Exception) {
             onConnectionFailed("Gagal mengganti kamera: ${e.localizedMessage}")
         }
