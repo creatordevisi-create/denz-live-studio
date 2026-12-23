@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -67,14 +69,12 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import com.example.game.RaceGameSettings
 import com.example.game.RaceGameUiState
-import com.example.game.RaceStatus
 import com.example.ui.components.CameraEffectsSheet
 import com.example.ui.components.GiftMappingSheet
 import com.example.ui.components.GiftVideoOverlay
 import com.example.ui.components.JoinGreetingBanner
 import com.example.ui.components.RaceGameOverlay
 import com.example.ui.components.RaceGameSettingsSheet
-import com.example.ui.components.RaceWinnerOverlay
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -217,10 +217,18 @@ fun LiveStudioScreen(
     onSimulateRaceBoost2: () -> Unit = {},
     onSimulateRaceRocket: () -> Unit = {},
     onToggleRaceTestPanel: () -> Unit = {},
-    onSimulateRaceFinish: () -> Unit = {}
+    onSimulateRaceFinish: () -> Unit = {},
+    onToggleCleanScreenMode: () -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    BackHandler(enabled = uiState.isCleanScreenMode || raceGameState.isGameModeVisible) {
+        when {
+            raceGameState.isGameModeVisible -> onToggleRaceGame()
+            uiState.isCleanScreenMode -> onToggleCleanScreenMode()
+        }
+    }
 
     DisposableEffect(lifecycleOwner, hasPermissions) {
         val observer = LifecycleEventObserver { _, event ->
@@ -362,78 +370,52 @@ fun LiveStudioScreen(
                         onVideoFinished = onGiftVideoFinished
                     )
 
-                    // Scrim atas & bawah untuk keterbacaan HUD di segala kondisi pencahayaan
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(140.dp)
-                            .align(Alignment.TopCenter)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Black.copy(alpha = 0.72f),
-                                        Color.Transparent
+                    // Scrim atas & bawah hanya saat kontrol utama tampil (Mode Portrait normal)
+                    if (!uiState.isCleanScreenMode && !raceGameState.isGameModeVisible) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(140.dp)
+                                .align(Alignment.TopCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Black.copy(alpha = 0.72f),
+                                            Color.Transparent
+                                        )
                                     )
                                 )
-                            )
-                    )
+                        )
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(280.dp)
-                            .align(Alignment.BottomCenter)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        Color.Black.copy(alpha = 0.78f)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(280.dp)
+                                .align(Alignment.BottomCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.78f)
+                                        )
                                     )
                                 )
-                            )
-                    )
-
-                    // 2. Status Bar Atas
-                    TopBroadcastBar(
-                        uiState = uiState,
-                        onSwitchCamera = onSwitchCamera,
-                        onOpenSettings = onOpenSettings,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .statusBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                    )
-
-                    // 3. Banner Animasi Gift (Tampil 4 detik saat event gift diterima)
-                    AnimatedVisibility(
-                        visible = uiState.activeGiftEvent != null,
-                        enter = scaleIn(
-                            initialScale = 0.85f,
-                            animationSpec = spring(dampingRatio = 0.65f)
-                        ) + fadeIn(tween(220)) + slideInVertically { -it / 2 },
-                        exit = scaleOut(targetScale = 0.9f) + fadeOut(tween(250)) + slideOutVertically { -it / 2 },
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .statusBarsPadding()
-                            .padding(top = 84.dp, start = 20.dp, end = 20.dp)
-                    ) {
-                        uiState.activeGiftEvent?.let { gift ->
-                            GiftTriggerBanner(gift = gift)
-                        }
+                        )
                     }
 
-                    // 3b. Mini-Game Interaktif Balap Lari Live Overlay
                     if (raceGameState.isGameModeVisible) {
-                        Column(
+                        // MODE BALAP LARI LIVE (LANDSCAPE FULLSCREEN)
+                        Row(
                             modifier = Modifier
-                                .align(Alignment.TopCenter)
+                                .fillMaxSize()
                                 .statusBarsPadding()
-                                .padding(top = 74.dp, start = 12.dp, end = 12.dp)
-                                .fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .navigationBarsPadding()
+                                .displayCutoutPadding()
                         ) {
                             RaceGameOverlay(
                                 state = raceGameState,
+                                isCleanScreenMode = uiState.isCleanScreenMode,
+                                onToggleCleanScreenMode = onToggleCleanScreenMode,
                                 onStartRace = onStartRaceGame,
                                 onResetRace = onResetRaceGame,
                                 onStartNewRound = onStartNewRaceRound,
@@ -446,70 +428,199 @@ fun LiveStudioScreen(
                                 onSimulateBoost1 = onSimulateRaceBoost1,
                                 onSimulateBoost2 = onSimulateRaceBoost2,
                                 onSimulateRocket = onSimulateRaceRocket,
-                                onSimulateFinish = onSimulateRaceFinish
+                                onSimulateFinish = onSimulateRaceFinish,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
                             )
 
-                            if (raceGameState.status == RaceStatus.FINISHED) {
-                                RaceWinnerOverlay(
-                                    roundNumber = raceGameState.roundNumber,
-                                    results = raceGameState.results,
-                                    waitingQueueCount = raceGameState.waitingQueue.size,
-                                    onStartNewRound = onStartNewRaceRound,
-                                    onReset = onResetRaceGame
+                            // Panel Kontrol Siaran Utama tampil di samping kanan (tanpa bertumpuk dengan lintasan)
+                            // hanya saat Mode Bersih dimatikan.
+                            if (!uiState.isCleanScreenMode) {
+                                Surface(
+                                    color = StudioObsidian.copy(alpha = 0.94f),
+                                    border = BorderStroke(1.dp, StudioOutline),
+                                    modifier = Modifier
+                                        .width(268.dp)
+                                        .fillMaxHeight()
+                                        .testTag("landscape_studio_controls_panel")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.label_studio_controls_panel),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = TikTokCyan,
+                                            fontWeight = FontWeight.Bold
+                                        )
+
+                                        LandscapeStudioStatusHeader(
+                                            uiState = uiState,
+                                            onSwitchCamera = onSwitchCamera,
+                                            onOpenSettings = onOpenSettings,
+                                            onToggleCleanScreenMode = onToggleCleanScreenMode
+                                        )
+
+                                        JoinGreetingBanner(
+                                            viewerName = uiState.activeJoinGreeting,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+
+                                        TikTokCommentOverlay(
+                                            comments = uiState.comments,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(104.dp)
+                                        )
+
+                                        BottomControlDock(
+                                            uiState = uiState,
+                                            isRaceGameVisible = raceGameState.isGameModeVisible,
+                                            onToggleLive = onToggleLive,
+                                            onToggleStreamMode = onToggleStreamMode,
+                                            onToggleTextOverlay = onToggleTextOverlay,
+                                            onToggleGiftOverlay = onToggleGiftOverlay,
+                                            onOpenCameraEffects = onOpenCameraEffects,
+                                            onToggleRaceGame = onToggleRaceGame,
+                                            onOpenGiftMappingSheet = onOpenGiftMappingSheet,
+                                            onSimulateComment = onSimulateComment,
+                                            onSimulateGift = onSimulateGift,
+                                            onSimulateGiftRose = onSimulateGiftRose,
+                                            onSimulateJoin = onSimulateJoin,
+                                            onSimulateLike = onSimulateLike
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Banner notifikasi Gift tetap muncul ringkas di atas tanpa menutupi seluruh lintasan
+                        AnimatedVisibility(
+                            visible = uiState.activeGiftEvent != null,
+                            enter = scaleIn(
+                                initialScale = 0.85f,
+                                animationSpec = spring(dampingRatio = 0.65f)
+                            ) + fadeIn(tween(220)) + slideInVertically { -it / 2 },
+                            exit = scaleOut(targetScale = 0.9f) + fadeOut(tween(250)) + slideOutVertically { -it / 2 },
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(top = 56.dp, start = 24.dp, end = 24.dp)
+                        ) {
+                            uiState.activeGiftEvent?.let { gift ->
+                                GiftTriggerBanner(gift = gift)
+                            }
+                        }
+                    } else if (uiState.isCleanScreenMode) {
+                        // MODE BERSIH LAYAR (Normal Portrait): hanya 1 tombol mata semi-transparan di pojok kanan atas
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.42f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .statusBarsPadding()
+                                .displayCutoutPadding()
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                        ) {
+                            IconButton(
+                                onClick = onToggleCleanScreenMode,
+                                modifier = Modifier.testTag("clean_screen_exit_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Visibility,
+                                    contentDescription = stringResource(R.string.cd_disable_clean_screen),
+                                    tint = Color.White.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
-                    }
-
-                    // 4. Notifikasi Penonton Masuk + Overlay Komentar, Animasi Like & Kontrol Bawah
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
-                    ) {
-                        FloatingHeartsOverlay(
-                            likeEvents = likeEvents,
+                    } else {
+                        // MODE STUDIO NORMAL (PORTRAIT)
+                        TopBroadcastBar(
+                            uiState = uiState,
+                            onSwitchCamera = onSwitchCamera,
+                            onOpenSettings = onOpenSettings,
+                            onToggleCleanScreenMode = onToggleCleanScreenMode,
                             modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(bottom = 136.dp, end = 4.dp)
-                                .width(110.dp)
-                                .height(220.dp)
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
                         )
 
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        // Banner Animasi Gift (Tampil 4 detik saat event gift diterima)
+                        AnimatedVisibility(
+                            visible = uiState.activeGiftEvent != null,
+                            enter = scaleIn(
+                                initialScale = 0.85f,
+                                animationSpec = spring(dampingRatio = 0.65f)
+                            ) + fadeIn(tween(220)) + slideInVertically { -it / 2 },
+                            exit = scaleOut(targetScale = 0.9f) + fadeOut(tween(250)) + slideOutVertically { -it / 2 },
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(top = 84.dp, start = 20.dp, end = 20.dp)
                         ) {
-                            JoinGreetingBanner(
-                                viewerName = uiState.activeJoinGreeting,
-                                modifier = Modifier.align(Alignment.Start)
-                            )
+                            uiState.activeGiftEvent?.let { gift ->
+                                GiftTriggerBanner(gift = gift)
+                            }
+                        }
 
-                            TikTokCommentOverlay(
-                                comments = uiState.comments,
+                        // Notifikasi Penonton Masuk + Overlay Komentar, Animasi Like & Kontrol Bawah
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                        ) {
+                            FloatingHeartsOverlay(
+                                likeEvents = likeEvents,
                                 modifier = Modifier
-                                    .fillMaxWidth(0.68f)
-                                    .height(if (raceGameState.isGameModeVisible) 96.dp else 220.dp)
+                                    .align(Alignment.BottomEnd)
+                                    .padding(bottom = 136.dp, end = 4.dp)
+                                    .width(110.dp)
+                                    .height(220.dp)
                             )
 
-                            BottomControlDock(
-                                uiState = uiState,
-                                isRaceGameVisible = raceGameState.isGameModeVisible,
-                                onToggleLive = onToggleLive,
-                                onToggleStreamMode = onToggleStreamMode,
-                                onToggleTextOverlay = onToggleTextOverlay,
-                                onToggleGiftOverlay = onToggleGiftOverlay,
-                                onOpenCameraEffects = onOpenCameraEffects,
-                                onToggleRaceGame = onToggleRaceGame,
-                                onOpenGiftMappingSheet = onOpenGiftMappingSheet,
-                                onSimulateComment = onSimulateComment,
-                                onSimulateGift = onSimulateGift,
-                                onSimulateGiftRose = onSimulateGiftRose,
-                                onSimulateJoin = onSimulateJoin,
-                                onSimulateLike = onSimulateLike
-                            )
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                JoinGreetingBanner(
+                                    viewerName = uiState.activeJoinGreeting,
+                                    modifier = Modifier.align(Alignment.Start)
+                                )
+
+                                TikTokCommentOverlay(
+                                    comments = uiState.comments,
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.68f)
+                                        .height(220.dp)
+                                )
+
+                                BottomControlDock(
+                                    uiState = uiState,
+                                    isRaceGameVisible = raceGameState.isGameModeVisible,
+                                    onToggleLive = onToggleLive,
+                                    onToggleStreamMode = onToggleStreamMode,
+                                    onToggleTextOverlay = onToggleTextOverlay,
+                                    onToggleGiftOverlay = onToggleGiftOverlay,
+                                    onOpenCameraEffects = onOpenCameraEffects,
+                                    onToggleRaceGame = onToggleRaceGame,
+                                    onOpenGiftMappingSheet = onOpenGiftMappingSheet,
+                                    onSimulateComment = onSimulateComment,
+                                    onSimulateGift = onSimulateGift,
+                                    onSimulateGiftRose = onSimulateGiftRose,
+                                    onSimulateJoin = onSimulateJoin,
+                                    onSimulateLike = onSimulateLike
+                                )
+                            }
                         }
                     }
                 }
@@ -566,11 +677,215 @@ fun LiveStudioScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LandscapeStudioStatusHeader(
+    uiState: LiveStudioUiState,
+    onSwitchCamera: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onToggleCleanScreenMode: () -> Unit
+) {
+    val isLive = uiState.streamState == StreamConnectionState.LIVE
+    val isConnecting = uiState.streamState == StreamConnectionState.CONNECTING
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Surface(
+                color = when {
+                    isLive -> LiveRed.copy(alpha = 0.92f)
+                    isConnecting -> ConnectingAmber.copy(alpha = 0.9f)
+                    else -> Color.Black.copy(alpha = 0.55f)
+                },
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(
+                    1.dp,
+                    if (isLive) Color.White.copy(alpha = 0.28f) else StudioOutline
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FiberManualRecord,
+                        contentDescription = null,
+                        tint = if (isLive) Color.White else if (isConnecting) StudioObsidian else TextSecondary,
+                        modifier = Modifier.size(9.dp)
+                    )
+                    Text(
+                        text = when (uiState.streamState) {
+                            StreamConnectionState.LIVE -> stringResource(R.string.status_live)
+                            StreamConnectionState.CONNECTING -> stringResource(R.string.status_connecting)
+                            StreamConnectionState.ERROR -> stringResource(R.string.status_error)
+                            StreamConnectionState.OFFLINE -> stringResource(R.string.status_offline)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isConnecting) StudioObsidian else Color.White
+                    )
+                    if (isLive) {
+                        Text(
+                            text = formatElapsedTime(uiState.liveElapsedSeconds),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.95f)
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                color = Color.Black.copy(alpha = 0.58f),
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(
+                    1.dp,
+                    when (uiState.wsStatus) {
+                        WebSocketStatus.CONNECTED -> ConnectedGreen.copy(alpha = 0.65f)
+                        WebSocketStatus.CONNECTING -> ConnectingAmber.copy(alpha = 0.65f)
+                        WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed.copy(alpha = 0.55f)
+                    }
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when (uiState.wsStatus) {
+                                    WebSocketStatus.CONNECTED -> ConnectedGreen
+                                    WebSocketStatus.CONNECTING -> ConnectingAmber
+                                    WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed
+                                }
+                            )
+                    )
+                    Text(
+                        text = when (uiState.wsStatus) {
+                            WebSocketStatus.CONNECTED -> stringResource(R.string.tiktok_ws_connected)
+                            WebSocketStatus.CONNECTING -> stringResource(R.string.tiktok_ws_connecting)
+                            WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> stringResource(R.string.tiktok_ws_disconnected)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when (uiState.wsStatus) {
+                            WebSocketStatus.CONNECTED -> ConnectedGreen
+                            WebSocketStatus.CONNECTING -> ConnectingAmber
+                            WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> TextPrimary
+                        }
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Visibility,
+                        contentDescription = null,
+                        tint = TextPrimary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = uiState.viewerCount.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextPrimary
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Favorite,
+                        contentDescription = null,
+                        tint = TikTokRose,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = uiState.likeCount.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextPrimary
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                IconButton(
+                    onClick = onToggleCleanScreenMode,
+                    colors = IconButtonDefaults.iconButtonColors(
+                        containerColor = Color.Black.copy(alpha = 0.52f),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("clean_screen_toggle_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VisibilityOff,
+                        contentDescription = stringResource(R.string.cd_enable_clean_screen),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onSwitchCamera,
+                    enabled = uiState.streamMode == StreamMode.CAMERA,
+                    colors = IconButtonDefaults.iconButtonColors(
+                        containerColor = Color.Black.copy(alpha = 0.52f),
+                        contentColor = Color.White,
+                        disabledContainerColor = Color.Black.copy(alpha = 0.25f),
+                        disabledContentColor = TextSecondary.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier.testTag("switch_camera_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Cameraswitch,
+                        contentDescription = stringResource(R.string.cd_switch_camera),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onOpenSettings,
+                    colors = IconButtonDefaults.iconButtonColors(
+                        containerColor = Color.Black.copy(alpha = 0.52f),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("settings_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = stringResource(R.string.cd_open_settings),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun TopBroadcastBar(
     uiState: LiveStudioUiState,
     onSwitchCamera: () -> Unit,
     onOpenSettings: () -> Unit,
+    onToggleCleanScreenMode: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isLive = uiState.streamState == StreamConnectionState.LIVE
@@ -759,8 +1074,23 @@ internal fun TopBroadcastBar(
             }
         }
 
-        // Tombol Ganti Kamera & Settings (min 48.dp touch target)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Tombol Mode Bersih (ikon mata), Ganti Kamera & Settings (min 48.dp touch target)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            IconButton(
+                onClick = onToggleCleanScreenMode,
+                colors = IconButtonDefaults.iconButtonColors(
+                    containerColor = Color.Black.copy(alpha = 0.52f),
+                    contentColor = Color.White
+                ),
+                modifier = Modifier.testTag("clean_screen_toggle_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.VisibilityOff,
+                    contentDescription = stringResource(R.string.cd_enable_clean_screen),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
             IconButton(
                 onClick = onSwitchCamera,
                 enabled = uiState.streamMode == StreamMode.CAMERA,

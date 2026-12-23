@@ -114,7 +114,8 @@ data class LiveStudioUiState(
     val bitrateKbps: Int = 0,
     val resolutionLabel: String = "1080x1920",
     val statusMessage: String? = null,
-    val isSettingsSheetOpen: Boolean = false
+    val isSettingsSheetOpen: Boolean = false,
+    val isCleanScreenMode: Boolean = false
 )
 
 fun defaultGiftMappings(): List<GiftVideoMapping> = listOf(

@@ -3,6 +3,7 @@ package com.example
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -153,6 +154,19 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Putar layar ke Landscape penuh saat Mode Game Balap Lari aktif,
+                // dan kembalikan ke Portrait saat ditutup.
+                LaunchedEffect(raceGameState.isGameModeVisible) {
+                    val targetOrientation = if (raceGameState.isGameModeVisible) {
+                        ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    }
+                    if (requestedOrientation != targetOrientation) {
+                        requestedOrientation = targetOrientation
+                    }
+                }
+
                 LiveStudioScreen(
                     uiState = uiState,
                     likeEvents = studioViewModel.likeEvents,
@@ -223,7 +237,8 @@ class MainActivity : ComponentActivity() {
                     onSimulateRaceBoost2 = studioViewModel::simulateRaceBoost2,
                     onSimulateRaceRocket = studioViewModel::simulateRaceRocket,
                     onToggleRaceTestPanel = studioViewModel::toggleRaceTestPanel,
-                    onSimulateRaceFinish = studioViewModel::simulateRaceFinish
+                    onSimulateRaceFinish = studioViewModel::simulateRaceFinish,
+                    onToggleCleanScreenMode = studioViewModel::toggleCleanScreenMode
                 )
             }
         }

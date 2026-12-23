@@ -692,9 +692,41 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update { it.copy(statusMessage = null) }
     }
 
-    fun toggleRaceGameVisibility() = raceGameController.toggleGameVisibility()
+    fun toggleCleanScreenMode() {
+        val next = !_uiState.value.isCleanScreenMode
+        _uiState.update { state ->
+            state.copy(
+                isCleanScreenMode = next,
+                statusMessage = if (next) {
+                    getApplication<Application>().getString(R.string.msg_clean_screen_on)
+                } else {
+                    null
+                }
+            )
+        }
+    }
+
+    fun setCleanScreenMode(enabled: Boolean) {
+        _uiState.update { it.copy(isCleanScreenMode = enabled) }
+    }
+
+    fun toggleRaceGameVisibility() {
+        val willBeVisible = !raceGameController.state.value.isGameModeVisible
+        raceGameController.toggleGameVisibility()
+        _uiState.update { state ->
+            state.copy(isCleanScreenMode = willBeVisible)
+        }
+    }
+
     fun toggleRaceTestPanel() = raceGameController.toggleTestPanel()
-    fun startRaceGame() = raceGameController.startRace()
+
+    fun startRaceGame() {
+        raceGameController.startRace()
+        if (raceGameController.state.value.isGameModeVisible) {
+            _uiState.update { it.copy(isCleanScreenMode = true) }
+        }
+    }
+
     fun resetRaceGame() = raceGameController.resetRace()
     fun startNewRaceRound() = raceGameController.startNewRound()
     fun openRaceGameSettings() = raceGameController.openSettings()

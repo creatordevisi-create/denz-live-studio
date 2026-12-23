@@ -151,4 +151,9 @@
     <string name="race_test_boost_donut">Boost Donat</string>
     <string name="race_test_rocket">Bom Roket</string>
     <string name="race_test_finish">Selesai / Finis</string>
+    <string name="btn_clean_screen">Mode Bersih</string>
+    <string name="cd_enable_clean_screen">Aktifkan Mode Bersih Layar</string>
+    <string name="cd_disable_clean_screen">Tampilkan Kembali Semua Kontrol</string>
+    <string name="msg_clean_screen_on">Mode Bersih aktif — ketuk ikon mata di pojok untuk menampilkan kontrol</string>
+    <string name="label_studio_controls_panel">Kontrol Siaran Utama</string>
 </resources>
