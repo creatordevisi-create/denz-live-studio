@@ -44,6 +44,9 @@ class TikTokWebSocketManager {
     private val _comments = MutableStateFlow<List<TikTokComment>>(emptyList())
     val comments: StateFlow<List<TikTokComment>> = _comments.asStateFlow()
 
+    private val _chatEvents = MutableSharedFlow<TikTokComment>(extraBufferCapacity = 32)
+    val chatEvents: SharedFlow<TikTokComment> = _chatEvents.asSharedFlow()
+
     private val _giftEvents = MutableSharedFlow<TikTokComment>(extraBufferCapacity = 16)
     val giftEvents: SharedFlow<TikTokComment> = _giftEvents.asSharedFlow()
 
@@ -132,8 +135,15 @@ class TikTokWebSocketManager {
         try {
             val json = JSONObject(rawJson)
             val event = json.optString("event", "").lowercase()
-            val user = json.optString("user", "Penonton").ifBlank { "Penonton" }
-            val avatar = json.optString("avatar", buildAvatarUrl(user))
+            val rawUniqueId = json.optString("uniqueId", "").trim()
+            val rawUser = json.optString("user", "")
+                .ifBlank { json.optString("username", "") }
+                .ifBlank { json.optString("nickname", "") }
+                .ifBlank { rawUniqueId }
+                .ifBlank { "Penonton" }
+            val user = rawUser
+            val uniqueId = rawUniqueId.ifBlank { user }
+            val avatar = json.optString("avatar", "").ifBlank { buildAvatarUrl(uniqueId) }
 
             when (event) {
                 "chat", "comment" -> {
@@ -141,14 +151,15 @@ class TikTokWebSocketManager {
                         json.optString("message", "")
                     }
                     if (commentText.isNotBlank()) {
-                        appendComment(
-                            TikTokComment(
-                                username = user,
-                                avatarUrl = avatar,
-                                comment = commentText,
-                                isGift = false
-                            )
+                        val chatComment = TikTokComment(
+                            username = user,
+                            avatarUrl = avatar,
+                            comment = commentText,
+                            isGift = false,
+                            uniqueId = uniqueId
                         )
+                        appendComment(chatComment)
+                        _chatEvents.tryEmit(chatComment)
                     }
                 }
 
@@ -161,15 +172,20 @@ class TikTokWebSocketManager {
                         avatarUrl = avatar,
                         comment = "mengirim $giftName!",
                         isGift = true,
-                        giftName = giftName
+                        giftName = giftName,
+                        uniqueId = uniqueId
                     )
                     appendComment(giftComment)
                     StreamStateBridge.emitGift(giftComment)
                     _giftEvents.tryEmit(giftComment)
                 }
 
-                "join" -> {
-                    val joinEvent = TikTokJoinEvent(username = user)
+                "join", "member" -> {
+                    val joinEvent = TikTokJoinEvent(
+                        username = user,
+                        uniqueId = uniqueId,
+                        avatarUrl = avatar
+                    )
                     StreamStateBridge.emitJoin(joinEvent)
                     _joinEvents.tryEmit(joinEvent)
                     if (_viewerCount.value == 0) {
@@ -190,7 +206,8 @@ class TikTokWebSocketManager {
                     val likeEvent = TikTokLikeEvent(
                         username = user,
                         count = count,
-                        avatarUrl = avatar
+                        avatarUrl = avatar,
+                        uniqueId = uniqueId
                     )
                     StreamStateBridge.emitLike(likeEvent)
                     _likeEvents.tryEmit(likeEvent)
@@ -199,7 +216,8 @@ class TikTokWebSocketManager {
                 "follow" -> {
                     val followEvent = TikTokFollowEvent(
                         username = user,
-                        avatarUrl = avatar
+                        avatarUrl = avatar,
+                        uniqueId = uniqueId
                     )
                     _followEvents.tryEmit(followEvent)
                 }
@@ -231,14 +249,15 @@ class TikTokWebSocketManager {
         )
         val (user, text) = sampleComments[simIndex % sampleComments.size]
         simIndex++
-        appendComment(
-            TikTokComment(
-                username = user,
-                avatarUrl = buildAvatarUrl(user),
-                comment = text,
-                isGift = false
-            )
+        val chatComment = TikTokComment(
+            username = user,
+            avatarUrl = buildAvatarUrl(user),
+            comment = text,
+            isGift = false,
+            uniqueId = user
         )
+        appendComment(chatComment)
+        _chatEvents.tryEmit(chatComment)
         if (_viewerCount.value == 0) {
             _viewerCount.value = 128
         } else {
@@ -263,7 +282,8 @@ class TikTokWebSocketManager {
             avatarUrl = buildAvatarUrl(user),
             comment = "mengirim $giftName!",
             isGift = true,
-            giftName = giftName
+            giftName = giftName,
+            uniqueId = user
         )
         appendComment(giftComment)
         StreamStateBridge.emitGift(giftComment)
@@ -287,7 +307,11 @@ class TikTokWebSocketManager {
         )
         val viewerName = sampleViewers[simIndex % sampleViewers.size]
         simIndex++
-        val joinEvent = TikTokJoinEvent(username = viewerName)
+        val joinEvent = TikTokJoinEvent(
+            username = viewerName,
+            uniqueId = viewerName.lowercase().replace(" ", "."),
+            avatarUrl = buildAvatarUrl(viewerName)
+        )
         StreamStateBridge.emitJoin(joinEvent)
         _joinEvents.tryEmit(joinEvent)
         _viewerCount.update { if (it == 0) 101 else it + 1 }
@@ -298,7 +322,8 @@ class TikTokWebSocketManager {
         val likeEvent = TikTokLikeEvent(
             username = user,
             count = 5,
-            avatarUrl = buildAvatarUrl(user)
+            avatarUrl = buildAvatarUrl(user),
+            uniqueId = user
         )
         simIndex++
         _likeCount.update { it + likeEvent.count }
@@ -313,7 +338,8 @@ class TikTokWebSocketManager {
         _followEvents.tryEmit(
             TikTokFollowEvent(
                 username = user,
-                avatarUrl = buildAvatarUrl(user)
+                avatarUrl = buildAvatarUrl(user),
+                uniqueId = user
             )
         )
     }

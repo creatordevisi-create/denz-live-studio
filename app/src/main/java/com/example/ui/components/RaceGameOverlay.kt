@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.HowToReg
 import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.LocalFlorist
@@ -74,11 +75,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -107,10 +114,12 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.game.ActiveExplosionEffect
 import com.example.game.ActiveRocketProjectile
+import com.example.game.RACE_ROCKET_FLIGHT_SECONDS
 import com.example.game.RACE_TOP_RENDER_LIMIT
 import com.example.game.RACE_TRACK_METERS
 import com.example.game.RaceGameUiState
 import com.example.game.RaceParticipant
+import com.example.game.RaceRegistrationMode
 import com.example.game.RaceStatus
 import com.example.game.TrailingDotSample
 import com.example.ui.theme.ConnectedGreen
@@ -124,7 +133,10 @@ import com.example.ui.theme.TikTokCyan
 import com.example.ui.theme.TikTokRose
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
+import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -152,6 +164,7 @@ fun RaceGameOverlay(
     onToggleLeaderboardTicker: () -> Unit = {},
     onToggleAutoTapTest: () -> Unit = {},
     onToggleSoundMute: () -> Unit = {},
+    onToggleRegistrationMode: () -> Unit = {},
     onSimulateFollowOnly: () -> Unit = {},
     onSimulateRunnerJoin: () -> Unit = {},
     onSimulateTapLike: () -> Unit = {},
@@ -277,17 +290,62 @@ fun RaceGameOverlay(
                         contentAlignment = Alignment.Center
                     ) {
                         RaceTrackStadiumBoard(
+                            allParticipants = state.participants,
                             top10Participants = state.top10Participants,
                             totalParticipantCount = state.participants.size,
                             trailingDotSamples = state.trailingDotSamples,
                             trailingRunnerCount = state.trailingRunnerCount,
                             rockets = state.activeRockets,
                             explosions = state.activeExplosions,
+                            rocketCameraHoldSeconds = state.rocketCameraHoldSeconds,
                             status = state.status,
+                            registrationMode = state.settings.registrationMode,
                             entryGiftName = state.settings.entryGiftName,
                             followedCount = state.followedUsers.size,
                             modifier = Modifier.fillMaxSize()
                         )
+
+                        // Countdown dramatis saat roket meluncur menuju lintasan (10s .. 1s)
+                        val activeRocket = state.activeRockets.lastOrNull()
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = activeRocket != null,
+                            enter = scaleIn(initialScale = 0.8f) + fadeIn(tween(150)),
+                            exit = scaleOut(targetScale = 0.85f) + fadeOut(tween(180)),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 6.dp)
+                        ) {
+                            activeRocket?.let { rocket ->
+                                val secsLeft = ceil(
+                                    (1f - rocket.flightProgress.coerceIn(0f, 1f)) * RACE_ROCKET_FLIGHT_SECONDS
+                                ).toInt().coerceIn(1, 10)
+                                val isUrgent = secsLeft <= 3
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (isUrgent) {
+                                        Color(0xFFD50000).copy(alpha = 0.94f)
+                                    } else {
+                                        Color(0xFFBF360C).copy(alpha = 0.92f)
+                                    },
+                                    border = BorderStroke(
+                                        width = if (isUrgent) 2.dp else 1.4.dp,
+                                        color = if (isUrgent) Color(0xFFFFEA00) else Color(0xFFFFB74D)
+                                    ),
+                                    shadowElevation = 10.dp,
+                                    modifier = Modifier.testTag("race_rocket_countdown_banner")
+                                ) {
+                                    Text(
+                                        text = "🚀 ROKET MELUNCUR! ${secsLeft}s...",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Black,
+                                        letterSpacing = 0.4.sp,
+                                        color = Color(0xFFFFFDE7),
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
 
                         // Pop-up dramatis saat bom roket meledak: "BOOM! [Nama] menjatuhkan [X] pelari!"
                         androidx.compose.animation.AnimatedVisibility(
@@ -425,6 +483,7 @@ fun RaceGameOverlay(
                 isRunning = isRunning,
                 isCountdown = isCountdown,
                 isFinished = isFinished,
+                onToggleRegistrationMode = onToggleRegistrationMode,
                 onStartRace = onStartRace,
                 onStartNewRound = onStartNewRound,
                 onOpenSettings = onOpenSettings,
@@ -434,6 +493,7 @@ fun RaceGameOverlay(
 
         // 4. Banner Informasi Panduan Interaksi (Running Text / Marquee) — tetap tampil termasuk saat Mode Bersih
         RaceGuideMarqueeBar(
+            registrationMode = state.settings.registrationMode,
             entryGiftName = state.settings.entryGiftName,
             boost1GiftName = state.settings.boost1GiftName,
             boost2GiftName = state.settings.boost2GiftName,
@@ -899,15 +959,70 @@ private fun RaceCountdownBanner(
     }
 }
 
+/**
+ * Lintasan sinematik 10 detik: roket bermanuver menyapu lintasan (S-curve mencari target),
+ * lalu menukik tajam langsung ke koordinat target ledakan (kontinu di p = 0.82f).
+ */
+private fun computeCinematicRocketPoint(
+    rocket: ActiveRocketProjectile,
+    p: Float
+): Pair<Float, Float> {
+    val clamped = p.coerceIn(0f, 1f)
+    val sx = rocket.startNormalizedX
+    val sy = rocket.startNormalizedY
+    val tx = rocket.targetNormalizedX
+    val ty = rocket.targetNormalizedY
+    val preDiveX = (tx - 0.16f).coerceIn(0.18f, 0.78f)
+    val preDiveY = (ty - 0.22f).coerceIn(0.14f, 0.45f)
+
+    return if (clamped < 0.82f) {
+        val t = clamped / 0.82f
+        val cruiseX = (0.06f + 0.82f * t + 0.12f * sin(t * PI * 3.0).toFloat())
+            .coerceIn(0.04f, 0.92f)
+        val blendToTarget = ((t - 0.68f) / 0.32f).coerceIn(0f, 1f)
+        val smoothBlend = blendToTarget * blendToTarget * (3f - 2f * blendToTarget)
+        val x = cruiseX * (1f - smoothBlend) + preDiveX * smoothBlend
+
+        val baseY = sy * (1f - t) + 0.30f * t
+        val weaveY = sin(t * PI * 3.0).toFloat() * 0.24f
+        val y = (baseY + weaveY).coerceIn(0.14f, 0.84f) * (1f - smoothBlend) + preDiveY * smoothBlend
+
+        val startBlend = (t / 0.10f).coerceIn(0f, 1f)
+        (sx * (1f - startBlend) + x * startBlend) to (sy * (1f - startBlend) + y * startBlend)
+    } else {
+        val d = (clamped - 0.82f) / 0.18f
+        val eased = d * d
+        val x = preDiveX + (tx - preDiveX) * eased
+        val y = preDiveY + (ty - preDiveY) * eased
+        x.coerceIn(0.04f, 0.96f) to y.coerceIn(0.10f, 0.90f)
+    }
+}
+
+private data class CrowdRenderSlot(
+    val runner: RaceParticipant,
+    val userKey: String,
+    val lane: Int,
+    val yFraction: Float,
+    val depthScale: Float,
+    val lobbyStartOffset: Float,
+    val color: Color,
+    val isTop10: Boolean,
+    val rankNumber: Int,
+    val showHeadDot: Boolean
+)
+
 @Composable
 private fun RaceTrackStadiumBoard(
+    allParticipants: List<RaceParticipant>,
     top10Participants: List<RaceParticipant>,
     totalParticipantCount: Int,
     trailingDotSamples: List<TrailingDotSample>,
     trailingRunnerCount: Int,
     rockets: List<ActiveRocketProjectile>,
     explosions: List<ActiveExplosionEffect>,
+    rocketCameraHoldSeconds: Float,
     status: RaceStatus,
+    registrationMode: RaceRegistrationMode,
     entryGiftName: String,
     followedCount: Int,
     modifier: Modifier = Modifier
@@ -915,8 +1030,8 @@ private fun RaceTrackStadiumBoard(
     val isRunning = status == RaceStatus.RUNNING
     val visibleLaneCount = 6
 
-    // Hanya Top 10 yang dikirim ke UI — nol proses sort di main thread Compose!
-    val culledRunners = remember(top10Participants) {
+    // Top 10 tetap dipakai khusus untuk badge peringkat lengkap + foto profil (maks 10 download avatar!)
+    val top10Runners = remember(top10Participants) {
         if (top10Participants.size > RACE_TOP_RENDER_LIMIT) {
             top10Participants.take(RACE_TOP_RENDER_LIMIT)
         } else {
@@ -924,49 +1039,339 @@ private fun RaceTrackStadiumBoard(
         }
     }
 
-    // 6 jalur selalu tampil penuh di layar; hingga 10 pelari terdepan berbagi jalur secara rapi
-    val displayLaneCount = visibleLaneCount
-    val finishArchHeaderDp = 30.dp
+    // Slot boost/highlight tambahan (maks 6 label teks tanpa download avatar)
+    val extraBoostedRunners = remember(allParticipants, top10Runners, isRunning) {
+        if (!isRunning) {
+            emptyList()
+        } else {
+            val topKeys = HashSet<String>(top10Runners.size * 2)
+            for (i in top10Runners.indices) topKeys.add(top10Runners[i].userKey)
+            allParticipants
+                .asSequence()
+                .filter { it.userKey !in topKeys && (it.isBoosted || it.isStunned) }
+                .take(6)
+                .toList()
+        }
+    }
 
-    // Kamera side-scrolling mengikuti pelari #1:
-    // - Jendela terlihat = 25% total lintasan (125m) agar sensasi lari cepat dan dinamis
-    // - Garis & lengkungan FINISH disembunyikan di luar layar kanan sampai pelari #1 >= 85%
-    val leaderProgress = if (isRunning) (culledRunners.firstOrNull()?.progress ?: 0f) else 0f
-    val cameraSpan = 0.25f
-    val targetCameraStart = (leaderProgress - 0.10f).coerceIn(0f, 1f - cameraSpan)
-    val cameraStart by animateFloatAsState(
-        targetValue = targetCameraStart,
-        animationSpec = tween(durationMillis = 120),
-        label = "race_camera_scroll"
-    )
-    val showFinishLine = isRunning && leaderProgress >= 0.85f
+    // Bangun & urutkan SEMUA peserta berdasarkan posisi Y (kedalaman) sekali per perubahan state,
+    // sehingga draw loop 60fps di Canvas hanya melakukan iterasi linear tanpa sorting/alokasi ulang.
+    val ySortedCrowd = remember(allParticipants, top10Runners, extraBoostedRunners) {
+        val total = allParticipants.size
+        if (total == 0) {
+            emptyList()
+        } else {
+            val rankByKey = HashMap<String, Int>(top10Runners.size * 2)
+            for (i in top10Runners.indices) rankByKey[top10Runners[i].userKey] = i + 1
+
+            val extraBadgeKeys = HashSet<String>(extraBoostedRunners.size * 2)
+            for (i in extraBoostedRunners.indices) extraBadgeKeys.add(extraBoostedRunners[i].userKey)
+
+            val subRowCount = (total / visibleLaneCount).coerceAtLeast(1)
+            val jitterSpan = when {
+                subRowCount <= 1 -> 0.10f
+                subRowCount <= 4 -> 0.34f
+                else -> 0.56f
+            }
+            val slots = ArrayList<CrowdRenderSlot>(total)
+            for (i in allParticipants.indices) {
+                val r = allParticipants[i]
+                val lane = r.laneIndex.mod(visibleLaneCount)
+                val hash = r.userKey.hashCode() and 0x7FFFFFFF
+                val rawJitter = ((hash % 1000) / 1000f - 0.5f) * jitterSpan
+                val yFrac = ((lane + 0.5f + rawJitter) / visibleLaneCount.toFloat()).coerceIn(0.08f, 0.96f)
+                val depthScale = 0.92f + 0.14f * yFrac
+                val lobbyOffset = if (total > 6) {
+                    -((hash / 1000 % 100) / 100f) * (0.045f * (total / 40f).coerceIn(0.25f, 1.0f))
+                } else {
+                    0f
+                }
+                val rankNum = rankByKey[r.userKey] ?: 0
+                val isTop10 = rankNum in 1..RACE_TOP_RENDER_LIMIT
+                val hasPill = isTop10 || r.userKey in extraBadgeKeys
+                slots.add(
+                    CrowdRenderSlot(
+                        runner = r,
+                        userKey = r.userKey,
+                        lane = lane,
+                        yFraction = yFrac,
+                        depthScale = depthScale,
+                        lobbyStartOffset = lobbyOffset,
+                        color = Color(r.colorHex),
+                        isTop10 = isTop10,
+                        rankNumber = rankNum,
+                        showHeadDot = !hasPill
+                    )
+                )
+            }
+            slots.sortBy { it.yFraction }
+            slots
+        }
+    }
+
+    val slotByKey = remember(ySortedCrowd) {
+        val map = HashMap<String, CrowdRenderSlot>(ySortedCrowd.size * 2)
+        for (i in ySortedCrowd.indices) {
+            val s = ySortedCrowd[i]
+            map[s.userKey] = s
+        }
+        map
+    }
+
+    val displayLaneCount = visibleLaneCount
+    val leaderProgress = if (isRunning) (top10Runners.firstOrNull()?.progress ?: 0f) else 0f
+
+    // Loop 60fps tunggal berbasis withFrameNanos yang menggerakkan:
+    // 1. Posisi X halus (lerp/damping) SEMUA peserta
+    // 2. Fase animasi lari (stridePhase) SEMUA peserta sekaligus
+    // 3. Kamera dinamis otomatis menyesuaikan jumlah & sebaran peserta (auto zoom & pan)
+    // 4. Rocket Camera zoom/pan selama 10 detik penerbangan + jeda ledakan
+    val smoothedProgressByKey = remember { HashMap<String, Float>(64) }
+    val stridePhaseByKey = remember { HashMap<String, Float>(64) }
+    val runnerScratchPaths = remember { RunnerScratchPaths() }
+    val finishCellPath = remember { Path() }
+    val latestAllParticipants by rememberUpdatedState(allParticipants)
+    val latestRockets by rememberUpdatedState(rockets)
+    val latestExplosions by rememberUpdatedState(explosions)
+    val latestHoldSeconds by rememberUpdatedState(rocketCameraHoldSeconds)
+    val latestIsRunning by rememberUpdatedState(isRunning)
+
+    val initialSpan = when {
+        totalParticipantCount <= 6 -> 0.25f
+        totalParticipantCount <= 18 -> 0.30f
+        totalParticipantCount <= 50 -> 0.36f
+        else -> 0.42f
+    }
+    var smoothedCameraSpan by remember { mutableFloatStateOf(initialSpan) }
+    var smoothedCameraStart by remember { mutableFloatStateOf(0f) }
+    var camZoom by remember { mutableFloatStateOf(1f) }
+    var camFocusX by remember { mutableFloatStateOf(0.5f) }
+    var camFocusY by remember { mutableFloatStateOf(0.5f) }
+    var animClockSec by remember { mutableFloatStateOf(0f) }
+    var frameTick by remember { mutableLongStateOf(0L) }
+
+    val shouldAnimateFrameLoop = isRunning ||
+        rockets.isNotEmpty() ||
+        explosions.isNotEmpty() ||
+        rocketCameraHoldSeconds > 0f ||
+        totalParticipantCount > 0
+
+    LaunchedEffect(shouldAnimateFrameLoop) {
+        var lastFrameNs = 0L
+        while (true) {
+            var keepGoing = false
+            withFrameNanos { frameNs ->
+                val dtSec = if (lastFrameNs == 0L) {
+                    1f / 60f
+                } else {
+                    (frameNs - lastFrameNs).coerceIn(0L, 50_000_000L) / 1_000_000_000f
+                }
+                lastFrameNs = frameNs
+                animClockSec += dtSec
+
+                val runners = latestAllParticipants
+                val runningNow = latestIsRunning
+                val alphaFwd = 1f - exp(-11f * dtSec)
+                val alphaBack = 1f - exp(-14f * dtSec)
+                var anyMoved = false
+                var anyAnimating = false
+                var leaderP = 0f
+                var packBackP = 1f
+
+                for (i in runners.indices) {
+                    val r = runners[i]
+                    val target = r.progress.coerceIn(0f, 1f)
+                    val prev = smoothedProgressByKey[r.userKey]
+                    val currentP: Float
+                    if (prev == null) {
+                        currentP = target
+                        smoothedProgressByKey[r.userKey] = target
+                    } else {
+                        val diff = target - prev
+                        if (abs(diff) < 0.00015f) {
+                            currentP = target
+                            smoothedProgressByKey[r.userKey] = target
+                        } else {
+                            val a = if (diff >= 0f) alphaFwd else alphaBack
+                            currentP = prev + diff * a
+                            smoothedProgressByKey[r.userKey] = currentP
+                            anyMoved = true
+                        }
+                    }
+
+                    if (currentP > leaderP) leaderP = currentP
+                    if (currentP < packBackP) packBackP = currentP
+
+                    // Satu loop stridePhase untuk SEMUA peserta sekaligus
+                    var phase = stridePhaseByKey[r.userKey] ?: r.runPhase
+                    val activeRunner = runningNow && (r.isMoving || r.isBoosted || r.isStunned || r.strideIntensity > 0.05f)
+                    if (activeRunner) {
+                        val angularSpeed = when {
+                            r.isStunned -> 7.5f
+                            r.isBoosted -> 24f
+                            else -> 4.8f + r.strideIntensity.coerceIn(0f, 1.5f) * 14f
+                        }
+                        phase += angularSpeed * dtSec
+                        anyAnimating = true
+                    }
+                    stridePhaseByKey[r.userKey] = phase
+                }
+
+                // Pangkas cache hanya bila ada peserta terhapus (reset/ronde baru)
+                if (smoothedProgressByKey.size > runners.size + 24) {
+                    val activeKeys = HashSet<String>(runners.size * 2)
+                    for (i in runners.indices) activeKeys.add(runners[i].userKey)
+                    smoothedProgressByKey.keys.retainAll(activeKeys)
+                    stridePhaseByKey.keys.retainAll(activeKeys)
+                }
+
+                // Hitung target kamera dinamis berdasarkan jumlah & sebaran peserta
+                val total = runners.size
+                val targetSpan: Float
+                val targetStart: Float
+                if (!runningNow || total == 0) {
+                    targetSpan = when {
+                        total <= 6 -> 0.25f
+                        total <= 18 -> 0.30f
+                        total <= 50 -> 0.36f
+                        else -> 0.42f
+                    }
+                    targetStart = 0f
+                } else {
+                    val spread = (leaderP - packBackP).coerceAtLeast(0f)
+                    val countFloorSpan = when {
+                        total <= 6 -> 0.25f
+                        total <= 15 -> 0.30f
+                        total <= 40 -> 0.38f
+                        total <= 100 -> 0.48f
+                        else -> 0.56f
+                    }
+                    targetSpan = maxOf(countFloorSpan, spread + 0.14f).coerceIn(0.25f, 0.88f)
+                    targetStart = (leaderP + 0.08f - targetSpan).coerceIn(0f, 1f - targetSpan)
+                }
+
+                val spanDiff = targetSpan - smoothedCameraSpan
+                if (abs(spanDiff) < 0.0003f) {
+                    smoothedCameraSpan = targetSpan
+                } else {
+                    smoothedCameraSpan += spanDiff * (1f - exp(-4.5f * dtSec))
+                    anyMoved = true
+                }
+
+                val camDiff = targetStart - smoothedCameraStart
+                if (abs(camDiff) < 0.0002f) {
+                    smoothedCameraStart = targetStart
+                } else {
+                    smoothedCameraStart += camDiff * (1f - exp(-7.5f * dtSec))
+                    anyMoved = true
+                }
+
+                // Rocket Camera: zoom & pan mengikuti roket 10 detik, tahan saat ledakan, lalu kembali mulus ke kamera kerumunan
+                val curRockets = latestRockets
+                val curExplosions = latestExplosions
+                val holdNow = latestHoldSeconds
+                val targetZoom: Float
+                val targetFocusX: Float
+                val targetFocusY: Float
+                when {
+                    curRockets.isNotEmpty() -> {
+                        val pt = computeCinematicRocketPoint(curRockets.last(), curRockets.last().flightProgress)
+                        targetZoom = 1.24f
+                        targetFocusX = pt.first
+                        targetFocusY = pt.second
+                    }
+                    curExplosions.isNotEmpty() || holdNow > 0f -> {
+                        val blast = curExplosions.lastOrNull()
+                        targetZoom = 1.20f
+                        targetFocusX = blast?.centerNormalizedX ?: camFocusX
+                        targetFocusY = blast?.centerNormalizedY ?: camFocusY
+                    }
+                    else -> {
+                        targetZoom = 1.0f
+                        targetFocusX = 0.5f
+                        targetFocusY = 0.5f
+                    }
+                }
+
+                val camFollowRate = if (targetZoom > 1.05f) 4.2f else 3.0f
+                val zoomAlpha = 1f - exp(-camFollowRate * dtSec)
+                val zDiff = targetZoom - camZoom
+                val fxDiff = targetFocusX - camFocusX
+                val fyDiff = targetFocusY - camFocusY
+                if (abs(zDiff) > 0.001f || abs(fxDiff) > 0.001f || abs(fyDiff) > 0.001f) {
+                    camZoom += zDiff * zoomAlpha
+                    camFocusX += fxDiff * zoomAlpha
+                    camFocusY += fyDiff * zoomAlpha
+                    anyMoved = true
+                } else {
+                    camZoom = targetZoom
+                    camFocusX = targetFocusX
+                    camFocusY = targetFocusY
+                }
+
+                if (anyMoved || anyAnimating || curRockets.isNotEmpty() || curExplosions.isNotEmpty()) {
+                    frameTick++
+                }
+                keepGoing = runningNow ||
+                    curRockets.isNotEmpty() ||
+                    curExplosions.isNotEmpty() ||
+                    holdNow > 0f ||
+                    anyMoved ||
+                    anyAnimating ||
+                    abs(camZoom - 1f) > 0.003f
+            }
+            if (!keepGoing) break
+        }
+    }
+
+    val cameraStart = smoothedCameraStart
+    val cameraSpan = smoothedCameraSpan
+    val showFinishLine = isRunning && (cameraStart + cameraSpan >= 0.94f || leaderProgress >= 0.85f)
+    val finishArchHeaderDp = if (showFinishLine) 48.dp else 26.dp
+    val crosshairStroke = remember { Stroke(width = 4.5f) }
+    val crosshairInnerStroke = remember { Stroke(width = 2.6f) }
 
     Column(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
-            // Baris atas rumput stadion bergerak (parallax) + lengkungan FINISH (muncul hanya saat #1 >= 85%)
+            // Area atas lintasan: rumput stadion parallax, plus Tribun Stadion + Lampu Sorot + Konfeti + Lengkungan FINISH saat sisa 15%
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(finishArchHeaderDp)
+                    .clipToBounds()
             ) {
-                // Rumput hijau atas dengan strip terang-gelap yang bergulir ke kiri mengikuti kamera
+                if (showFinishLine) {
+                    StadiumGrandstandBackdropCanvas(
+                        animClockSec = animClockSec,
+                        frameTick = frameTick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .align(Alignment.TopCenter)
+                    )
+                }
+
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(11.dp)
                         .align(Alignment.BottomCenter)
                 ) {
+                    @Suppress("UNUSED_EXPRESSION")
+                    frameTick
                     drawRect(
                         brush = Brush.verticalGradient(listOf(GrassTop, GrassBottom))
                     )
-                    val stripeWorldSpan = 0.03f // strip rumput setiap 15m
-                    val stripeW = (stripeWorldSpan / cameraSpan) * size.width
-                    val scrollOffsetPx = ((cameraStart % stripeWorldSpan) / cameraSpan) * size.width
+                    val curSpan = smoothedCameraSpan.coerceAtLeast(0.15f)
+                    val curStart = smoothedCameraStart
+                    val stripeWorldSpan = 0.03f
+                    val stripeW = (stripeWorldSpan / curSpan) * size.width
+                    val scrollOffsetPx = ((curStart % stripeWorldSpan) / curSpan) * size.width
                     var x = -scrollOffsetPx - stripeW
-                    var stripeIdx = (cameraStart / stripeWorldSpan).toInt()
+                    var stripeIdx = (curStart / stripeWorldSpan).toInt()
                     while (x < size.width + stripeW) {
                         if (stripeIdx % 2 == 0) {
                             drawRect(
@@ -978,26 +1383,24 @@ private fun RaceTrackStadiumBoard(
                         x += stripeW
                         stripeIdx++
                     }
-                    // Garis tepi putih tipis pembatas rumput-lintasan
                     drawLine(
-                        color = Color.White.copy(alpha = 0.48f),
+                        color = Color.White.copy(alpha = 0.55f),
                         start = Offset(0f, size.height - 1f),
                         end = Offset(size.width, size.height - 1f),
                         strokeWidth = 1.6f
                     )
                 }
 
-                // Lengkungan FINISH hitam-putih hanya tampil saat pelari #1 >= 85% jarak
                 if (showFinishLine) {
                     FinishArchBadge(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(end = 4.dp)
+                            .padding(end = 6.dp, bottom = 1.dp)
                     )
                 }
             }
 
-            // Badan lintasan oranye-merah bernomor 1..6 (HANYA menggambar maksimal 10 pelari terdepan)
+            // Badan lintasan oranye-merah bernomor 1..6 (merender SEMUA peserta via Canvas Y-sorted)
             Surface(
                 shape = RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp),
                 color = TrackClayTop,
@@ -1024,29 +1427,40 @@ private fun RaceTrackStadiumBoard(
                         return startXPaddingPx + rel * usableTrackWidthPx
                     }
 
-                    // Posisi garis finis hanya dihitung & digambar saat #1 >= 85%
+                    // Posisi garis finis & kemiringan perspektif rapi menuju garis finis papan catur
+                    val perspectiveSkewPx = if (showFinishLine) with(density) { 20.dp.toPx() } else 0f
                     val finishLineX = worldToScreenX(1.0f)
                         .coerceIn(totalWidthPx - finishStripWidthPx - numberColWidthPx, totalWidthPx - finishStripWidthPx)
 
+                    val trackHeightPx = with(density) { availableHeight.toPx() }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .clipToBounds()
+                            .graphicsLayer {
+                                scaleX = camZoom
+                                scaleY = camZoom
+                                val maxTx = (size.width * (camZoom - 1f)) * 0.5f
+                                val maxTy = (size.height * (camZoom - 1f)) * 0.5f
+                                translationX = ((0.5f - camFocusX) * size.width * camZoom).coerceIn(-maxTx, maxTx)
+                                translationY = ((0.5f - camFocusY) * size.height * camZoom).coerceIn(-maxTy, maxTy)
+                            }
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(TrackClayTop, TrackClayBottom)
                                 )
                             )
                     ) {
-                        // Latar garis lintasan putih, penanda jarak 50m/100m/... bergerak ke kiri, & garis FINISH kondisional
+                        // Latar garis lintasan putih, penanda jarak 50m/100m/... bergerak ke kiri, & garis FINISH perspektif miring
                         Canvas(modifier = Modifier.fillMaxSize()) {
-                            // Garis horizontal putih pemisah jalur (memenuhi lebar layar penuh)
+                            // Garis horizontal putih pemisah jalur (tegas untuk 6 jalur)
                             for (i in 1 until displayLaneCount) {
                                 val y = i * laneHeightPx
                                 drawLine(
-                                    color = Color.White.copy(alpha = 0.85f),
+                                    color = Color.White.copy(alpha = 0.88f),
                                     start = Offset(0f, y),
                                     end = Offset(size.width, y),
-                                    strokeWidth = 2.2f
+                                    strokeWidth = 2.4f
                                 )
                             }
 
@@ -1064,7 +1478,6 @@ private fun RaceTrackStadiumBoard(
                                         strokeWidth = if (m == 0) 3.4f else 2.0f
                                     )
                                 }
-                                // Strip tengah tipis (setiap +25m) supaya gerak scroll terasa makin cepat
                                 val midProgress = (m + 25).toFloat() / RACE_TRACK_METERS
                                 val midX = worldToScreenX(midProgress)
                                 if (midX in -8f..(size.width + 8f) && m + 25 < RACE_TRACK_METERS) {
@@ -1083,20 +1496,54 @@ private fun RaceTrackStadiumBoard(
                                 m += markerStepMeters
                             }
 
-                            // Garis FINISH papan catur hitam-putih HANYA muncul saat pelari #1 >= 85%
+                            // Garis FINISH papan catur hitam-putih miring/perspektif rapi saat pelari terdepan >= 85%
                             if (showFinishLine) {
-                                val sqSize = finishStripWidthPx / 2f
-                                val rows = (size.height / sqSize).toInt() + 1
+                                val rows = 12
+                                val rowH = size.height / rows.toFloat()
+                                val colW = finishStripWidthPx / 2f
+                                val topBaseX = finishLineX + perspectiveSkewPx * 0.45f
+                                val botBaseX = finishLineX - perspectiveSkewPx * 0.55f
+
+                                // Efek bayangan lembut di tepi garis finis
+                                finishCellPath.reset()
+                                finishCellPath.moveTo(topBaseX - 3f, 0f)
+                                finishCellPath.lineTo(topBaseX + finishStripWidthPx + 3f, 0f)
+                                finishCellPath.lineTo(botBaseX + finishStripWidthPx + 3f, size.height)
+                                finishCellPath.lineTo(botBaseX - 3f, size.height)
+                                finishCellPath.close()
+                                drawPath(finishCellPath, Color(0xFF1A1A1A).copy(alpha = 0.35f))
+
                                 for (row in 0 until rows) {
+                                    val t0 = row.toFloat() / rows
+                                    val t1 = (row + 1).toFloat() / rows
+                                    val y0 = row * rowH
+                                    val y1 = (row + 1) * rowH
+                                    val base0 = topBaseX + (botBaseX - topBaseX) * t0
+                                    val base1 = topBaseX + (botBaseX - topBaseX) * t1
                                     for (col in 0..1) {
                                         val isWhite = (row + col) % 2 == 0
-                                        drawRect(
-                                            color = if (isWhite) Color.White else Color(0xFF1A1A1A),
-                                            topLeft = Offset(finishLineX + col * sqSize, row * sqSize),
-                                            size = Size(sqSize, sqSize)
+                                        val x00 = base0 + col * colW
+                                        val x01 = x00 + colW
+                                        val x10 = base1 + col * colW
+                                        val x11 = x10 + colW
+                                        finishCellPath.reset()
+                                        finishCellPath.moveTo(x00, y0)
+                                        finishCellPath.lineTo(x01, y0)
+                                        finishCellPath.lineTo(x11, y1)
+                                        finishCellPath.lineTo(x10, y1)
+                                        finishCellPath.close()
+                                        drawPath(
+                                            path = finishCellPath,
+                                            color = if (isWhite) Color.White else Color(0xFF1A1A1A)
                                         )
                                     }
                                 }
+                                drawLine(
+                                    color = Color.White,
+                                    start = Offset(topBaseX, 0f),
+                                    end = Offset(botBaseX, size.height),
+                                    strokeWidth = 2.0f
+                                )
                             }
 
                             // Strip rumput bawah bergerak ke kiri mengikuti kamera (parallax)
@@ -1106,7 +1553,7 @@ private fun RaceTrackStadiumBoard(
                                 topLeft = Offset(0f, size.height - botGrassH),
                                 size = Size(size.width, botGrassH)
                             )
-                            val turfWorldSpan = 0.04f // setiap 20m
+                            val turfWorldSpan = 0.04f
                             val turfW = (turfWorldSpan / cameraSpan) * size.width
                             val turfOffset = ((cameraStart % turfWorldSpan) / cameraSpan) * size.width
                             var tx = -turfOffset - turfW
@@ -1158,13 +1605,21 @@ private fun RaceTrackStadiumBoard(
                             labelMeters += 50
                         }
 
-                        // Nomor jalur putih 1..6 tetap rapi di tepi kanan
+                        // Nomor jalur putih 1..6 tercetak tegas & miring perspektif rapi menuju garis finis
                         for (lane in 0 until displayLaneCount) {
+                            val laneMidFrac = (lane + 0.5f) / displayLaneCount.toFloat()
+                            val laneNumX = if (showFinishLine) {
+                                val slantShift = perspectiveSkewPx * (0.45f - laneMidFrac)
+                                (finishLineX + slantShift - numberColWidthPx + 2f)
+                                    .coerceIn(totalWidthPx - finishStripWidthPx - numberColWidthPx - 14f, totalWidthPx - numberColWidthPx)
+                            } else {
+                                totalWidthPx - numberColWidthPx - 2f
+                            }
                             Box(
                                 modifier = Modifier
                                     .offset {
                                         IntOffset(
-                                            x = (totalWidthPx - numberColWidthPx - 2.dp.toPx()).roundToInt(),
+                                            x = laneNumX.roundToInt(),
                                             y = (lane * laneHeightPx).roundToInt()
                                         )
                                     }
@@ -1174,19 +1629,23 @@ private fun RaceTrackStadiumBoard(
                             ) {
                                 Text(
                                     text = "${lane + 1}",
-                                    fontSize = 14.sp,
+                                    fontSize = if (showFinishLine) 15.sp else 14.sp,
                                     fontWeight = FontWeight.Black,
-                                    color = Color.White.copy(alpha = 0.85f)
+                                    color = Color.White.copy(alpha = if (showFinishLine) 0.95f else 0.85f)
                                 )
                             }
                         }
 
-                        // Jika belum ada peserta, tampilkan pesan lobby ramah di tengah lintasan
+                        // Jika belum ada peserta, tampilkan pesan lobby ramah sesuai mode pendaftaran
                         if (totalParticipantCount == 0) {
+                            val isAutoJoin = registrationMode == RaceRegistrationMode.AUTO_JOIN
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = ScoreboardFrameDark.copy(alpha = 0.84f),
-                                border = BorderStroke(1.dp, LoveOrangeColor.copy(alpha = 0.8f)),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isAutoJoin) ConnectedGreen.copy(alpha = 0.85f) else LoveOrangeColor.copy(alpha = 0.8f)
+                                ),
                                 modifier = Modifier
                                     .align(Alignment.Center)
                                     .padding(horizontal = 24.dp)
@@ -1197,13 +1656,21 @@ private fun RaceTrackStadiumBoard(
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     Text(
-                                        text = stringResource(R.string.race_empty_title, entryGiftName),
+                                        text = if (isAutoJoin) {
+                                            stringResource(R.string.race_empty_auto_title)
+                                        } else {
+                                            stringResource(R.string.race_empty_title, entryGiftName)
+                                        },
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFFFD54F)
+                                        color = if (isAutoJoin) Color(0xFFA7F3D0) else Color(0xFFFFD54F)
                                     )
                                     Text(
-                                        text = stringResource(R.string.race_empty_subtitle, followedCount),
+                                        text = if (isAutoJoin) {
+                                            stringResource(R.string.race_empty_auto_subtitle)
+                                        } else {
+                                            stringResource(R.string.race_empty_subtitle, followedCount)
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.White.copy(alpha = 0.85f)
                                     )
@@ -1211,92 +1678,131 @@ private fun RaceTrackStadiumBoard(
                             }
                         }
 
-                        // Hitung slot tampilan hanya untuk Top 10 (ranks #1..#6 di depan, #7..#10 bertumpuk rapi di belakang)
-                        val runnerHeightDp = (laneHeightDp * 0.58f).coerceIn(22.dp, 38.dp)
-                        val runnerWidthDp = runnerHeightDp * 1.46f
-                        val runnerBoxWidthDp = 114.dp
-                        val avatarSizeDp = (laneHeightDp * 0.28f).coerceIn(13.dp, 18.dp)
-                        val runnerBoxWidthPx = with(density) { runnerBoxWidthDp.toPx() }
-                        val staggerStepPx = with(density) { 4.5.dp.toPx() }
-
-                        val renderEntries = culledRunners.mapIndexed { rankIdx, runner ->
-                            val laneIdx = rankIdx % visibleLaneCount
-                            val subSlot = rankIdx / visibleLaneCount
-                            val staggerY = if (subSlot == 0) 0f else -staggerStepPx
-                            RunnerRenderEntry(
-                                runner = runner,
-                                rankNumber = rankIdx + 1,
-                                displayLane = laneIdx,
-                                subSlot = subSlot,
-                                yOffsetPx = staggerY
-                            )
+                        // === RENDER SEMUA PESERTA (Y-DEPTH SORTED) DI DALAM SATU CANVAS 60FPS ===
+                        val crowdCount = ySortedCrowd.size
+                        val compactCrowdThreshold = 120
+                        val useCompactForCrowd = crowdCount > compactCrowdThreshold
+                        val baseSpriteHeightDp = (laneHeightDp * 0.62f).coerceIn(22.dp, 40.dp)
+                        val crowdCountScale = when {
+                            crowdCount <= 12 -> 1.0f
+                            crowdCount <= 40 -> 0.88f
+                            crowdCount <= 120 -> 0.76f
+                            crowdCount <= 300 -> 0.66f
+                            else -> 0.58f
                         }
 
-                        val displayedLaneByKey = renderEntries.associate { it.runner.userKey to it.displayLane }
-                        // Gambar #7..#10 lebih dulu agar pemimpin #1..#6 selalu tampil paling depan
-                        val drawOrder = renderEntries.sortedByDescending { it.subSlot }
+                        if (crowdCount > 0) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                @Suppress("UNUSED_EXPRESSION")
+                                frameTick
+                                val curStart = smoothedCameraStart
+                                val curSpan = smoothedCameraSpan.coerceAtLeast(0.15f)
+                                val zoomSpriteFactor = (0.25f / curSpan).coerceIn(0.68f, 1.0f)
+                                val baseH = baseSpriteHeightDp.toPx()
+                                val maxX = size.width - numberColWidthPx - 6.dp.toPx()
+                                val minX = 10.dp.toPx()
 
-                        drawOrder.forEach { entry ->
-                            val runner = entry.runner
+                                for (i in ySortedCrowd.indices) {
+                                    val slot = ySortedCrowd[i]
+                                    val r = slot.runner
+                                    val worldP = if (isRunning) {
+                                        smoothedProgressByKey[slot.userKey] ?: r.progress.coerceIn(0f, 1f)
+                                    } else {
+                                        (r.progress + slot.lobbyStartOffset).coerceIn(0f, 1f)
+                                    }
+                                    val rel = (worldP - curStart) / curSpan
+                                    val centerX = (startXPaddingPx + rel * usableTrackWidthPx).coerceIn(minX, maxX)
+
+                                    val roleBoostScale = if (slot.isTop10 || r.isBoosted) 1.08f else crowdCountScale
+                                    val spriteH = (baseH * roleBoostScale * zoomSpriteFactor * slot.depthScale)
+                                        .coerceIn(13.dp.toPx(), baseH * 1.10f)
+                                    val spriteW = spriteH * 1.46f
+                                    val footY = slot.yFraction * size.height + spriteH * 0.42f
+                                    val topY = (footY - spriteH).coerceIn(2f, (size.height - spriteH - 2f).coerceAtLeast(2f))
+                                    val leftX = centerX - spriteW * 0.54f
+
+                                    val phase = stridePhaseByKey[slot.userKey] ?: r.runPhase
+                                    val movingNow = isRunning && r.isMoving
+                                    val stridePow = if (isRunning) r.strideIntensity else 0f
+                                    val isCompact = useCompactForCrowd && !slot.isTop10 && !r.isBoosted && !r.isStunned
+
+                                    drawCartoonRunnerSprite(
+                                        left = leftX,
+                                        top = topY,
+                                        w = spriteW,
+                                        h = spriteH,
+                                        jerseyColor = slot.color,
+                                        laneIndex = slot.lane + (i % 5),
+                                        effectivePhase = phase,
+                                        isMoving = movingNow,
+                                        isBoosted = r.isBoosted,
+                                        isStunned = r.isStunned,
+                                        boostKind = r.boostKind,
+                                        strideIntensity = stridePow,
+                                        compactMode = isCompact,
+                                        showHeadDot = slot.showHeadDot,
+                                        scratch = runnerScratchPaths
+                                    )
+                                }
+                            }
+                        }
+
+                        // === OVERLAY LABEL USERNAME + AVATAR HANYA UNTUK TOP 10 (MAKS 10 DOWNLOAD AVATAR!) ===
+                        val avatarSizeDp = (laneHeightDp * 0.28f).coerceIn(13.dp, 18.dp)
+                        val laneBadgeCount = IntArray(visibleLaneCount)
+
+                        top10Runners.forEachIndexed { rankIdx, runner ->
+                            val rankNumber = rankIdx + 1
+                            val slot = slotByKey[runner.userKey] ?: return@forEachIndexed
+                            val slotIdxInLane = laneBadgeCount[slot.lane]
+                            laneBadgeCount[slot.lane] = slotIdxInLane + 1
+
                             key(runner.userKey) {
                                 val runnerColor = Color(runner.colorHex)
-                                val rawXPx = worldToScreenX(runner.progress.coerceIn(0f, 1f))
-                                val isOffLeft = rawXPx < startXPaddingPx * 0.85f
-                                val xPx = rawXPx.coerceIn(
-                                    startXPaddingPx * 0.85f,
-                                    totalWidthPx - numberColWidthPx - with(density) { 10.dp.toPx() }
-                                )
-                                val yPx = entry.displayLane * laneHeightPx + entry.yOffsetPx
-                                val visualAlpha = when {
-                                    isOffLeft -> 0.78f
-                                    entry.subSlot == 0 -> 1f
-                                    else -> 0.90f
+                                val badgeBorderColor = when {
+                                    runner.isStunned -> LiveRed
+                                    runner.isBoosted -> LoveOrangeColor
+                                    isRunning && rankNumber == 1 -> GiftGold
+                                    isRunning && rankNumber == 2 -> Color(0xFFD9E2EC)
+                                    isRunning && rankNumber == 3 -> Color(0xFFE09F67)
+                                    else -> Color(0xFF2B2B2B).copy(alpha = 0.35f)
                                 }
+                                val pillStaggerX = if (slotIdxInLane == 0) 0.dp else (-24).dp
+                                val pillStaggerY = if (slotIdxInLane == 0) 0.dp else 13.dp
 
                                 Box(
                                     modifier = Modifier
                                         .offset {
+                                            @Suppress("UNUSED_EXPRESSION")
+                                            frameTick
+                                            val curStart = smoothedCameraStart
+                                            val curSpan = smoothedCameraSpan.coerceAtLeast(0.15f)
+                                            val worldP = if (isRunning) {
+                                                smoothedProgressByKey[runner.userKey] ?: runner.progress.coerceIn(0f, 1f)
+                                            } else {
+                                                (runner.progress + slot.lobbyStartOffset).coerceIn(0f, 1f)
+                                            }
+                                            val rel = (worldP - curStart) / curSpan
+                                            val centerX = (startXPaddingPx + rel * usableTrackWidthPx)
+                                                .coerceIn(18.dp.toPx(), totalWidthPx - numberColWidthPx - 14.dp.toPx())
+                                            val zoomSpriteFactor = (0.25f / curSpan).coerceIn(0.68f, 1.0f)
+                                            val spriteH = (baseSpriteHeightDp.toPx() * 1.08f * zoomSpriteFactor * slot.depthScale)
+                                                .coerceIn(16.dp.toPx(), baseSpriteHeightDp.toPx() * 1.10f)
+                                            val footY = slot.yFraction * trackHeightPx + spriteH * 0.42f
+                                            val topY = (footY - spriteH).coerceIn(2f, (trackHeightPx - spriteH - 2f).coerceAtLeast(2f))
+                                            val badgeY = (topY - 19.dp.toPx() + pillStaggerY.toPx())
+                                                .coerceIn(1f, (trackHeightPx - 24.dp.toPx()).coerceAtLeast(1f))
                                             IntOffset(
-                                                x = (xPx - runnerBoxWidthPx * 0.50f).roundToInt(),
-                                                y = yPx.roundToInt()
+                                                x = (centerX - 54.dp.toPx() + pillStaggerX.toPx()).roundToInt(),
+                                                y = badgeY.roundToInt()
                                             )
                                         }
-                                        .width(runnerBoxWidthDp)
-                                        .height(laneHeightDp)
-                                        .alpha(visualAlpha)
+                                        .width(108.dp)
                                 ) {
-                                    RaceCartoonRunner(
-                                        jerseyColor = runnerColor,
-                                        laneIndex = entry.displayLane + entry.subSlot,
-                                        phase = runner.runPhase,
-                                        isMoving = isRunning && runner.isMoving,
-                                        isBoosted = runner.isBoosted,
-                                        isStunned = runner.isStunned,
-                                        strideIntensity = if (isRunning) runner.strideIntensity else 0f,
-                                        modifier = Modifier
-                                            .size(
-                                                width = if (entry.subSlot == 0) runnerWidthDp else runnerWidthDp * 0.90f,
-                                                height = if (entry.subSlot == 0) runnerHeightDp else runnerHeightDp * 0.90f
-                                            )
-                                            .align(Alignment.BottomCenter)
-                                    )
-
-                                    val badgeBorderColor = when {
-                                        runner.isStunned -> LiveRed
-                                        runner.isBoosted -> LoveOrangeColor
-                                        isRunning && entry.rankNumber == 1 -> GiftGold
-                                        isRunning && entry.rankNumber == 2 -> Color(0xFFD9E2EC)
-                                        isRunning && entry.rankNumber == 3 -> Color(0xFFE09F67)
-                                        else -> Color(0xFF2B2B2B).copy(alpha = 0.35f)
-                                    }
-
-                                    // Avatar HANYA dimuat untuk Top 10 dengan ukuran decode kecil (64px)
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                        modifier = Modifier
-                                            .align(Alignment.TopCenter)
-                                            .padding(top = 1.dp)
+                                        modifier = Modifier.align(Alignment.Center)
                                     ) {
                                         RunnerAvatarBadge(
                                             avatarUrl = runner.avatarUrl,
@@ -1306,45 +1812,46 @@ private fun RaceTrackStadiumBoard(
                                         )
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
-                                            color = if (isRunning && entry.rankNumber == 1) {
+                                            color = if (isRunning && rankNumber == 1) {
                                                 Color(0xFFFFF8E1)
                                             } else {
                                                 Color.White.copy(alpha = 0.96f)
                                             },
                                             border = BorderStroke(
-                                                width = if (isRunning && entry.rankNumber <= 3) 1.4.dp else 1.dp,
+                                                width = if (isRunning && rankNumber <= 3) 1.4.dp else 1.dp,
                                                 color = badgeBorderColor
                                             )
                                         ) {
                                             Text(
-                                                text = "#${entry.rankNumber} @${runner.username.removePrefix("@")}",
-                                                fontSize = if (entry.subSlot == 0) 7.5.sp else 6.8.sp,
+                                                text = "#$rankNumber @${runner.username.removePrefix("@")}",
+                                                fontSize = if (slotIdxInLane == 0) 7.5.sp else 6.8.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = Color(0xFF1A2228),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier
                                                     .padding(horizontal = 4.dp, vertical = 0.5.dp)
-                                                    .widthIn(max = 84.dp)
+                                                    .widthIn(max = 80.dp)
                                             )
                                         }
                                     }
-
                                     if (runner.isBoosted && !runner.isStunned) {
+                                        val boostIcon = if (runner.boostKind == 2) "🍩" else "🌹"
+                                        val secsLeft = ceil(runner.boostRemainingSeconds.toDouble()).toInt().coerceAtLeast(1)
                                         Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = Color(0xFFE65100),
-                                            border = BorderStroke(1.dp, Color(0xFFFFF176)),
+                                            shape = RoundedCornerShape(5.dp),
+                                            color = if (runner.boostKind == 2) Color(0xFFD84315) else Color(0xFFE65100),
+                                            border = BorderStroke(0.9.dp, Color(0xFFFFF176)),
                                             modifier = Modifier
-                                                .align(Alignment.CenterStart)
-                                                .offset(x = (-8).dp, y = 4.dp)
+                                                .align(Alignment.BottomCenter)
+                                                .offset(y = 14.dp)
                                         ) {
                                             Text(
-                                                text = stringResource(R.string.race_speed_boost_badge),
-                                                fontSize = 6.5.sp,
+                                                text = "$boostIcon ${stringResource(R.string.race_speed_boost_badge, secsLeft)}",
+                                                fontSize = 6.2.sp,
                                                 fontWeight = FontWeight.Black,
                                                 color = Color(0xFFFFF9C4),
-                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.5.dp)
                                             )
                                         }
                                     }
@@ -1352,61 +1859,142 @@ private fun RaceTrackStadiumBoard(
                             }
                         }
 
-                        // Jejak asap putih di belakang lintasan roket diagonal
+                        // === LABEL RINGAN (TANPA AVATAR) UNTUK PELARI BOOST/STUN DI LUAR TOP 10 (MAKS 6) ===
+                        extraBoostedRunners.forEach { runner ->
+                            val slot = slotByKey[runner.userKey] ?: return@forEach
+                            key("extra_${runner.userKey}") {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (runner.isStunned) {
+                                        LiveRed.copy(alpha = 0.90f)
+                                    } else {
+                                        Color(0xFFE65100).copy(alpha = 0.92f)
+                                    },
+                                    border = BorderStroke(1.dp, Color(0xFFFFF176)),
+                                    modifier = Modifier.offset {
+                                        @Suppress("UNUSED_EXPRESSION")
+                                        frameTick
+                                        val curStart = smoothedCameraStart
+                                        val curSpan = smoothedCameraSpan.coerceAtLeast(0.15f)
+                                        val worldP = smoothedProgressByKey[runner.userKey] ?: runner.progress.coerceIn(0f, 1f)
+                                        val rel = (worldP - curStart) / curSpan
+                                        val centerX = (startXPaddingPx + rel * usableTrackWidthPx)
+                                            .coerceIn(18.dp.toPx(), totalWidthPx - numberColWidthPx - 14.dp.toPx())
+                                        val topY = (slot.yFraction * trackHeightPx - 20.dp.toPx())
+                                            .coerceIn(2f, (trackHeightPx - 18.dp.toPx()).coerceAtLeast(2f))
+                                        IntOffset(
+                                            x = (centerX - 42.dp.toPx()).roundToInt(),
+                                            y = topY.roundToInt()
+                                        )
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (runner.isStunned) {
+                                            "💫 @${runner.username.removePrefix("@")}"
+                                        } else {
+                                            val boostIcon = if (runner.boostKind == 2) "🍩" else "🌹"
+                                            val secsLeft = ceil(runner.boostRemainingSeconds.toDouble()).toInt().coerceAtLeast(1)
+                                            "$boostIcon ${stringResource(R.string.race_speed_boost_badge, secsLeft)} • @${runner.username.removePrefix("@")}"
+                                        },
+                                        fontSize = 6.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color(0xFFFFFDE7),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                            .widthIn(max = 104.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Hujan konfeti warna-warni meriah saat pelari terdepan memasuki 15% area FINISH
+                        if (showFinishLine) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                @Suppress("UNUSED_EXPRESSION")
+                                frameTick
+                                drawFinishConfettiShower(animClockSec = animClockSec, count = 26)
+                            }
+                        }
+
+                        // Jejak asap tebal panjang & crosshair merah target saat roket menukik
                         if (rockets.isNotEmpty()) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 val trackH = size.height
                                 rockets.forEach { rocket ->
-                                    val sx = rocket.startNormalizedX * size.width
-                                    val sy = rocket.startNormalizedY * trackH
-                                    val tx = rocket.targetNormalizedX * size.width
-                                    val ty = rocket.targetNormalizedY * trackH
                                     val p = rocket.flightProgress.coerceIn(0f, 1f)
-                                    val trailSteps = 10
+                                    val trailSteps = 22
                                     for (s in 1..trailSteps) {
-                                        val tp = (p - s * 0.045f).coerceAtLeast(0f)
-                                        if (tp <= 0.01f || tp >= p) continue
-                                        val arc = -sin(tp * PI).toFloat() * (trackH * 0.14f)
-                                        val px = sx + (tx - sx) * tp
-                                        val py = sy + (ty - sy) * tp + arc
+                                        val tp = (p - s * 0.011f).coerceAtLeast(0f)
+                                        if (tp <= 0.004f || tp >= p) continue
+                                        val pt = computeCinematicRocketPoint(rocket, tp)
+                                        val px = pt.first * size.width
+                                        val py = pt.second * trackH
                                         val age = s.toFloat() / trailSteps
+                                        val puffColor = if (s % 3 == 0) Color(0xFFCFD8DC) else Color.White
                                         drawCircle(
-                                            color = Color.White.copy(alpha = (1f - age) * 0.72f),
-                                            radius = (7.dp.toPx() + age * 14.dp.toPx()),
+                                            color = puffColor.copy(alpha = (1f - age) * 0.78f),
+                                            radius = (6.dp.toPx() + age * 19.dp.toPx()),
                                             center = Offset(px, py)
                                         )
+                                    }
+
+                                    // Lingkaran crosshair merah berkedip di area target saat menukik (p >= 0.78)
+                                    if (p >= 0.78f) {
+                                        val tx = rocket.targetNormalizedX * size.width
+                                        val ty = rocket.targetNormalizedY * trackH
+                                        val diveRatio = ((p - 0.78f) / 0.22f).coerceIn(0f, 1f)
+                                        val pulse = 0.85f + 0.18f * sin(diveRatio * PI * 6.0).toFloat()
+                                        val outerR = (38.dp.toPx() * (1.28f - 0.36f * diveRatio)) * pulse
+                                        val innerR = outerR * 0.48f
+                                        drawCircle(
+                                            color = LiveRed.copy(alpha = 0.22f + 0.18f * diveRatio),
+                                            radius = outerR,
+                                            center = Offset(tx, ty)
+                                        )
+                                        drawCircle(
+                                            color = LiveRed,
+                                            radius = outerR,
+                                            center = Offset(tx, ty),
+                                            style = crosshairStroke
+                                        )
+                                        drawCircle(
+                                            color = Color(0xFFFFEA00),
+                                            radius = innerR,
+                                            center = Offset(tx, ty),
+                                            style = crosshairInnerStroke
+                                        )
+                                        val tick = outerR * 1.28f
+                                        drawLine(LiveRed, Offset(tx - tick, ty), Offset(tx + tick, ty), strokeWidth = 3f)
+                                        drawLine(LiveRed, Offset(tx, ty - tick), Offset(tx, ty + tick), strokeWidth = 3f)
                                     }
                                 }
                             }
                         }
 
-                        // Proyektil Bom Roket besar meluncur diagonal menuju area kerumunan pelari
+                        // Proyektil Bom Roket metalik besar mengikuti lintasan S-curve 10 detik
                         rockets.forEach { rocket ->
-                            val trackHeightPx = with(density) { availableHeight.toPx() }
-                            val sx = rocket.startNormalizedX * totalWidthPx
-                            val sy = rocket.startNormalizedY * trackHeightPx
-                            val tx = rocket.targetNormalizedX * totalWidthPx
-                            val ty = rocket.targetNormalizedY * trackHeightPx
                             val p = rocket.flightProgress.coerceIn(0f, 1f)
-                            val arcY = -sin(p * PI).toFloat() * (trackHeightPx * 0.14f)
-                            val nextP = (p + 0.03f).coerceAtMost(1f)
-                            val nextArcY = -sin(nextP * PI).toFloat() * (trackHeightPx * 0.14f)
+                            val curPt = computeCinematicRocketPoint(rocket, p)
+                            val nextP = (p + 0.015f).coerceAtMost(1f)
+                            val nextPt = computeCinematicRocketPoint(rocket, nextP)
 
-                            val curX = sx + (tx - sx) * p
-                            val curY = sy + (ty - sy) * p + arcY
-                            val nextX = sx + (tx - sx) * nextP
-                            val nextY = sy + (ty - sy) * nextP + nextArcY
+                            val curX = curPt.first * totalWidthPx
+                            val curY = curPt.second * trackHeightPx
+                            val nextX = nextPt.first * totalWidthPx
+                            val nextY = nextPt.second * trackHeightPx
                             val angleDeg = (atan2(nextY - curY, nextX - curX) * (180.0 / PI)).toFloat()
 
-                            val rocketW = 92.dp
-                            val rocketH = 48.dp
+                            val rocketW = 104.dp
+                            val rocketH = 54.dp
                             RaceRocketProjectileView(
                                 flightProgress = p,
                                 modifier = Modifier
                                     .offset {
                                         IntOffset(
-                                            x = (curX - with(density) { (rocketW / 2).toPx() }).roundToInt(),
-                                            y = (curY - with(density) { (rocketH / 2).toPx() }).roundToInt()
+                                            x = (curX - (rocketW / 2).toPx()).roundToInt(),
+                                            y = (curY - (rocketH / 2).toPx()).roundToInt()
                                         )
                                     }
                                     .size(width = rocketW, height = rocketH)
@@ -1418,8 +2006,7 @@ private fun RaceTrackStadiumBoard(
 
                         // Animasi ledakan besar (fireball, shockwave, percikan api)
                         explosions.forEach { blast ->
-                            val trackHeightPx = with(density) { availableHeight.toPx() }
-                            val blastSize = 210.dp
+                            val blastSize = 220.dp
                             val bx = blast.centerNormalizedX * totalWidthPx
                             val by = blast.centerNormalizedY * trackHeightPx
                             RaceExplosionEffectView(
@@ -1428,8 +2015,8 @@ private fun RaceTrackStadiumBoard(
                                 modifier = Modifier
                                     .offset {
                                         IntOffset(
-                                            x = (bx - with(density) { (blastSize / 2).toPx() }).roundToInt(),
-                                            y = (by - with(density) { (blastSize / 2).toPx() }).roundToInt()
+                                            x = (bx - (blastSize / 2).toPx()).roundToInt(),
+                                            y = (by - (blastSize / 2).toPx()).roundToInt()
                                         )
                                     }
                                     .size(blastSize)
@@ -1445,14 +2032,10 @@ private fun RaceTrackStadiumBoard(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(bottom = 5.dp)
-                                    .testTag("race_top10_culling_hint")
+                                    .testTag("race_all_runners_hint")
                             ) {
                                 Text(
-                                    text = stringResource(
-                                        R.string.race_top10_showing_hint,
-                                        culledRunners.size,
-                                        totalParticipantCount
-                                    ),
+                                    text = "Semua $totalParticipantCount pelari tampil • Label & avatar: Top 10",
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFFFFF3C4),
@@ -1460,7 +2043,7 @@ private fun RaceTrackStadiumBoard(
                                 )
                             }
                         } else if (isRunning && totalParticipantCount > visibleLaneCount) {
-                            val topThreeText = culledRunners.take(3).mapIndexed { i, r ->
+                            val topThreeText = top10Runners.take(3).mapIndexed { i, r ->
                                 "#${i + 1} @${r.username.removePrefix("@")}"
                             }.joinToString(" • ")
                             Surface(
@@ -1488,10 +2071,10 @@ private fun RaceTrackStadiumBoard(
             }
         }
 
-        // Progress bar titik ringan untuk mewakili peserta di luar Top 10 (maks 80 titik via Canvas)
+        // Progress bar titik ringan untuk melihat sebaran seluruh pelari di lintasan 500m (maks 50 titik)
         if (trailingRunnerCount > 0) {
             RacePackMinimapBar(
-                top10Participants = culledRunners,
+                top10Participants = top10Runners,
                 trailingDots = trailingDotSamples,
                 trailingCount = trailingRunnerCount
             )
@@ -1597,7 +2180,7 @@ private fun RacePackMinimapBar(
                     strokeWidth = 2.dp.toPx()
                 )
 
-                // Titik kecil untuk peserta di luar Top 10 (dibatasi maksimal 80 titik untuk 60fps)
+                // Titik kecil untuk peserta di luar Top 10 (dibatasi maksimal 50 titik untuk 60fps)
                 val smallRadius = 2.2.dp.toPx()
                 for (i in trailingDots.indices) {
                     val sample = trailingDots[i]
@@ -1631,82 +2214,210 @@ private fun RacePackMinimapBar(
     }
 }
 
-private data class RunnerRenderEntry(
-    val runner: RaceParticipant,
-    val rankNumber: Int,
-    val displayLane: Int,
-    val subSlot: Int,
-    val yOffsetPx: Float
+private val stadiumConfettiPalette = listOf(
+    Color(0xFFFF5252),
+    Color(0xFFFFD740),
+    Color(0xFF40C4FF),
+    Color(0xFF69F0AE),
+    Color(0xFFFF80AB),
+    Color(0xFFFFAB40)
 )
+
+@Composable
+private fun StadiumGrandstandBackdropCanvas(
+    animClockSec: Float,
+    frameTick: Long,
+    modifier: Modifier = Modifier
+) {
+    val flagPath = remember { Path() }
+    val beamPath = remember { Path() }
+    Canvas(modifier = modifier) {
+        @Suppress("UNUSED_EXPRESSION")
+        frameTick
+        val w = size.width
+        val h = size.height
+
+        // 1. Langit & tribun stadion bertingkat
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(Color(0xFF456982), Color(0xFF60829A))
+            )
+        )
+        // Tribun atas & tribun bawah
+        drawRect(
+            color = Color(0xFF344955),
+            topLeft = Offset(0f, h * 0.20f),
+            size = Size(w, h * 0.42f)
+        )
+        drawRect(
+            color = Color(0xFF263842),
+            topLeft = Offset(0f, h * 0.62f),
+            size = Size(w, h * 0.38f)
+        )
+        // Garis pembatas pagar tribun putih
+        drawLine(Color.White.copy(alpha = 0.55f), Offset(0f, h * 0.20f), Offset(w, h * 0.20f), strokeWidth = 1.6f)
+        drawLine(Color.White.copy(alpha = 0.65f), Offset(0f, h * 0.62f), Offset(w, h * 0.62f), strokeWidth = 1.8f)
+
+        // 2. Lampu sorot stadion kiri & kanan + berkas cahaya diagonal
+        val towerPositions = floatArrayOf(w * 0.14f, w * 0.80f)
+        for (idx in towerPositions.indices) {
+            val tx = towerPositions[idx]
+            val beamTargetX = if (idx == 0) tx + w * 0.18f else tx - w * 0.16f
+            beamPath.reset()
+            beamPath.moveTo(tx - 10f, h * 0.18f)
+            beamPath.lineTo(tx + 10f, h * 0.18f)
+            beamPath.lineTo(beamTargetX + 34f, h)
+            beamPath.lineTo(beamTargetX - 34f, h)
+            beamPath.close()
+            drawPath(beamPath, Color(0xFFFFF9C4).copy(alpha = 0.14f))
+
+            drawRoundRect(
+                color = Color(0xFF1E2930),
+                topLeft = Offset(tx - 13f, 2f),
+                size = Size(26f, 11f),
+                cornerRadius = CornerRadius(2f, 2f)
+            )
+            for (b in 0..3) {
+                drawCircle(
+                    color = Color(0xFFFFF59D),
+                    radius = 2.0f,
+                    center = Offset(tx - 9f + b * 6f, 7.5f)
+                )
+            }
+        }
+
+        // 3. Penonton tribun warna-warni bersorak naik-turun
+        val cols = (w / 11.dp.toPx()).toInt().coerceIn(18, 60)
+        val colStep = w / cols.toFloat()
+        for (row in 0..1) {
+            val baseRowY = if (row == 0) h * 0.44f else h * 0.82f
+            for (c in 0 until cols) {
+                val color = stadiumConfettiPalette[(c * 3 + row * 2) % stadiumConfettiPalette.size]
+                val cheerBob = sin(animClockSec * 7.5f + c * 0.9f + row) * 1.8f
+                val cx = (c + 0.5f) * colStep
+                val cy = baseRowY + cheerBob
+                drawCircle(color = color, radius = 3.2f, center = Offset(cx, cy))
+                drawCircle(color = Color(0xFFFFD8BD), radius = 1.9f, center = Offset(cx, cy - 3.6f))
+            }
+        }
+
+        // 4. Bendera & spanduk warna-warni berkibar di pagar tribun
+        val flagCount = 6
+        for (f in 0 until flagCount) {
+            val fx = w * (0.10f + f * 0.15f)
+            val flagColor = stadiumConfettiPalette[f % stadiumConfettiPalette.size]
+            val wave = sin(animClockSec * 6f + f) * 2.2f
+            drawLine(Color.White, Offset(fx, h * 0.62f), Offset(fx, h * 0.28f), strokeWidth = 1.4f)
+            flagPath.reset()
+            flagPath.moveTo(fx, h * 0.28f)
+            flagPath.lineTo(fx + 12f, h * 0.34f + wave)
+            flagPath.lineTo(fx, h * 0.42f)
+            flagPath.close()
+            drawPath(flagPath, flagColor)
+        }
+
+        // 5. Konfeti tipis di bagian langit tribun
+        drawFinishConfettiShower(animClockSec = animClockSec, count = 14)
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFinishConfettiShower(
+    animClockSec: Float,
+    count: Int
+) {
+    val w = size.width
+    val h = size.height
+    for (i in 0 until count) {
+        val seedX = ((i * 73 + 19) % 100) / 100f
+        val speed = 0.22f + ((i * 29) % 10) * 0.032f
+        val fallFrac = (animClockSec * speed + (i * 0.137f)) % 1f
+        val sway = sin(animClockSec * 4.2f + i * 1.3f) * 8.dp.toPx()
+        val cx = (seedX * w + sway).coerceIn(4f, (w - 4f).coerceAtLeast(4f))
+        val cy = fallFrac * h
+        val color = stadiumConfettiPalette[i % stadiumConfettiPalette.size]
+        if (i % 2 == 0) {
+            drawRect(
+                color = color.copy(alpha = 0.90f),
+                topLeft = Offset(cx - 2.5f, cy - 1.5f),
+                size = Size(5.5f, 3.2f)
+            )
+        } else {
+            drawCircle(
+                color = color.copy(alpha = 0.88f),
+                radius = 2.4f,
+                center = Offset(cx, cy)
+            )
+        }
+    }
+}
 
 @Composable
 private fun FinishArchBadge(modifier: Modifier = Modifier) {
     Box(
-        modifier = modifier.size(width = 86.dp, height = 36.dp),
+        modifier = modifier.size(width = 102.dp, height = 44.dp),
         contentAlignment = Alignment.BottomCenter
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            // Lengkungan papan catur FINISH
+            // Lengkungan papan catur hitam-putih besar FINISH
             val archRectTop = h * 0.08f
-            val archStroke = 10.dp.toPx()
+            val archStroke = 11.dp.toPx()
             drawArc(
                 color = Color(0xFF1A1A1A),
                 startAngle = 180f,
                 sweepAngle = 180f,
                 useCenter = false,
                 topLeft = Offset(archStroke * 0.7f, archRectTop),
-                size = Size(w - archStroke * 1.4f, h * 1.6f),
+                size = Size(w - archStroke * 1.4f, h * 1.62f),
                 style = Stroke(width = archStroke, cap = StrokeCap.Butt)
             )
-            // Motif kotak putih selang-seling pada lengkungan
-            for (step in 0..7) {
+            for (step in 0..9) {
                 if (step % 2 == 0) {
                     drawArc(
                         color = Color.White,
-                        startAngle = 180f + step * 22.5f,
-                        sweepAngle = 22.5f,
+                        startAngle = 180f + step * 18f,
+                        sweepAngle = 18f,
                         useCenter = false,
                         topLeft = Offset(archStroke * 0.7f, archRectTop),
-                        size = Size(w - archStroke * 1.4f, h * 1.6f),
+                        size = Size(w - archStroke * 1.4f, h * 1.62f),
                         style = Stroke(width = archStroke - 2f, cap = StrokeCap.Butt)
                     )
                 }
             }
-            // Dua kerucut lalu lintas oranye di sisi kaki lengkungan FINISH
+            // Dua traffic cone oranye cerah di kaki lengkungan FINISH
             val conePathLeft = Path().apply {
-                moveTo(8f, h)
-                lineTo(13f, h - 10f)
-                lineTo(18f, h)
+                moveTo(7f, h)
+                lineTo(13f, h - 12f)
+                lineTo(19f, h)
                 close()
             }
             val conePathRight = Path().apply {
-                moveTo(w - 18f, h)
-                lineTo(w - 13f, h - 10f)
-                lineTo(w - 8f, h)
+                moveTo(w - 19f, h)
+                lineTo(w - 13f, h - 12f)
+                lineTo(w - 7f, h)
                 close()
             }
-            drawPath(conePathLeft, Color(0xFFFF7043))
-            drawPath(conePathRight, Color(0xFFFF7043))
-            drawLine(Color.White, Offset(11f, h - 4f), Offset(15f, h - 4f), strokeWidth = 1.6f)
-            drawLine(Color.White, Offset(w - 15f, h - 4f), Offset(w - 11f, h - 4f), strokeWidth = 1.6f)
+            drawPath(conePathLeft, Color(0xFFFF6D00))
+            drawPath(conePathRight, Color(0xFFFF6D00))
+            drawLine(Color.White, Offset(10.5f, h - 4.5f), Offset(15.5f, h - 4.5f), strokeWidth = 1.8f)
+            drawLine(Color.White, Offset(w - 15.5f, h - 4.5f), Offset(w - 10.5f, h - 4.5f), strokeWidth = 1.8f)
         }
         Surface(
-            shape = RoundedCornerShape(4.dp),
+            shape = RoundedCornerShape(5.dp),
             color = Color.White,
-            border = BorderStroke(1.dp, Color(0xFF1A1A1A)),
+            border = BorderStroke(1.2.dp, Color(0xFF1A1A1A)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = 1.dp)
         ) {
             Text(
                 text = stringResource(R.string.race_finish_arch),
-                fontSize = 9.sp,
+                fontSize = 9.5.sp,
                 fontWeight = FontWeight.Black,
-                letterSpacing = 1.sp,
+                letterSpacing = 1.1.sp,
                 color = Color(0xFF1A1A1A),
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
             )
         }
     }
@@ -1718,13 +2429,16 @@ private fun RaceBottomInfoAndControls(
     isRunning: Boolean,
     isCountdown: Boolean,
     isFinished: Boolean,
+    onToggleRegistrationMode: () -> Unit,
     onStartRace: () -> Unit,
     onStartNewRound: () -> Unit,
     onOpenSettings: () -> Unit,
     onResetRace: () -> Unit
 ) {
+    val isAutoJoinMode = state.settings.registrationMode == RaceRegistrationMode.AUTO_JOIN
+
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        // Info pills berdampingan dalam 1 baris agar hemat ruang vertikal di landscape
+        // Quick toggle mode + info pills berdampingan dalam 1 baris agar hemat ruang vertikal di landscape
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1732,6 +2446,45 @@ private fun RaceBottomInfoAndControls(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Surface(
+                onClick = onToggleRegistrationMode,
+                shape = RoundedCornerShape(8.dp),
+                color = if (isAutoJoinMode) {
+                    ConnectedGreen.copy(alpha = 0.24f)
+                } else {
+                    LoveOrangeColor.copy(alpha = 0.24f)
+                },
+                border = BorderStroke(
+                    1.2.dp,
+                    if (isAutoJoinMode) ConnectedGreen else LoveOrangeColor
+                ),
+                modifier = Modifier.testTag("race_quick_registration_mode_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.HowToReg,
+                        contentDescription = stringResource(R.string.cd_toggle_registration_mode),
+                        tint = if (isAutoJoinMode) ConnectedGreen else LoveOrangeColor,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = if (isAutoJoinMode) {
+                            stringResource(R.string.race_quick_mode_auto)
+                        } else {
+                            stringResource(R.string.race_quick_mode_strict, state.settings.entryGiftName)
+                        },
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isAutoJoinMode) Color(0xFFA7F3D0) else Color(0xFFFFE0B2),
+                        maxLines = 1
+                    )
+                }
+            }
+
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = ScoreboardFrameDark.copy(alpha = 0.88f),
@@ -1743,21 +2496,30 @@ private fun RaceBottomInfoAndControls(
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Favorite,
+                        imageVector = if (isAutoJoinMode) Icons.Rounded.Groups else Icons.Rounded.Favorite,
                         contentDescription = null,
-                        tint = LoveOrangeColor,
+                        tint = if (isAutoJoinMode) ConnectedGreen else LoveOrangeColor,
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
-                        text = buildAnnotatedString {
-                            withStyle(SpanStyle(color = Color.White)) {
-                                append(stringResource(R.string.race_info_entry_prefix))
+                        text = if (isAutoJoinMode) {
+                            buildAnnotatedString {
+                                withStyle(SpanStyle(color = Color(0xFFA7F3D0), fontWeight = FontWeight.ExtraBold)) {
+                                    append(stringResource(R.string.race_info_auto_entry))
+                                }
                             }
-                            withStyle(SpanStyle(color = LoveOrangeColor, fontWeight = FontWeight.ExtraBold)) {
-                                append("[${state.settings.entryGiftName}]")
-                            }
-                            withStyle(SpanStyle(color = Color.White)) {
-                                append(stringResource(R.string.race_info_entry_suffix))
+                        } else {
+                            buildAnnotatedString {
+                                withStyle(SpanStyle(color = Color.White)) {
+                                    append("Follow + ")
+                                    append(stringResource(R.string.race_info_entry_prefix))
+                                }
+                                withStyle(SpanStyle(color = LoveOrangeColor, fontWeight = FontWeight.ExtraBold)) {
+                                    append("[${state.settings.entryGiftName}]")
+                                }
+                                withStyle(SpanStyle(color = Color.White)) {
+                                    append(stringResource(R.string.race_info_entry_suffix))
+                                }
                             }
                         },
                         fontSize = 10.5.sp,
@@ -1932,24 +2694,50 @@ private fun RaceBottomInfoAndControls(
 
 @Composable
 private fun RaceGuideMarqueeBar(
+    registrationMode: RaceRegistrationMode,
     entryGiftName: String,
     boost1GiftName: String,
     boost2GiftName: String,
     rocketGiftName: String,
     modifier: Modifier = Modifier
 ) {
-    val guideText = remember(entryGiftName, boost1GiftName, boost2GiftName, rocketGiftName) {
-        "🧡 Follow + $entryGiftName = Daftar Lomba   •   " +
-            "👆 Tap-Tap Layar = Lari   •   " +
-            "🌹 Gift $boost1GiftName = Lari Cepat (Boost)   •   " +
-            "🍩 Gift $boost2GiftName = Super Boost   •   " +
-            "🚀 Gift $rocketGiftName/Bom = Serang Lawan!        "
+    val boost2Display = if (boost2GiftName.equals("Doughnut", ignoreCase = true) ||
+        boost2GiftName.equals("Donut", ignoreCase = true)
+    ) {
+        "Donat"
+    } else {
+        boost2GiftName
+    }
+    val rocketDisplay = if (rocketGiftName.equals("Rocket", ignoreCase = true)) {
+        "Roket"
+    } else {
+        rocketGiftName
+    }
+
+    val guideText = remember(registrationMode, entryGiftName, boost1GiftName, boost2Display, rocketDisplay) {
+        if (registrationMode == RaceRegistrationMode.AUTO_JOIN) {
+            "🟢 LIVE GRATIS: Masuk / Komen / Tap-Tap langsung ikut balap! • " +
+                "🌹 Gift $boost1GiftName/$boost2Display = Boost • " +
+                "🚀 $rocketDisplay = Serang Lawan        "
+        } else {
+            "🧡 Follow + Kirim [$entryGiftName] untuk ikut balap! • " +
+                "👆 Tap-Tap = Lari • " +
+                "🌹 Gift $boost1GiftName/$boost2Display = Boost • " +
+                "🚀 $rocketDisplay = Serang Lawan        "
+        }
     }
 
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = Color(0xFF0D151B).copy(alpha = 0.82f),
-        border = BorderStroke(0.9.dp, ScoreboardEarGold.copy(alpha = 0.65f)),
+        border = BorderStroke(
+            0.9.dp,
+            if (registrationMode == RaceRegistrationMode.AUTO_JOIN) {
+                ConnectedGreen.copy(alpha = 0.72f)
+            } else {
+                ScoreboardEarGold.copy(alpha = 0.65f)
+            }
+        ),
         modifier = modifier
             .fillMaxWidth()
             .testTag("race_guide_marquee_bar")

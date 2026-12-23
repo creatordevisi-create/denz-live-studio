@@ -138,7 +138,7 @@
     <string name="race_info_entry_prefix">Kirim </string>
     <string name="race_info_entry_suffix"> Untuk Ikut Balap!</string>
     <string name="race_info_boost">Tap-tap Layar / Gift %1$s &amp; %2$s untuk Boost!</string>
-    <string name="race_speed_boost_badge">SPEED BOOST!</string>
+    <string name="race_speed_boost_badge">AUTO BOOST %1$ds</string>
     <string name="race_btn_settings_full">Pengaturan Game</string>
     <string name="race_finish_arch">FINISH</string>
     <string name="race_btn_test_panel">Panel Tes</string>
@@ -184,5 +184,16 @@
     <string name="race_label_bgm_volume">Volume Backsound: %1$d%%</string>
     <string name="race_label_sfx_volume">Volume Efek Suara (SFX): %1$d%%</string>
     <string name="race_label_rocket_knockback">Mundur (%)</string>
-    <string name="race_audio_raw_hint">Tip: Atur volume rendah agar tidak menutupi mikrofon. Opsional taruh MP3 di res/raw/ (race_bgm, sfx_cheer, sfx_boost, sfx_rocket_launch, sfx_explosion).</string>
+    <string name="race_audio_raw_hint">Tip: Atur volume rendah agar tidak menutupi mikrofon. Opsional taruh MP3 di res/raw/ (race_bgm, sfx_cheer, sfx_boost, sfx_rocket_launch, sfx_rocket_rumble, sfx_explosion).</string>
+    <string name="race_slot_registration_mode_title">Mode Pendaftaran Peserta</string>
+    <string name="race_mode_auto_join_title">Auto-Join (Semua Penonton Ikut)</string>
+    <string name="race_mode_auto_join_desc">Cocok saat live masih sepi: penonton masuk, komen, atau tap-tap otomatis masuk lomba tanpa syarat Follow atau Love Oren.</string>
+    <string name="race_mode_strict_title">Syarat Ketat (Follow + %1$s)</string>
+    <string name="race_mode_strict_desc">Cocok saat live ramai: hanya penonton yang sudah Follow dan mengirim gift %1$s yang dapat ikut balap.</string>
+    <string name="race_quick_mode_auto">Mode: Auto-Join</string>
+    <string name="race_quick_mode_strict">Mode: Follow + %1$s</string>
+    <string name="cd_toggle_registration_mode">Ganti mode pendaftaran peserta</string>
+    <string name="race_empty_auto_title">LIVE GRATIS! Masuk / Komen / Tap-Tap langsung ikut balap!</string>
+    <string name="race_empty_auto_subtitle">Menunggu penonton pertama bergabung otomatis ke lintasan…</string>
+    <string name="race_info_auto_entry">Masuk / Komen / Tap-Tap = Otomatis Ikut Balap!</string>
 </resources>

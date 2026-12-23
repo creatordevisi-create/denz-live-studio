@@ -9,7 +9,8 @@ data class TikTokComment(
     val comment: String,
     val isGift: Boolean = false,
     val giftName: String? = null,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val uniqueId: String = ""
 )
 
 data class StreamConfig(
@@ -53,7 +54,9 @@ enum class WebSocketStatus {
 data class TikTokJoinEvent(
     val id: String = UUID.randomUUID().toString(),
     val username: String,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val uniqueId: String = "",
+    val avatarUrl: String = ""
 )
 
 data class TikTokLikeEvent(
@@ -61,14 +64,16 @@ data class TikTokLikeEvent(
     val username: String,
     val count: Int = 1,
     val avatarUrl: String = "",
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val uniqueId: String = ""
 )
 
 data class TikTokFollowEvent(
     val id: String = UUID.randomUUID().toString(),
     val username: String,
     val avatarUrl: String = "",
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val uniqueId: String = ""
 )
 
 data class GiftVideoMapping(

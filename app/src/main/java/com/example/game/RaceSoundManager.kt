@@ -35,6 +35,9 @@ class RaceSoundManager(private val context: Context) {
     private var bgmPlayer: MediaPlayer? = null
     private var bgmFile: File? = null
     private var bgmResId: Int = 0
+    private var rocketRumblePlayer: MediaPlayer? = null
+    private var rocketRumbleFile: File? = null
+    private var rocketRumbleResId: Int = 0
 
     private var countdownSoundId: Int = 0
     private var goSoundId: Int = 0
@@ -60,6 +63,9 @@ class RaceSoundManager(private val context: Context) {
 
     @Volatile
     private var isHostPaused: Boolean = false
+
+    @Volatile
+    private var isRocketRumbleActive: Boolean = false
 
     private var lastOvertakeCheerMs: Long = 0L
 
@@ -97,7 +103,7 @@ class RaceSoundManager(private val context: Context) {
                 goSoundId = loadSfx(pool, "sfx_go", File(audioDir, "sfx_go_v1.wav")) {
                     buildGoFanfareWav(SAMPLE_RATE)
                 }
-                cheerSoundId = loadSfx(pool, "sfx_cheer", File(audioDir, "sfx_cheer_v1.wav")) {
+                cheerSoundId = loadSfx(pool, "sfx_cheer", File(audioDir, "sfx_cheer_v2.wav")) {
                     buildCrowdCheerWav(SAMPLE_RATE)
                 }
                 boostSoundId = loadSfx(pool, "sfx_boost", File(audioDir, "sfx_boost_v1.wav")) {
@@ -106,8 +112,17 @@ class RaceSoundManager(private val context: Context) {
                 rocketLaunchSoundId = loadSfx(pool, "sfx_rocket_launch", File(audioDir, "sfx_rocket_launch_v1.wav")) {
                     buildRocketLaunchWav(SAMPLE_RATE)
                 }
-                explosionSoundId = loadSfx(pool, "sfx_explosion", File(audioDir, "sfx_explosion_v2.wav")) {
+                explosionSoundId = loadSfx(pool, "sfx_explosion", File(audioDir, "sfx_explosion_v3.wav")) {
                     buildExplosionWav(SAMPLE_RATE)
+                }
+
+                rocketRumbleResId = findRawResId("sfx_rocket_rumble")
+                if (rocketRumbleResId == 0) {
+                    val file = File(audioDir, "sfx_rocket_rumble_v1.wav")
+                    if (!file.exists() || file.length() < 1024L) {
+                        writeBytesAtomic(file, buildRocketRumbleLoopWav(SAMPLE_RATE))
+                    }
+                    rocketRumbleFile = file
                 }
 
                 bgmResId = findRawResId("race_bgm")
@@ -121,6 +136,7 @@ class RaceSoundManager(private val context: Context) {
 
                 isInitialized = true
                 syncBgmPlayback()
+                syncRocketRumblePlayback()
             }
         }
     }
@@ -135,17 +151,23 @@ class RaceSoundManager(private val context: Context) {
         this.sfxVolume = sfxVolume.coerceIn(0f, 1f)
         this.isMuted = isMuted
         this.shouldPlayBgm = shouldPlayBgm
+        if (!shouldPlayBgm) {
+            isRocketRumbleActive = false
+        }
         syncBgmPlayback()
+        syncRocketRumblePlayback()
     }
 
     fun onHostPause() {
         isHostPaused = true
         pauseBgmInternal()
+        pauseRocketRumbleInternal()
     }
 
     fun onHostResume() {
         isHostPaused = false
         syncBgmPlayback()
+        syncRocketRumblePlayback()
     }
 
     fun handleEvent(event: RaceSoundEvent) {
@@ -153,20 +175,30 @@ class RaceSoundManager(private val context: Context) {
             RaceSoundEvent.CountdownBeep -> playSfx(countdownSoundId, 0.95f)
             RaceSoundEvent.CountdownGo -> {
                 playSfx(goSoundId, 1.0f)
-                playSfx(cheerSoundId, 0.80f)
+                playSfx(cheerSoundId, 0.95f)
             }
             RaceSoundEvent.LeaderOvertake -> {
                 val now = System.currentTimeMillis()
                 if (now - lastOvertakeCheerMs >= OVERTAKE_CHEER_COOLDOWN_MS) {
                     lastOvertakeCheerMs = now
-                    playSfx(cheerSoundId, 0.65f)
+                    playSfx(cheerSoundId, 0.85f)
                 }
             }
-            RaceSoundEvent.FinalStretch -> playSfx(cheerSoundId, 0.88f)
+            RaceSoundEvent.FinalStretch -> playSfx(cheerSoundId, 1.0f)
             RaceSoundEvent.BoostPowerUp -> playSfx(boostSoundId, 0.92f)
-            RaceSoundEvent.RocketLaunch -> playSfx(rocketLaunchSoundId, 0.94f)
-            RaceSoundEvent.RocketExplosion -> playSfx(explosionSoundId, 1.0f)
+            RaceSoundEvent.RocketLaunch -> {
+                playSfx(rocketLaunchSoundId, 0.95f)
+                isRocketRumbleActive = true
+                syncRocketRumblePlayback()
+            }
+            RaceSoundEvent.RocketExplosion -> {
+                isRocketRumbleActive = false
+                pauseRocketRumbleInternal()
+                playSfx(explosionSoundId, 1.0f)
+            }
             RaceSoundEvent.RaceFinished -> {
+                isRocketRumbleActive = false
+                pauseRocketRumbleInternal()
                 playSfx(goSoundId, 0.95f)
                 playSfx(cheerSoundId, 1.0f)
             }
@@ -209,21 +241,63 @@ class RaceSoundManager(private val context: Context) {
         }
     }
 
-    private fun createBgmPlayer(): MediaPlayer? {
-        val musicAttrs = AudioAttributes.Builder()
+    @Synchronized
+    private fun syncRocketRumblePlayback() {
+        if (!isInitialized) return
+        val effectiveVol = if (isMuted || isHostPaused) 0f else (sfxVolume * 0.68f).coerceIn(0f, 1f)
+        if (!isRocketRumbleActive || effectiveVol <= 0.01f) {
+            pauseRocketRumbleInternal()
+            return
+        }
+        runCatching {
+            val player = rocketRumblePlayer ?: createLoopPlayer(
+                resId = rocketRumbleResId,
+                file = rocketRumbleFile,
+                contentType = AudioAttributes.CONTENT_TYPE_SONIFICATION
+            )?.also { rocketRumblePlayer = it } ?: return
+            player.setVolume(effectiveVol, effectiveVol)
+            if (!player.isPlaying) {
+                player.seekTo(0)
+                player.start()
+            }
+        }
+    }
+
+    @Synchronized
+    private fun pauseRocketRumbleInternal() {
+        runCatching {
+            val player = rocketRumblePlayer
+            if (player != null && player.isPlaying) {
+                player.pause()
+            }
+        }
+    }
+
+    private fun createBgmPlayer(): MediaPlayer? = createLoopPlayer(
+        resId = bgmResId,
+        file = bgmFile,
+        contentType = AudioAttributes.CONTENT_TYPE_MUSIC
+    )
+
+    private fun createLoopPlayer(
+        resId: Int,
+        file: File?,
+        contentType: Int
+    ): MediaPlayer? {
+        val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_GAME)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .setContentType(contentType)
             .build()
         return runCatching {
             MediaPlayer().apply {
-                setAudioAttributes(musicAttrs)
+                setAudioAttributes(attrs)
                 isLooping = true
-                if (bgmResId != 0) {
-                    val uri = Uri.parse("android.resource://${appContext.packageName}/$bgmResId")
+                if (resId != 0) {
+                    val uri = Uri.parse("android.resource://${appContext.packageName}/$resId")
                     setDataSource(appContext, uri)
                 } else {
-                    val file = bgmFile ?: return null
-                    setDataSource(file.absolutePath)
+                    val target = file ?: return null
+                    setDataSource(target.absolutePath)
                 }
                 prepare()
             }
@@ -237,6 +311,11 @@ class RaceSoundManager(private val context: Context) {
             bgmPlayer?.release()
         }
         bgmPlayer = null
+        runCatching {
+            rocketRumblePlayer?.stop()
+            rocketRumblePlayer?.release()
+        }
+        rocketRumblePlayer = null
         runCatching {
             soundPool?.release()
         }
@@ -328,32 +407,90 @@ class RaceSoundManager(private val context: Context) {
     }
 
     private fun buildCrowdCheerWav(sampleRate: Int): ByteArray {
-        val durationSec = 1.35f
+        val durationSec = 2.15f
         val totalSamples = (sampleRate * durationSec).toInt()
         val samples = ShortArray(totalSamples)
         val rng = Random(42)
-        var lp1 = 0f
-        var lp2 = 0f
+        var lpWarm1 = 0f
+        var lpWarm2 = 0f
+        var lpBright1 = 0f
+        var lpBright2 = 0f
+        var clapLp = 0f
         var whistlePhase = 0.0
+        var hornPhase = 0.0
+        for (i in 0 until totalSamples) {
+            val t = i.toFloat() / totalSamples
+            val tSec = i.toFloat() / sampleRate
+            val whiteA = rng.nextFloat() * 2f - 1f
+            val whiteB = rng.nextFloat() * 2f - 1f
+
+            // Formant vokal kerumunan hangat ("WOOO / HORE") + gemuruh terang stadion
+            lpWarm1 += 0.11f * (whiteA - lpWarm1)
+            lpWarm2 += 0.025f * (lpWarm1 - lpWarm2)
+            val crowdRoar = (lpWarm1 - lpWarm2) * 2.8f
+
+            lpBright1 += 0.34f * (whiteB - lpBright1)
+            lpBright2 += 0.09f * (lpBright1 - lpBright2)
+            val brightExcited = (lpBright1 - lpBright2) * 1.9f
+
+            // Gelombang tepuk tangan ramai (banyak tempo berbaur agar terasa alami)
+            val clapBeat = 0.55f +
+                0.24f * sin(2.0 * PI * 7.8 * tSec).toFloat() +
+                0.15f * sin(2.0 * PI * 11.4 * tSec + 0.9).toFloat() +
+                0.12f * sin(2.0 * PI * 14.2 * tSec + 2.1).toFloat()
+            clapLp += 0.25f * (rng.nextFloat() * 2f - 1f - clapLp)
+            val claps = clapLp * clapBeat * 0.42f
+
+            // Modulasi sorak "HORE!" naik turun
+            val cheerSwell = (
+                when {
+                    t < 0.12f -> t / 0.12f
+                    t > 0.72f -> (1f - t) / 0.28f
+                    else -> 1f
+                } * (0.78f + 0.22f * sin(2.0 * PI * 2.1 * tSec).toFloat())
+                ).coerceIn(0f, 1f)
+
+            // Peluit wasit & terompet sorak tipis di awal agar terasa atmosfer lomba
+            val whistleFreq = 1720f + sin(2.0 * PI * 18.0 * tSec).toFloat() * 140f
+            whistlePhase += 2.0 * PI * whistleFreq / sampleRate
+            val whistleEnv = if (t in 0.05f..0.28f) sin((t - 0.05f) / 0.23f * PI).toFloat() else 0f
+
+            val hornFreq = 392f + if (t > 0.25f) 131f else 0f // G4 -> C5 tipis
+            hornPhase += 2.0 * PI * hornFreq / sampleRate
+            val hornEnv = if (t in 0.08f..0.46f) sin((t - 0.08f) / 0.38f * PI).toFloat() * 0.11f else 0f
+
+            val mix = (crowdRoar * 0.56f + brightExcited * 0.30f + claps) * cheerSwell +
+                sin(whistlePhase).toFloat() * whistleEnv * 0.10f +
+                (sin(hornPhase).toFloat() + sin(hornPhase * 2.0).toFloat() * 0.35f) * hornEnv
+            samples[i] = (mix.coerceIn(-0.96f, 0.96f) * Short.MAX_VALUE).toInt().toShort()
+        }
+        return wrapWavPcm16(samples, sampleRate)
+    }
+
+    private fun buildRocketRumbleLoopWav(sampleRate: Int): ByteArray {
+        val durationSec = 1.6f
+        val totalSamples = (sampleRate * durationSec).toInt()
+        val samples = ShortArray(totalSamples)
+        val rng = Random(77)
+        var lpLow = 0f
+        var lpJet = 0f
+        var humPhase = 0.0
         for (i in 0 until totalSamples) {
             val t = i.toFloat() / totalSamples
             val white = rng.nextFloat() * 2f - 1f
-            // Band-pass kasar menyerupai gemuruh sorak stadion
-            lp1 += 0.14f * (white - lp1)
-            lp2 += 0.03f * (lp1 - lp2)
-            val crowdNoise = (lp1 - lp2) * 2.4f
-            // Tepuk tangan ritmik lembut + peluit sorak ceria
-            val swell = when {
-                t < 0.16f -> t / 0.16f
-                t > 0.65f -> (1f - t) / 0.35f
+            // Gemuruh mesin jet + semburan whoosh kontinu mulus untuk loop 10 detik
+            lpLow += 0.08f * (white - lpLow)
+            lpJet += 0.24f * (white - lpJet)
+            val flutter = 0.78f + 0.22f * sin(2.0 * PI * 9.0 * t * durationSec).toFloat()
+            val humFreq = 92f + sin(2.0 * PI * 3.0 * t * durationSec).toFloat() * 14f
+            humPhase += 2.0 * PI * humFreq / sampleRate
+            val loopFade = when {
+                t < 0.05f -> t / 0.05f
+                t > 0.95f -> (1f - t) / 0.05f
                 else -> 1f
             }.coerceIn(0f, 1f)
-            val clapPulse = 0.72f + 0.28f * sin(2.0 * PI * 9.5 * t * durationSec).toFloat()
-            val whistleFreq = 1650f + sin(2.0 * PI * 6.0 * t).toFloat() * 220f
-            whistlePhase += 2.0 * PI * whistleFreq / sampleRate
-            val whistleEnv = if (t in 0.12f..0.48f) sin((t - 0.12f) / 0.36f * PI).toFloat() else 0f
-            val mix = (crowdNoise * clapPulse * 0.56f + sin(whistlePhase).toFloat() * whistleEnv * 0.09f) * swell
-            samples[i] = (mix.coerceIn(-0.95f, 0.95f) * Short.MAX_VALUE).toInt().toShort()
+            val mix = ((lpLow * 0.92f + (lpJet - lpLow) * 0.48f) * flutter + sin(humPhase).toFloat() * 0.20f) * loopFade
+            samples[i] = (mix.coerceIn(-0.90f, 0.90f) * Short.MAX_VALUE).toInt().toShort()
         }
         return wrapWavPcm16(samples, sampleRate)
     }

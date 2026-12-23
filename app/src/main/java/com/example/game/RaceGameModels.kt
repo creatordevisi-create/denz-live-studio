@@ -9,13 +9,19 @@ enum class RaceStatus {
     FINISHED
 }
 
+enum class RaceRegistrationMode {
+    AUTO_JOIN,
+    STRICT_FOLLOW_GIFT
+}
+
 data class RaceGameSettings(
+    val registrationMode: RaceRegistrationMode = RaceRegistrationMode.AUTO_JOIN,
     val entryGiftName: String = "Love Oren",
     val boost1GiftName: String = "Rose",
-    val boost1DurationSeconds: Int = 3,
+    val boost1DurationSeconds: Int = 8,
     val boost1SpeedMultiplier: Float = 2.0f,
     val boost2GiftName: String = "Doughnut",
-    val boost2DurationSeconds: Int = 6,
+    val boost2DurationSeconds: Int = 15,
     val boost2SpeedMultiplier: Float = 3.2f,
     val rocketGiftName: String = "Rocket",
     val rocketStunDurationSeconds: Int = 4,
@@ -60,6 +66,7 @@ data class RaceParticipant(
     val colorHex: Long,
     val boostRemainingSeconds: Float = 0f,
     val boostMultiplier: Float = 1f,
+    val boostKind: Int = 0, // 0 = none, 1 = Rose, 2 = Doughnut
     val stunRemainingSeconds: Float = 0f,
     val totalLikes: Int = 0,
     val currentSpeed: Float = 0f,
@@ -80,7 +87,7 @@ data class RaceParticipant(
             isStunned || isFinished -> 0f
             isBoosted -> maxOf(1.25f, tapIntensity)
             currentSpeed > 0.002f -> tapIntensity.coerceIn(0.45f, 1.5f)
-            isJogging -> (jogCooldownSeconds / 1.8f).coerceIn(0.18f, 0.45f)
+            isJogging -> (jogCooldownSeconds / 4.0f).coerceIn(0.18f, 0.45f)
             else -> 0f
         }
 }
@@ -130,14 +137,16 @@ data class RaceGameUiState(
     val results: List<RaceParticipant> = emptyList(),
     val activeRockets: List<ActiveRocketProjectile> = emptyList(),
     val activeExplosions: List<ActiveExplosionEffect> = emptyList(),
+    val rocketCameraHoldSeconds: Float = 0f,
     val screenShakeTrigger: Long = 0L,
     val rocketBoomBanner: String? = null,
     val noticeMessage: String? = null
 )
 
 const val RACE_TOP_RENDER_LIMIT: Int = 10
-const val RACE_MAX_TRAILING_DOTS: Int = 80
+const val RACE_MAX_TRAILING_DOTS: Int = 50
 const val RACE_TRACK_METERS: Int = 500
+const val RACE_ROCKET_FLIGHT_SECONDS: Float = 10.0f
 val raceMaxParticipantOptions: List<Int> = listOf(10, 20, 50, 100, 0)
 
 fun normalizeRaceUserKey(username: String): String =

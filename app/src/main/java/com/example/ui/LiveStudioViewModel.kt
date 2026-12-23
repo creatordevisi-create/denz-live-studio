@@ -125,7 +125,8 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 raceGameController.onGift(
                     username = gift.username,
                     avatarUrl = gift.avatarUrl,
-                    giftName = giftName
+                    giftName = giftName,
+                    uniqueId = gift.uniqueId
                 )
                 val mapping = findMappingForGift(giftName)
                 val queuedVideo = QueuedGiftVideo(
@@ -171,6 +172,11 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             webSocketManager.joinEvents.collect { joinEvent ->
                 joinBannerJob?.cancel()
+                raceGameController.onJoin(
+                    username = joinEvent.username,
+                    avatarUrl = joinEvent.avatarUrl,
+                    uniqueId = joinEvent.uniqueId
+                )
                 _uiState.update { it.copy(activeJoinGreeting = joinEvent.username) }
                 if (_uiState.value.isTtsGreetingEnabled) {
                     indonesianTtsManager.speakGreetingIfAllowed(joinEvent.username)
@@ -183,10 +189,21 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         viewModelScope.launch {
+            webSocketManager.chatEvents.collect { chatEvent ->
+                raceGameController.onChat(
+                    username = chatEvent.username,
+                    avatarUrl = chatEvent.avatarUrl,
+                    uniqueId = chatEvent.uniqueId
+                )
+            }
+        }
+
+        viewModelScope.launch {
             webSocketManager.followEvents.collect { followEvent ->
                 raceGameController.onFollow(
                     username = followEvent.username,
-                    avatarUrl = followEvent.avatarUrl
+                    avatarUrl = followEvent.avatarUrl,
+                    uniqueId = followEvent.uniqueId
                 )
             }
         }
@@ -195,7 +212,9 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             webSocketManager.likeEvents.collect { likeEvent ->
                 raceGameController.onLike(
                     username = likeEvent.username,
-                    count = likeEvent.count
+                    count = likeEvent.count,
+                    avatarUrl = likeEvent.avatarUrl,
+                    uniqueId = likeEvent.uniqueId
                 )
             }
         }
@@ -744,6 +763,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     fun toggleRaceLeaderboardTicker() = raceGameController.toggleLeaderboardTicker()
     fun toggleRaceAutoTapTest() = raceGameController.toggleAutoTapTest()
     fun toggleRaceSoundMute() = raceGameController.toggleSoundMute()
+    fun toggleRaceRegistrationMode() = raceGameController.toggleRegistrationMode()
 
     fun startRaceGame() {
         raceGameController.startRace()

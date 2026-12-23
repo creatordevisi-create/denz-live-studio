@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -44,31 +45,36 @@ private val SilverRankText = Color(0xFFD9E2EC)
 private val BronzeRankText = Color(0xFFE09F67)
 
 /**
- * Panel sempit semi-transparan "KLASEMEN LIVE" yang menggulir otomatis dari bawah ke atas (looping).
- * Hanya merender teks (tanpa avatar) di dalam LazyColumn agar tetap 60fps untuk 100–1.000+ peserta.
+ * Panel semi-transparan "KLASEMEN LIVE" dengan 2 bagian:
+ * - Bagian ATAS (FIXED / DIAM): selalu menampilkan #1 (Emas), #2 (Perak), #3 (Perunggu)
+ * - Bagian BAWAH (AUTO-SCROLL LOOPING): urutan #4 sampai peserta terakhir bergulir halus dari bawah ke atas
+ * Murni teks (tanpa avatar) agar tetap 60fps untuk 70–1.000+ peserta.
  */
 @Composable
 fun RaceLeaderboardTicker(
     entries: List<RaceLeaderboardEntry>,
     modifier: Modifier = Modifier
 ) {
+    val topThree = remember(entries) { entries.take(3) }
+    val restEntries = remember(entries) { if (entries.size > 3) entries.drop(3) else emptyList() }
+
     val listState = rememberLazyListState()
     val density = LocalDensity.current
-    val scrollSpeedPxPerSec = with(density) { 28.dp.toPx() }
-    val currentEntries by rememberUpdatedState(entries)
-    val shouldLoop = entries.size > 4
-    val virtualCount = if (shouldLoop) Int.MAX_VALUE else entries.size
+    val scrollSpeedPxPerSec = with(density) { 26.dp.toPx() }
+    val currentRestEntries by rememberUpdatedState(restEntries)
+    val shouldLoop = restEntries.size > 3
+    val virtualCount = if (shouldLoop) Int.MAX_VALUE else restEntries.size
 
-    // Reset ke indeks awal bila daftar kembali kosong atau menjadi pendek (tidak perlu looping)
-    LaunchedEffect(shouldLoop, entries.isEmpty()) {
-        if (entries.isEmpty() || !shouldLoop) {
+    // Reset ke indeks awal bila daftar #4+ kosong atau pendek
+    LaunchedEffect(shouldLoop, restEntries.isEmpty()) {
+        if (restEntries.isEmpty() || !shouldLoop) {
             listState.scrollToItem(0)
         }
     }
 
-    // Animasi scroll mulus kontinu dari bawah ke atas (looping tak terbatas)
-    LaunchedEffect(shouldLoop, entries.isNotEmpty(), scrollSpeedPxPerSec) {
-        if (!shouldLoop || entries.isEmpty()) return@LaunchedEffect
+    // Animasi scroll mulus kontinu dari bawah ke atas (looping tak terbatas) untuk peringkat #4+
+    LaunchedEffect(shouldLoop, restEntries.isNotEmpty(), scrollSpeedPxPerSec) {
+        if (!shouldLoop || restEntries.isEmpty()) return@LaunchedEffect
         var lastFrameNs = 0L
         while (true) {
             val deltaPx = withFrameNanos { frameNs ->
@@ -80,7 +86,7 @@ fun RaceLeaderboardTicker(
                 lastFrameNs = frameNs
                 scrollSpeedPxPerSec * dtSec
             }
-            if (deltaPx > 0f && currentEntries.isNotEmpty()) {
+            if (deltaPx > 0f && currentRestEntries.isNotEmpty()) {
                 listState.scrollBy(deltaPx)
             }
         }
@@ -88,8 +94,8 @@ fun RaceLeaderboardTicker(
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = TickerBgDark.copy(alpha = 0.78f),
-        border = BorderStroke(1.dp, GiftGold.copy(alpha = 0.45f)),
+        color = TickerBgDark.copy(alpha = 0.80f),
+        border = BorderStroke(1.dp, GiftGold.copy(alpha = 0.50f)),
         modifier = modifier.testTag("race_leaderboard_ticker")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -99,8 +105,8 @@ fun RaceLeaderboardTicker(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.35f))
-                    .padding(horizontal = 7.dp, vertical = 5.dp)
+                    .background(Color.Black.copy(alpha = 0.42f))
+                    .padding(horizontal = 7.dp, vertical = 4.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Leaderboard,
@@ -120,37 +126,31 @@ fun RaceLeaderboardTicker(
             }
             HorizontalDivider(
                 thickness = 0.8.dp,
-                color = GiftGold.copy(alpha = 0.25f)
+                color = GiftGold.copy(alpha = 0.30f)
             )
 
-            // Daftar berjalan murni teks (tanpa gambar/avatar) agar sangat ringan
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
-            ) {
-                LazyColumn(
-                    state = listState,
-                    userScrollEnabled = false,
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier.fillMaxSize()
+            // Bagian ATAS (FIXED / DIAM): #1, #2, #3 disorot Emas, Perak, Perunggu
+            if (topThree.isNotEmpty()) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.28f))
+                        .padding(horizontal = 5.dp, vertical = 4.dp)
+                        .testTag("race_ticker_fixed_top3")
                 ) {
-                    items(count = virtualCount) { idx ->
-                        val activeEntries = currentEntries
-                        if (activeEntries.isNotEmpty()) {
-                            val entry = activeEntries[idx % activeEntries.size]
-                            val textColor = when (entry.rank) {
-                                1 -> GiftGold
-                                2 -> SilverRankText
-                                3 -> BronzeRankText
-                                else -> Color.White.copy(alpha = 0.88f)
-                            }
-                            val weight = when {
-                                entry.rank == 1 -> FontWeight.Black
-                                entry.rank <= 3 -> FontWeight.ExtraBold
-                                else -> FontWeight.Medium
-                            }
+                    topThree.forEach { entry ->
+                        val accentColor = when (entry.rank) {
+                            1 -> GiftGold
+                            2 -> SilverRankText
+                            else -> BronzeRankText
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(5.dp),
+                            color = accentColor.copy(alpha = 0.16f),
+                            border = BorderStroke(0.7.dp, accentColor.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Text(
                                 text = stringResource(
                                     R.string.race_ticker_row,
@@ -158,16 +158,62 @@ fun RaceLeaderboardTicker(
                                     entry.username.removePrefix("@"),
                                     entry.meters
                                 ),
-                                fontSize = 9.5.sp,
-                                lineHeight = 12.sp,
-                                fontWeight = weight,
-                                color = textColor,
+                                fontSize = 9.2.sp,
+                                lineHeight = 11.sp,
+                                fontWeight = if (entry.rank == 1) FontWeight.Black else FontWeight.ExtraBold,
+                                color = accentColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 1.dp)
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                             )
+                        }
+                    }
+                }
+            }
+
+            // Pemisah tegas antara Top 3 tetap & daftar scroll #4+
+            if (restEntries.isNotEmpty()) {
+                HorizontalDivider(
+                    thickness = 0.9.dp,
+                    color = GiftGold.copy(alpha = 0.35f)
+                )
+
+                // Bagian BAWAH (AUTO-SCROLL LOOPING): peringkat #4 sampai terakhir
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                        .testTag("race_ticker_scroll_rest")
+                ) {
+                    LazyColumn(
+                        state = listState,
+                        userScrollEnabled = false,
+                        verticalArrangement = Arrangement.spacedBy(2.5.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(count = virtualCount) { idx ->
+                            val activeEntries = currentRestEntries
+                            if (activeEntries.isNotEmpty()) {
+                                val entry = activeEntries[idx % activeEntries.size]
+                                Text(
+                                    text = stringResource(
+                                        R.string.race_ticker_row,
+                                        entry.rank,
+                                        entry.username.removePrefix("@"),
+                                        entry.meters
+                                    ),
+                                    fontSize = 8.8.sp,
+                                    lineHeight = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 1.dp)
+                                )
+                            }
                         }
                     }
                 }

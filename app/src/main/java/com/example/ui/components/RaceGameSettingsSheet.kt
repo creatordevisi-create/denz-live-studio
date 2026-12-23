@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.HowToReg
 import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Save
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.game.RaceGameSettings
+import com.example.game.RaceRegistrationMode
 import com.example.game.raceMaxParticipantOptions
 import com.example.ui.theme.ConnectedGreen
 import com.example.ui.theme.GiftAmber
@@ -91,6 +93,7 @@ fun RaceGameSettingsSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    var registrationMode by rememberSaveable(settings) { mutableStateOf(settings.registrationMode) }
     var entryGift by rememberSaveable(settings) { mutableStateOf(settings.entryGiftName) }
     var boost1Gift by rememberSaveable(settings) { mutableStateOf(settings.boost1GiftName) }
     var boost1Duration by rememberSaveable(settings) { mutableStateOf(settings.boost1DurationSeconds.toString()) }
@@ -158,6 +161,31 @@ fun RaceGameSettingsSheet(
                         tint = TextSecondary
                     )
                 }
+            }
+
+            // Mode Pendaftaran Peserta (Auto-Join vs Syarat Ketat)
+            SlotSectionCard(
+                icon = Icons.Rounded.HowToReg,
+                title = stringResource(R.string.race_slot_registration_mode_title),
+                accent = ConnectedGreen
+            ) {
+                val effectiveEntry = entryGift.trim().ifBlank { "Love Oren" }
+                RegistrationModeOptionCard(
+                    title = stringResource(R.string.race_mode_auto_join_title),
+                    description = stringResource(R.string.race_mode_auto_join_desc),
+                    selected = registrationMode == RaceRegistrationMode.AUTO_JOIN,
+                    accent = ConnectedGreen,
+                    testTag = "race_mode_option_auto_join",
+                    onClick = { registrationMode = RaceRegistrationMode.AUTO_JOIN }
+                )
+                RegistrationModeOptionCard(
+                    title = stringResource(R.string.race_mode_strict_title, effectiveEntry),
+                    description = stringResource(R.string.race_mode_strict_desc, effectiveEntry),
+                    selected = registrationMode == RaceRegistrationMode.STRICT_FOLLOW_GIFT,
+                    accent = GiftAmber,
+                    testTag = "race_mode_option_strict",
+                    onClick = { registrationMode = RaceRegistrationMode.STRICT_FOLLOW_GIFT }
+                )
             }
 
             // Slot Gift Daftar / Tiket Masuk
@@ -487,12 +515,13 @@ fun RaceGameSettingsSheet(
                 onClick = {
                     onSave(
                         RaceGameSettings(
+                            registrationMode = registrationMode,
                             entryGiftName = entryGift,
                             boost1GiftName = boost1Gift,
-                            boost1DurationSeconds = boost1Duration.toIntOrNull() ?: 3,
+                            boost1DurationSeconds = boost1Duration.toIntOrNull() ?: 8,
                             boost1SpeedMultiplier = boost1Multiplier.toFloatOrNull() ?: 2.0f,
                             boost2GiftName = boost2Gift,
-                            boost2DurationSeconds = boost2Duration.toIntOrNull() ?: 6,
+                            boost2DurationSeconds = boost2Duration.toIntOrNull() ?: 15,
                             boost2SpeedMultiplier = boost2Multiplier.toFloatOrNull() ?: 3.2f,
                             rocketGiftName = rocketGift,
                             rocketStunDurationSeconds = rocketStun.toIntOrNull() ?: 4,
@@ -643,5 +672,48 @@ private fun SimChipButton(
             text = label,
             style = MaterialTheme.typography.labelSmall
         )
+    }
+}
+
+@Composable
+private fun RegistrationModeOptionCard(
+    title: String,
+    description: String,
+    selected: Boolean,
+    accent: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) accent.copy(alpha = 0.16f) else StudioCharcoal.copy(alpha = 0.65f),
+        border = BorderStroke(
+            width = if (selected) 1.6.dp else 1.dp,
+            color = if (selected) accent else StudioOutline
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag(testTag)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = if (selected) "✓ $title" else title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                color = if (selected) accent else TextPrimary
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary
+            )
+        }
     }
 }
