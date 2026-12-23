@@ -18,11 +18,26 @@ data class RaceGameSettings(
     val boost2DurationSeconds: Int = 6,
     val boost2SpeedMultiplier: Float = 3.2f,
     val rocketGiftName: String = "Rocket",
-    val rocketStunDurationSeconds: Int = 3,
+    val rocketStunDurationSeconds: Int = 4,
+    val rocketKnockbackPercent: Int = 12, // 8%-15% default = 12%
     val raceDurationMinutes: Int = 5,
     val maxParticipantsPerRound: Int = 0, // 0 = Tak Terbatas
-    val showLeaderboardTicker: Boolean = true
+    val showLeaderboardTicker: Boolean = true,
+    val bgmVolume: Float = 0.35f,
+    val sfxVolume: Float = 0.65f,
+    val isSoundMuted: Boolean = false
 )
+
+sealed class RaceSoundEvent {
+    data object CountdownBeep : RaceSoundEvent()
+    data object CountdownGo : RaceSoundEvent()
+    data object LeaderOvertake : RaceSoundEvent()
+    data object FinalStretch : RaceSoundEvent()
+    data object BoostPowerUp : RaceSoundEvent()
+    data object RocketLaunch : RaceSoundEvent()
+    data object RocketExplosion : RaceSoundEvent()
+    data object RaceFinished : RaceSoundEvent()
+}
 
 data class TrailingDotSample(
     val progress: Float,
@@ -50,6 +65,7 @@ data class RaceParticipant(
     val currentSpeed: Float = 0f,
     val lastTapTimeMs: Long = 0L,
     val tapIntensity: Float = 0f,
+    val jogCooldownSeconds: Float = 0f,
     val runPhase: Float = 0f,
     val finishOrder: Int? = null,
     val finishTimeMs: Long? = null
@@ -57,23 +73,48 @@ data class RaceParticipant(
     val isBoosted: Boolean get() = boostRemainingSeconds > 0.05f
     val isStunned: Boolean get() = stunRemainingSeconds > 0.05f
     val isFinished: Boolean get() = finishOrder != null || progress >= 1f
-    val isMoving: Boolean get() = !isStunned && !isFinished && (currentSpeed > 0.002f || isBoosted)
+    val isJogging: Boolean get() = !isStunned && !isFinished && jogCooldownSeconds > 0.05f
+    val isMoving: Boolean get() = !isStunned && !isFinished && (currentSpeed > 0.002f || isBoosted || isJogging)
+    val strideIntensity: Float
+        get() = when {
+            isStunned || isFinished -> 0f
+            isBoosted -> maxOf(1.25f, tapIntensity)
+            currentSpeed > 0.002f -> tapIntensity.coerceIn(0.45f, 1.5f)
+            isJogging -> (jogCooldownSeconds / 1.8f).coerceIn(0.18f, 0.45f)
+            else -> 0f
+        }
 }
 
 data class ActiveRocketProjectile(
     val id: String = UUID.randomUUID().toString(),
     val senderName: String,
     val targetUserKey: String,
+    val targetUserKeys: List<String> = listOf(targetUserKey),
     val targetLaneIndex: Int,
     val startProgress: Float,
     val targetProgress: Float,
+    val startNormalizedX: Float = 0.04f,
+    val startNormalizedY: Float = 0.88f,
+    val targetNormalizedX: Float = 0.58f,
+    val targetNormalizedY: Float = 0.48f,
     val flightProgress: Float = 0f
+)
+
+data class ActiveExplosionEffect(
+    val id: String = UUID.randomUUID().toString(),
+    val senderName: String,
+    val hitCount: Int,
+    val centerNormalizedX: Float,
+    val centerNormalizedY: Float,
+    val progress: Float = 0f,
+    val seed: Int = 17
 )
 
 data class RaceGameUiState(
     val isGameModeVisible: Boolean = false,
     val isSettingsSheetOpen: Boolean = false,
     val isTestPanelOpen: Boolean = false,
+    val isAutoTapTestEnabled: Boolean = false,
     val status: RaceStatus = RaceStatus.LOBBY,
     val countdownLabel: String? = null,
     val settings: RaceGameSettings = RaceGameSettings(),
@@ -88,6 +129,9 @@ data class RaceGameUiState(
     val waitingQueue: List<RaceParticipant> = emptyList(),
     val results: List<RaceParticipant> = emptyList(),
     val activeRockets: List<ActiveRocketProjectile> = emptyList(),
+    val activeExplosions: List<ActiveExplosionEffect> = emptyList(),
+    val screenShakeTrigger: Long = 0L,
+    val rocketBoomBanner: String? = null,
     val noticeMessage: String? = null
 )
 

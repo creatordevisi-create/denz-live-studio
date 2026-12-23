@@ -25,6 +25,8 @@ import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,6 +38,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -43,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -69,6 +74,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TikTokCyan
 import com.example.ui.theme.TikTokRose
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -94,9 +100,13 @@ fun RaceGameSettingsSheet(
     var boost2Multiplier by rememberSaveable(settings) { mutableStateOf(settings.boost2SpeedMultiplier.toString()) }
     var rocketGift by rememberSaveable(settings) { mutableStateOf(settings.rocketGiftName) }
     var rocketStun by rememberSaveable(settings) { mutableStateOf(settings.rocketStunDurationSeconds.toString()) }
+    var rocketKnockback by rememberSaveable(settings) { mutableStateOf(settings.rocketKnockbackPercent.toString()) }
     var raceMinutes by rememberSaveable(settings) { mutableStateOf(settings.raceDurationMinutes.toString()) }
     var maxPerRound by rememberSaveable(settings) { mutableStateOf(settings.maxParticipantsPerRound) }
     var showLeaderboardTicker by rememberSaveable(settings) { mutableStateOf(settings.showLeaderboardTicker) }
+    var isSoundMuted by rememberSaveable(settings) { mutableStateOf(settings.isSoundMuted) }
+    var bgmVolume by rememberSaveable(settings) { mutableFloatStateOf(settings.bgmVolume) }
+    var sfxVolume by rememberSaveable(settings) { mutableFloatStateOf(settings.sfxVolume) }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = TikTokCyan,
@@ -271,7 +281,18 @@ fun RaceGameSettingsSheet(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         colors = fieldColors,
-                        modifier = Modifier.weight(0.9f)
+                        modifier = Modifier.weight(0.85f)
+                    )
+                    OutlinedTextField(
+                        value = rocketKnockback,
+                        onValueChange = { rocketKnockback = it.filter { ch -> ch.isDigit() } },
+                        label = { Text(stringResource(R.string.race_label_rocket_knockback)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = fieldColors,
+                        modifier = Modifier
+                            .weight(0.85f)
+                            .testTag("race_input_rocket_knockback")
                     )
                 }
             }
@@ -381,6 +402,86 @@ fun RaceGameSettingsSheet(
                 }
             }
 
+            // Pengaturan Audio Game (Backsound & SFX)
+            SlotSectionCard(
+                icon = if (isSoundMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                title = stringResource(R.string.race_slot_audio_title),
+                accent = TikTokCyan
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.race_label_mute_audio),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f).padding(end = 12.dp)
+                    )
+                    Switch(
+                        checked = isSoundMuted,
+                        onCheckedChange = { isSoundMuted = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = StudioCharcoal,
+                            checkedTrackColor = LiveRed
+                        ),
+                        modifier = Modifier.testTag("race_switch_mute_audio")
+                    )
+                }
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = stringResource(
+                            R.string.race_label_bgm_volume,
+                            (bgmVolume * 100f).roundToInt()
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isSoundMuted) TextSecondary else TextPrimary
+                    )
+                    Slider(
+                        value = bgmVolume,
+                        onValueChange = { bgmVolume = it },
+                        enabled = !isSoundMuted,
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = TikTokCyan,
+                            activeTrackColor = TikTokCyan
+                        ),
+                        modifier = Modifier.testTag("race_slider_bgm_volume")
+                    )
+                }
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = stringResource(
+                            R.string.race_label_sfx_volume,
+                            (sfxVolume * 100f).roundToInt()
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isSoundMuted) TextSecondary else TextPrimary
+                    )
+                    Slider(
+                        value = sfxVolume,
+                        onValueChange = { sfxVolume = it },
+                        enabled = !isSoundMuted,
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = GiftGold,
+                            activeTrackColor = GiftGold
+                        ),
+                        modifier = Modifier.testTag("race_slider_sfx_volume")
+                    )
+                }
+
+                Text(
+                    text = stringResource(R.string.race_audio_raw_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+            }
+
             // Simpan Pengaturan
             Button(
                 onClick = {
@@ -394,10 +495,14 @@ fun RaceGameSettingsSheet(
                             boost2DurationSeconds = boost2Duration.toIntOrNull() ?: 6,
                             boost2SpeedMultiplier = boost2Multiplier.toFloatOrNull() ?: 3.2f,
                             rocketGiftName = rocketGift,
-                            rocketStunDurationSeconds = rocketStun.toIntOrNull() ?: 3,
+                            rocketStunDurationSeconds = rocketStun.toIntOrNull() ?: 4,
+                            rocketKnockbackPercent = rocketKnockback.toIntOrNull() ?: 12,
                             raceDurationMinutes = raceMinutes.toIntOrNull() ?: 5,
                             maxParticipantsPerRound = maxPerRound,
-                            showLeaderboardTicker = showLeaderboardTicker
+                            showLeaderboardTicker = showLeaderboardTicker,
+                            bgmVolume = bgmVolume,
+                            sfxVolume = sfxVolume,
+                            isSoundMuted = isSoundMuted
                         )
                     )
                 },

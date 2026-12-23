@@ -9,6 +9,8 @@ import com.example.audio.IndonesianTtsManager
 import com.example.game.RaceGameController
 import com.example.game.RaceGameSettings
 import com.example.game.RaceGameUiState
+import com.example.game.RaceSoundManager
+import com.example.game.RaceStatus
 import com.example.model.CameraEffect
 import com.example.model.GiftVideoMapping
 import com.example.model.LiveStudioUiState
@@ -38,6 +40,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     private val webSocketManager = TikTokWebSocketManager()
     private val indonesianTtsManager = IndonesianTtsManager(application.applicationContext)
     private val raceGameController = RaceGameController(viewModelScope)
+    private val raceSoundManager = RaceSoundManager(application.applicationContext)
 
     private val _uiState = MutableStateFlow(LiveStudioUiState())
     val uiState: StateFlow<LiveStudioUiState> = _uiState.asStateFlow()
@@ -253,6 +256,23 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 stopGameModeLive()
             }
         }
+
+        viewModelScope.launch {
+            raceGameController.soundEvents.collect { event ->
+                raceSoundManager.handleEvent(event)
+            }
+        }
+
+        viewModelScope.launch {
+            raceGameController.state.collect { raceState ->
+                raceSoundManager.updateAudioState(
+                    bgmVolume = raceState.settings.bgmVolume,
+                    sfxVolume = raceState.settings.sfxVolume,
+                    isMuted = raceState.settings.isSoundMuted,
+                    shouldPlayBgm = raceState.isGameModeVisible && raceState.status == RaceStatus.RUNNING
+                )
+            }
+        }
     }
 
     fun attachOpenGlView(view: OpenGlView) {
@@ -274,12 +294,14 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun onHostResume() {
+        raceSoundManager.onHostResume()
         if (_uiState.value.streamMode == StreamMode.CAMERA) {
             liveStreamManager.onHostResume()
         }
     }
 
     fun onHostPause() {
+        raceSoundManager.onHostPause()
         if (_uiState.value.streamMode == StreamMode.CAMERA) {
             liveStreamManager.onHostPause()
         }
@@ -720,6 +742,8 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
 
     fun toggleRaceTestPanel() = raceGameController.toggleTestPanel()
     fun toggleRaceLeaderboardTicker() = raceGameController.toggleLeaderboardTicker()
+    fun toggleRaceAutoTapTest() = raceGameController.toggleAutoTapTest()
+    fun toggleRaceSoundMute() = raceGameController.toggleSoundMute()
 
     fun startRaceGame() {
         raceGameController.startRace()
@@ -762,6 +786,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         giftBannerJob?.cancel()
         joinBannerJob?.cancel()
         raceGameController.clear()
+        raceSoundManager.release()
         indonesianTtsManager.shutdown()
         liveStreamManager.release()
         webSocketManager.release()

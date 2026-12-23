@@ -2,9 +2,13 @@ package com.example.game
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -17,13 +21,24 @@ class RaceGameController(
     private val _state = MutableStateFlow(RaceGameUiState())
     val state: StateFlow<RaceGameUiState> = _state.asStateFlow()
 
+    private val _soundEvents = MutableSharedFlow<RaceSoundEvent>(
+        extraBufferCapacity = 16,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val soundEvents: SharedFlow<RaceSoundEvent> = _soundEvents.asSharedFlow()
+
     private var tickJob: Job? = null
     private var countdownJob: Job? = null
+    private var autoTapJob: Job? = null
     private var noticeJob: Job? = null
+    private var boomBannerJob: Job? = null
     private var raceStartElapsedMs: Long = 0L
     private var lastLeaderboardUpdateMs: Long = 0L
     private var nextFinishOrder: Int = 1
     private var simRunnerIndex: Int = 0
+    private var rocketLaunchToggle: Boolean = false
+    private var lastLeaderKey: String? = null
+    private var hasPlayedFinalStretchCheer: Boolean = false
 
     fun toggleGameVisibility() {
         _state.update { current ->
@@ -59,6 +74,17 @@ class RaceGameController(
         )
     }
 
+    fun toggleSoundMute() {
+        var nowMuted = false
+        _state.update { current ->
+            nowMuted = !current.settings.isSoundMuted
+            current.copy(
+                settings = current.settings.copy(isSoundMuted = nowMuted)
+            )
+        }
+        showNotice(if (nowMuted) "Suara game dimatikan (Mute)" else "Suara game aktif")
+    }
+
     fun saveSettings(rawSettings: RaceGameSettings) {
         val sanitized = rawSettings.copy(
             entryGiftName = rawSettings.entryGiftName.trim().ifBlank { "Love Oren" },
@@ -70,12 +96,15 @@ class RaceGameController(
             boost2SpeedMultiplier = rawSettings.boost2SpeedMultiplier.coerceIn(1.1f, 10.0f),
             rocketGiftName = rawSettings.rocketGiftName.trim().ifBlank { "Rocket" },
             rocketStunDurationSeconds = rawSettings.rocketStunDurationSeconds.coerceIn(1, 15),
+            rocketKnockbackPercent = rawSettings.rocketKnockbackPercent.coerceIn(5, 30),
             raceDurationMinutes = rawSettings.raceDurationMinutes.coerceIn(1, 30),
             maxParticipantsPerRound = if (rawSettings.maxParticipantsPerRound <= 0) {
                 0
             } else {
                 rawSettings.maxParticipantsPerRound.coerceIn(1, 10_000)
-            }
+            },
+            bgmVolume = rawSettings.bgmVolume.coerceIn(0f, 1f),
+            sfxVolume = rawSettings.sfxVolume.coerceIn(0f, 1f)
         )
         _state.update { current ->
             val updatedRemaining = if (current.status == RaceStatus.LOBBY) {
@@ -142,6 +171,7 @@ class RaceGameController(
                 currentSpeed = 0f,
                 lastTapTimeMs = 0L,
                 tapIntensity = 0f,
+                jogCooldownSeconds = 0f,
                 runPhase = (idx % RACE_TOP_RENDER_LIMIT) * 0.6f,
                 finishOrder = null,
                 finishTimeMs = null
@@ -150,6 +180,8 @@ class RaceGameController(
 
         val totalSeconds = current.settings.raceDurationMinutes * 60
         nextFinishOrder = 1
+        lastLeaderKey = preparedRunners.firstOrNull()?.userKey
+        hasPlayedFinalStretchCheer = false
         lastLeaderboardUpdateMs = System.currentTimeMillis()
         val snapshot = computeRenderSnapshot(preparedRunners, RaceStatus.COUNTDOWN)
         val leaderboard = buildLeaderboardSnapshot(preparedRunners, RaceStatus.COUNTDOWN)
@@ -167,6 +199,8 @@ class RaceGameController(
                 waitingQueue = if (usedQueueDirectly) remainingQueue else state.waitingQueue,
                 results = emptyList(),
                 activeRockets = emptyList(),
+                activeExplosions = emptyList(),
+                rocketBoomBanner = null,
                 remainingSeconds = totalSeconds
             )
         }
@@ -175,6 +209,11 @@ class RaceGameController(
             val steps = listOf("3" to 1000L, "2" to 1000L, "1" to 1000L, "MULAI!" to 850L)
             for ((label, durationMs) in steps) {
                 _state.update { it.copy(countdownLabel = label) }
+                if (label == "MULAI!") {
+                    _soundEvents.tryEmit(RaceSoundEvent.CountdownGo)
+                } else {
+                    _soundEvents.tryEmit(RaceSoundEvent.CountdownBeep)
+                }
                 delay(durationMs)
             }
             if (_state.value.status != RaceStatus.COUNTDOWN) return@launch
@@ -188,16 +227,21 @@ class RaceGameController(
             }
             showNotice("Lomba Ronde #${_state.value.roundNumber} DIMULAI! Tap-tap layar untuk lari!")
             startTickLoop()
+            if (_state.value.isAutoTapTestEnabled) {
+                startAutoTapLoop()
+            }
         }
     }
 
     fun resetRace() {
+        stopAutoTapLoop()
         stopCountdown()
         stopTickLoop()
         _state.update { current ->
             current.copy(
                 status = RaceStatus.LOBBY,
                 countdownLabel = null,
+                isAutoTapTestEnabled = false,
                 participants = emptyList(),
                 top10Participants = emptyList(),
                 trailingDotSamples = emptyList(),
@@ -206,13 +250,17 @@ class RaceGameController(
                 waitingQueue = emptyList(),
                 results = emptyList(),
                 activeRockets = emptyList(),
+                activeExplosions = emptyList(),
+                rocketBoomBanner = null,
                 remainingSeconds = current.settings.raceDurationMinutes * 60
             )
         }
+        boomBannerJob?.cancel()
         showNotice("Lintasan di-reset. Siap untuk lomba baru!")
     }
 
     fun startNewRound() {
+        stopAutoTapLoop()
         stopCountdown()
         stopTickLoop()
         val current = _state.value
@@ -239,6 +287,7 @@ class RaceGameController(
                 currentSpeed = 0f,
                 lastTapTimeMs = 0L,
                 tapIntensity = 0f,
+                jogCooldownSeconds = 0f,
                 runPhase = (idx % RACE_TOP_RENDER_LIMIT) * 0.6f,
                 finishOrder = null,
                 finishTimeMs = null
@@ -261,9 +310,12 @@ class RaceGameController(
                 waitingQueue = remainingQueue,
                 results = emptyList(),
                 activeRockets = emptyList(),
+                activeExplosions = emptyList(),
+                rocketBoomBanner = null,
                 remainingSeconds = state.settings.raceDurationMinutes * 60
             )
         }
+        boomBannerJob?.cancel()
         val msg = when {
             promoted.isNotEmpty() && remainingQueue.isNotEmpty() ->
                 "Ronde #$nextRound siap! ${promoted.size} turun, ${remainingQueue.size} masih di antrean"
@@ -329,6 +381,7 @@ class RaceGameController(
                         currentSpeed = 0f,
                         lastTapTimeMs = nowMs,
                         tapIntensity = 0f,
+                        jogCooldownSeconds = 0f,
                         finishOrder = nextFinishOrder++,
                         finishTimeMs = nowElapsed
                     )
@@ -338,7 +391,8 @@ class RaceGameController(
                         totalLikes = runner.totalLikes + safeCount,
                         currentSpeed = nextSpeed,
                         lastTapTimeMs = nowMs,
-                        tapIntensity = nextIntensity
+                        tapIntensity = nextIntensity,
+                        jogCooldownSeconds = JOG_COOLDOWN_SECONDS
                     )
                 }
             }
@@ -494,30 +548,56 @@ class RaceGameController(
                 trailingRunnerCount = snapshot.trailingCount
             )
         }
+        _soundEvents.tryEmit(RaceSoundEvent.BoostPowerUp)
         showNotice("@$username BOOST $giftLabel (${durationSeconds}d • x$multiplier)!")
     }
 
     private fun launchRocket(senderKey: String, senderName: String) {
         val current = _state.value
-        val candidates = current.participants.filter { !it.isFinished && it.userKey != senderKey }
-        val target = candidates.maxByOrNull { it.progress }
-            ?: current.participants.filter { !it.isFinished }.maxByOrNull { it.progress }
-            ?: return
+        val activeRunners = current.participants.filter { !it.isFinished }
+        if (activeRunners.isEmpty()) return
 
-        val senderProgress = current.participants.firstOrNull { it.userKey == senderKey }?.progress ?: 0f
+        // Pilih 3 sampai 5 pelari acak aktif (prioritaskan kerumunan Top 10 agar selalu terasa dramatis di layar)
+        val nonSenderPool = activeRunners.filter { it.userKey != senderKey }
+        val targetPool = if (nonSenderPool.size >= 3) nonSenderPool else activeRunners
+        val desiredCount = minOf(targetPool.size, (ROCKET_MIN_TARGETS..ROCKET_MAX_TARGETS).random())
+
+        val top10Keys = current.top10Participants.mapTo(HashSet()) { it.userKey }
+        val topCandidates = targetPool.filter { top10Keys.contains(it.userKey) }.shuffled()
+        val otherCandidates = targetPool.filter { !top10Keys.contains(it.userKey) }.shuffled()
+        val selectedTargets = (topCandidates + otherCandidates).take(desiredCount)
+        if (selectedTargets.isEmpty()) return
+
+        val primaryTarget = selectedTargets.first()
+        val avgProgress = selectedTargets.map { it.progress }.average().toFloat().coerceIn(0f, 1f)
+
+        // Roket meluncur diagonal dari pojok kiri bawah atau kiri atas ke area kerumunan pelari
+        val fromBottom = !rocketLaunchToggle
+        rocketLaunchToggle = !rocketLaunchToggle
+        val startNormX = 0.03f
+        val startNormY = if (fromBottom) 0.88f else 0.14f
+        val targetNormX = (0.50f + (Math.random().toFloat() * 0.24f)).coerceIn(0.45f, 0.78f)
+        val targetNormY = (0.34f + (Math.random().toFloat() * 0.30f)).coerceIn(0.28f, 0.72f)
+
         val projectile = ActiveRocketProjectile(
             senderName = senderName,
-            targetUserKey = target.userKey,
-            targetLaneIndex = target.laneIndex,
-            startProgress = senderProgress.coerceIn(0f, 0.85f),
-            targetProgress = target.progress.coerceIn(0.05f, 1f),
+            targetUserKey = primaryTarget.userKey,
+            targetUserKeys = selectedTargets.map { it.userKey },
+            targetLaneIndex = primaryTarget.laneIndex,
+            startProgress = (avgProgress - 0.18f).coerceIn(0f, 0.82f),
+            targetProgress = avgProgress.coerceIn(0.05f, 1f),
+            startNormalizedX = startNormX,
+            startNormalizedY = startNormY,
+            targetNormalizedX = targetNormX,
+            targetNormalizedY = targetNormY,
             flightProgress = 0f
         )
 
         _state.update { state ->
             state.copy(activeRockets = state.activeRockets + projectile)
         }
-        showNotice("@$senderName luncurkan ROKET ke @${target.username}!")
+        _soundEvents.tryEmit(RaceSoundEvent.RocketLaunch)
+        showNotice("🚀 @$senderName meluncurkan ROKET BESAR ke ${selectedTargets.size} pelari!")
     }
 
     private fun startTickLoop() {
@@ -537,63 +617,85 @@ class RaceGameController(
                 val elapsedSec = (nowMs - raceStartElapsedMs) / 1000f
                 val remaining = ceil((totalDurationSec - elapsedSec).coerceAtLeast(0f)).toInt()
                 val stunDurationSec = current.settings.rocketStunDurationSeconds.toFloat()
+                val baseKnockback = (current.settings.rocketKnockbackPercent.coerceIn(5, 30)) / 100f
 
                 val impactedTargets = mutableSetOf<String>()
+                val detonatedRockets = mutableListOf<ActiveRocketProjectile>()
                 val nextRockets = current.activeRockets.mapNotNull { rocket ->
                     val nextFlight = rocket.flightProgress + (dtSec / ROCKET_FLIGHT_SECONDS)
                     if (nextFlight >= 1f) {
-                        impactedTargets += rocket.targetUserKey
+                        detonatedRockets += rocket
+                        impactedTargets += rocket.targetUserKeys
                         null
                     } else {
                         rocket.copy(flightProgress = nextFlight)
                     }
                 }
 
+                // Perbarui progres animasi ledakan yang sedang berlangsung
+                val continuingExplosions = current.activeExplosions.mapNotNull { explosion ->
+                    val nextProg = explosion.progress + (dtSec / EXPLOSION_DURATION_SECONDS)
+                    if (nextProg >= 1f) null else explosion.copy(progress = nextProg)
+                }
+
                 var someoneFinished = false
                 var anyParticipantChanged = false
+                var hitRunnerCount = 0
                 val nowElapsed = nowMs - raceStartElapsedMs
 
                 val nextParticipants = current.participants.map { runner ->
                     val hitByRocket = impactedTargets.contains(runner.userKey) && !runner.isFinished
                     val hadBoost = runner.boostRemainingSeconds > 0.05f
                     val hadStun = runner.stunRemainingSeconds > 0.05f
+                    val hadJog = runner.jogCooldownSeconds > 0.05f
 
                     if (runner.isFinished) {
-                        if (hadBoost || hadStun || runner.currentSpeed > 0f || runner.tapIntensity > 0f) {
+                        if (hadBoost || hadStun || hadJog || runner.currentSpeed > 0f || runner.tapIntensity > 0f) {
                             anyParticipantChanged = true
                             runner.copy(
                                 boostRemainingSeconds = 0f,
                                 boostMultiplier = 1f,
                                 stunRemainingSeconds = 0f,
                                 currentSpeed = 0f,
-                                tapIntensity = 0f
+                                tapIntensity = 0f,
+                                jogCooldownSeconds = 0f
                             )
                         } else {
                             runner
                         }
-                    } else if (!hitByRocket && !hadBoost && !hadStun && runner.currentSpeed <= 0f) {
-                        // Fast-path: pelari diam tanpa boost/stun tidak perlu alokasi objek baru (hemat GC untuk 1.000+ peserta)
+                    } else if (!hitByRocket && !hadBoost && !hadStun && !hadJog && runner.currentSpeed <= 0f) {
+                        // Fast-path: pelari diam tanpa boost/stun/jogging tidak perlu alokasi objek baru (hemat GC)
                         runner
                     } else {
                         var boostLeft = (runner.boostRemainingSeconds - dtSec).coerceAtLeast(0f)
                         var boostMult = if (boostLeft > 0.05f) runner.boostMultiplier else 1f
                         var stunLeft = (runner.stunRemainingSeconds - dtSec).coerceAtLeast(0f)
+                        var jogLeft = (runner.jogCooldownSeconds - dtSec).coerceAtLeast(0f)
+                        var knockedProgress = runner.progress
 
                         if (hitByRocket) {
+                            hitRunnerCount++
+                            // Damage besar: mundur ~8%-15% (berdasarkan pengaturan) + stun penuh
+                            val variance = 0.85f + (Math.random().toFloat() * 0.30f)
+                            val knockbackAmount = (baseKnockback * variance).coerceIn(0.05f, 0.30f)
+                            knockedProgress = (runner.progress - knockbackAmount).coerceAtLeast(0f)
                             stunLeft = stunDurationSec
                             boostLeft = 0f
                             boostMult = 1f
+                            jogLeft = 0f
                         }
 
                         anyParticipantChanged = true
                         if (stunLeft > 0.05f) {
                             runner.copy(
+                                progress = knockedProgress,
                                 boostRemainingSeconds = boostLeft,
                                 boostMultiplier = boostMult,
                                 stunRemainingSeconds = stunLeft,
                                 currentSpeed = 0f,
                                 tapIntensity = 0f,
-                                runPhase = runner.runPhase + dtSec * 6f
+                                jogCooldownSeconds = 0f,
+                                runPhase = runner.runPhase + dtSec * 8f
                             )
                         } else {
                             // Kecepatan dasar = 0! Karakter hanya melaju dari momentum tap-tap layar atau durasi boost gift.
@@ -609,6 +711,9 @@ class RaceGameController(
                             val nextIntensity = (decayedTapSpeed / MAX_TAP_SPEED).coerceIn(0f, 1.8f)
 
                             val isBoostingNow = boostLeft > 0.05f
+                            if (isBoostingNow) {
+                                jogLeft = maxOf(jogLeft, JOG_COOLDOWN_SECONDS * 0.8f)
+                            }
                             val effectiveSpeed = when {
                                 isBoostingNow -> maxOf(decayedTapSpeed, BOOST_BASE_SPEED_PER_SEC * boostMult)
                                 else -> decayedTapSpeed
@@ -616,9 +721,10 @@ class RaceGameController(
 
                             val nextProgress = (runner.progress + effectiveSpeed * dtSec).coerceAtMost(1f)
                             val phaseSpeedRad = when {
-                                effectiveSpeed <= IDLE_SPEED_THRESHOLD -> 0f
                                 isBoostingNow -> 24f + (boostMult * 3f)
-                                else -> 6f + (nextIntensity * 16f)
+                                effectiveSpeed > IDLE_SPEED_THRESHOLD -> 10f + (nextIntensity * 14f)
+                                jogLeft > 0.05f -> 4f + (jogLeft / JOG_COOLDOWN_SECONDS) * 6f
+                                else -> 0f
                             }
                             val nextPhase = runner.runPhase + (phaseSpeedRad * dtSec)
 
@@ -631,6 +737,7 @@ class RaceGameController(
                                     stunRemainingSeconds = stunLeft,
                                     currentSpeed = 0f,
                                     tapIntensity = 0f,
+                                    jogCooldownSeconds = 0f,
                                     runPhase = nextPhase,
                                     finishOrder = nextFinishOrder++,
                                     finishTimeMs = nowElapsed
@@ -643,6 +750,7 @@ class RaceGameController(
                                     stunRemainingSeconds = stunLeft,
                                     currentSpeed = decayedTapSpeed,
                                     tapIntensity = nextIntensity,
+                                    jogCooldownSeconds = jogLeft,
                                     runPhase = nextPhase
                                 )
                             }
@@ -650,17 +758,62 @@ class RaceGameController(
                     }
                 }
 
+                val newExplosions = if (detonatedRockets.isNotEmpty()) {
+                    _soundEvents.tryEmit(RaceSoundEvent.RocketExplosion)
+                    detonatedRockets.map { rocket ->
+                        val localHits = rocket.targetUserKeys.size.coerceAtLeast(1)
+                        val displayHits = if (detonatedRockets.size == 1 && hitRunnerCount > 0) {
+                            hitRunnerCount
+                        } else {
+                            localHits
+                        }
+                        ActiveExplosionEffect(
+                            senderName = rocket.senderName,
+                            hitCount = displayHits,
+                            centerNormalizedX = rocket.targetNormalizedX,
+                            centerNormalizedY = rocket.targetNormalizedY,
+                            progress = 0f,
+                            seed = (nowMs % 997L).toInt()
+                        )
+                    }
+                } else {
+                    emptyList()
+                }
+                val nextExplosions = continuingExplosions + newExplosions
+                val explosionsChanged = current.activeExplosions.isNotEmpty() || nextExplosions.isNotEmpty()
                 val rocketsChanged = current.activeRockets.isNotEmpty() || nextRockets.isNotEmpty()
                 val timeChanged = remaining != current.remainingSeconds
                 val shouldRefreshLeaderboard = current.settings.showLeaderboardTicker &&
                     (nowMs - lastLeaderboardUpdateMs) >= LEADERBOARD_UPDATE_INTERVAL_MS &&
                     (anyParticipantChanged || current.leaderboardSnapshot.size != nextParticipants.size)
 
-                if (anyParticipantChanged || rocketsChanged || timeChanged || shouldRefreshLeaderboard) {
+                if (newExplosions.isNotEmpty()) {
+                    val lastBlast = newExplosions.last()
+                    showBoomBanner(
+                        "BOOM! @${lastBlast.senderName.removePrefix("@")} menjatuhkan ${lastBlast.hitCount} pelari!"
+                    )
+                }
+
+                if (anyParticipantChanged || rocketsChanged || explosionsChanged || timeChanged || shouldRefreshLeaderboard) {
                     val snapshot = if (anyParticipantChanged) {
                         computeRenderSnapshot(nextParticipants, current.status)
                     } else {
                         null
+                    }
+                    val currentLeader = snapshot?.top10?.firstOrNull()
+                    if (currentLeader != null && !someoneFinished) {
+                        val prevLeaderKey = lastLeaderKey
+                        if (prevLeaderKey != null &&
+                            currentLeader.userKey != prevLeaderKey &&
+                            currentLeader.progress > 0.05f
+                        ) {
+                            _soundEvents.tryEmit(RaceSoundEvent.LeaderOvertake)
+                        }
+                        lastLeaderKey = currentLeader.userKey
+                        if (!hasPlayedFinalStretchCheer && currentLeader.progress >= 0.85f) {
+                            hasPlayedFinalStretchCheer = true
+                            _soundEvents.tryEmit(RaceSoundEvent.FinalStretch)
+                        }
                     }
                     val nextLeaderboard = if (shouldRefreshLeaderboard) {
                         lastLeaderboardUpdateMs = nowMs
@@ -676,6 +829,8 @@ class RaceGameController(
                             trailingRunnerCount = snapshot?.trailingCount ?: state.trailingRunnerCount,
                             leaderboardSnapshot = nextLeaderboard ?: state.leaderboardSnapshot,
                             activeRockets = nextRockets,
+                            activeExplosions = nextExplosions,
+                            screenShakeTrigger = if (newExplosions.isNotEmpty()) nowMs else state.screenShakeTrigger,
                             remainingSeconds = remaining
                         )
                     }
@@ -690,6 +845,7 @@ class RaceGameController(
     }
 
     private fun finishRace() {
+        stopAutoTapLoop()
         stopCountdown()
         stopTickLoop()
         _state.update { current ->
@@ -706,12 +862,15 @@ class RaceGameController(
             current.copy(
                 status = RaceStatus.FINISHED,
                 countdownLabel = null,
+                isAutoTapTestEnabled = false,
                 results = ranked,
                 top10Participants = snapshot.top10,
                 trailingDotSamples = snapshot.trailingDots,
                 trailingRunnerCount = snapshot.trailingCount,
                 leaderboardSnapshot = leaderboard,
                 activeRockets = emptyList(),
+                activeExplosions = emptyList(),
+                rocketBoomBanner = null,
                 remainingSeconds = if (ranked.any { it.finishOrder != null }) {
                     current.remainingSeconds
                 } else {
@@ -719,7 +878,9 @@ class RaceGameController(
                 }
             )
         }
+        boomBannerJob?.cancel()
         val winner = _state.value.results.firstOrNull()?.username
+        _soundEvents.tryEmit(RaceSoundEvent.RaceFinished)
         showNotice(
             if (winner != null) "SELESAI! Juara 1: @$winner" else "Waktu habis! Lomba selesai"
         )
@@ -957,23 +1118,81 @@ class RaceGameController(
         finishRace()
     }
 
+    fun toggleAutoTapTest() {
+        val enable = !_state.value.isAutoTapTestEnabled
+        _state.update { it.copy(isAutoTapTestEnabled = enable) }
+        if (enable) {
+            if (_state.value.status == RaceStatus.RUNNING) {
+                startAutoTapLoop()
+                showNotice("Auto-Tap Tes AKTIF! Semua pelari saling menyalip!")
+            } else {
+                showNotice("Auto-Tap siap! Tambahkan peserta & klik Mulai Lomba")
+            }
+        } else {
+            stopAutoTapLoop()
+            showNotice("Auto-Tap Tes dimatikan")
+        }
+    }
+
+    private fun startAutoTapLoop() {
+        stopAutoTapLoop()
+        autoTapJob = scope.launch {
+            while (_state.value.isAutoTapTestEnabled && _state.value.status == RaceStatus.RUNNING) {
+                val runners = _state.value.participants.filter { !it.isFinished }
+                if (runners.isNotEmpty()) {
+                    // Pilih beberapa peserta acak per siklus supaya semua pelari berlomba & saling menyalip
+                    val tapsPerCycle = minOf(runners.size, (2..5).random())
+                    val picked = runners.shuffled().take(tapsPerCycle)
+                    picked.forEach { target ->
+                        onLike(target.username, (2..8).random())
+                    }
+                }
+                delay(AUTO_TAP_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun stopAutoTapLoop() {
+        autoTapJob?.cancel()
+        autoTapJob = null
+    }
+
+    private fun showBoomBanner(message: String) {
+        boomBannerJob?.cancel()
+        _state.update { it.copy(rocketBoomBanner = message) }
+        boomBannerJob = scope.launch {
+            delay(BOOM_BANNER_DURATION_MS)
+            _state.update { current ->
+                if (current.rocketBoomBanner == message) current.copy(rocketBoomBanner = null) else current
+            }
+        }
+    }
+
     fun clear() {
+        stopAutoTapLoop()
         stopCountdown()
         stopTickLoop()
         noticeJob?.cancel()
+        boomBannerJob?.cancel()
     }
 
     companion object {
         private const val TICK_INTERVAL_MS = 50L
-        private const val LIKE_INSTANT_STEP = 0.0030f
-        private const val TAP_VELOCITY_IMPULSE = 0.0055f
-        private const val MAX_TAP_SPEED = 0.145f
+        private const val LIKE_INSTANT_STEP = 0.0022f
+        private const val TAP_VELOCITY_IMPULSE = 0.0046f
+        private const val MAX_TAP_SPEED = 0.135f
         private const val BOOST_BASE_SPEED_PER_SEC = 0.032f
         private const val IDLE_SPEED_THRESHOLD = 0.002f
-        private const val TAP_COAST_HOLD_MS = 220L
-        private const val TAP_STOP_TIMEOUT_MS = 1000L
-        private const val TAP_DECAY_RATE = 3.8f
-        private const val ROCKET_FLIGHT_SECONDS = 0.75f
+        private const val TAP_COAST_HOLD_MS = 280L
+        private const val TAP_STOP_TIMEOUT_MS = 1400L
+        private const val TAP_DECAY_RATE = 2.6f
+        private const val JOG_COOLDOWN_SECONDS = 1.8f
+        private const val AUTO_TAP_INTERVAL_MS = 190L
+        private const val ROCKET_FLIGHT_SECONDS = 0.85f
+        private const val ROCKET_MIN_TARGETS = 3
+        private const val ROCKET_MAX_TARGETS = 5
+        private const val EXPLOSION_DURATION_SECONDS = 1.15f
+        private const val BOOM_BANNER_DURATION_MS = 2800L
         private const val LEADERBOARD_UPDATE_INTERVAL_MS = 750L
         private const val NOTICE_DURATION_MS = 3200L
     }

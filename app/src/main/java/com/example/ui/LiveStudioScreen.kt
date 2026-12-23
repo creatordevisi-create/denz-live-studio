@@ -218,6 +218,8 @@ fun LiveStudioScreen(
     onSimulateRaceRocket: () -> Unit = {},
     onToggleRaceTestPanel: () -> Unit = {},
     onToggleRaceLeaderboardTicker: () -> Unit = {},
+    onToggleRaceAutoTapTest: () -> Unit = {},
+    onToggleRaceSoundMute: () -> Unit = {},
     onSimulateRaceFinish: () -> Unit = {},
     onToggleCleanScreenMode: () -> Unit = {}
 ) {
@@ -424,6 +426,8 @@ fun LiveStudioScreen(
                                 onHideGame = onToggleRaceGame,
                                 onToggleTestPanel = onToggleRaceTestPanel,
                                 onToggleLeaderboardTicker = onToggleRaceLeaderboardTicker,
+                                onToggleAutoTapTest = onToggleRaceAutoTapTest,
+                                onToggleSoundMute = onToggleRaceSoundMute,
                                 onSimulateFollowOnly = onSimulateRaceFollowOnly,
                                 onSimulateRunnerJoin = onSimulateRaceRunnerJoin,
                                 onSimulateTapLike = onSimulateRaceTapLike,

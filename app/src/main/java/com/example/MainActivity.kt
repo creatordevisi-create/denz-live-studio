@@ -238,6 +238,8 @@ class MainActivity : ComponentActivity() {
                     onSimulateRaceRocket = studioViewModel::simulateRaceRocket,
                     onToggleRaceTestPanel = studioViewModel::toggleRaceTestPanel,
                     onToggleRaceLeaderboardTicker = studioViewModel::toggleRaceLeaderboardTicker,
+                    onToggleRaceAutoTapTest = studioViewModel::toggleRaceAutoTapTest,
+                    onToggleRaceSoundMute = studioViewModel::toggleRaceSoundMute,
                     onSimulateRaceFinish = studioViewModel::simulateRaceFinish,
                     onToggleCleanScreenMode = studioViewModel::toggleCleanScreenMode
                 )

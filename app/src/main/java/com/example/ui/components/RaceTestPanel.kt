@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ui.theme.ConnectedGreen
 import com.example.ui.theme.GiftAmber
 import com.example.ui.theme.GiftGold
 import com.example.ui.theme.LiveRed
@@ -54,6 +56,8 @@ fun RaceTestPanel(
     entryGiftName: String,
     boost1GiftName: String,
     boost2GiftName: String,
+    isAutoTapEnabled: Boolean = false,
+    onToggleAutoTap: () -> Unit = {},
     onSimulateFollowOnly: () -> Unit,
     onSimulateFollowAndEntry: () -> Unit,
     onSimulateTapLike: () -> Unit,
@@ -139,6 +143,41 @@ fun RaceTestPanel(
                     testTag = "sim_race_tap_like",
                     onClick = onSimulateTapLike
                 )
+                OutlinedButton(
+                    onClick = onToggleAutoTap,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (isAutoTapEnabled) {
+                            ConnectedGreen.copy(alpha = 0.28f)
+                        } else {
+                            Color.White.copy(alpha = 0.06f)
+                        },
+                        contentColor = if (isAutoTapEnabled) ConnectedGreen else Color.White
+                    ),
+                    border = BorderStroke(
+                        width = if (isAutoTapEnabled) 1.6.dp else 1.dp,
+                        color = if (isAutoTapEnabled) ConnectedGreen else Color.White.copy(alpha = 0.35f)
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("sim_race_auto_tap_toggle")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoMode,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = stringResource(
+                            if (isAutoTapEnabled) R.string.race_test_auto_tap_on else R.string.race_test_auto_tap_off
+                        ),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isAutoTapEnabled) ConnectedGreen else Color.White
+                    )
+                }
                 RaceTestActionButton(
                     label = "Boost $boost1GiftName",
                     icon = Icons.Rounded.LocalFlorist,
