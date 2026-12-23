@@ -237,6 +237,7 @@ class MainActivity : ComponentActivity() {
                     onSimulateRaceBoost2 = studioViewModel::simulateRaceBoost2,
                     onSimulateRaceRocket = studioViewModel::simulateRaceRocket,
                     onToggleRaceTestPanel = studioViewModel::toggleRaceTestPanel,
+                    onToggleRaceLeaderboardTicker = studioViewModel::toggleRaceLeaderboardTicker,
                     onSimulateRaceFinish = studioViewModel::simulateRaceFinish,
                     onToggleCleanScreenMode = studioViewModel::toggleCleanScreenMode
                 )

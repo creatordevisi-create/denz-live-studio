@@ -4,6 +4,7 @@ import java.util.UUID
 
 enum class RaceStatus {
     LOBBY,
+    COUNTDOWN,
     RUNNING,
     FINISHED
 }
@@ -18,7 +19,21 @@ data class RaceGameSettings(
     val boost2SpeedMultiplier: Float = 3.2f,
     val rocketGiftName: String = "Rocket",
     val rocketStunDurationSeconds: Int = 3,
-    val raceDurationMinutes: Int = 5
+    val raceDurationMinutes: Int = 5,
+    val maxParticipantsPerRound: Int = 0, // 0 = Tak Terbatas
+    val showLeaderboardTicker: Boolean = true
+)
+
+data class TrailingDotSample(
+    val progress: Float,
+    val colorHex: Long
+)
+
+data class RaceLeaderboardEntry(
+    val rank: Int,
+    val userKey: String,
+    val username: String,
+    val meters: Int
 )
 
 data class RaceParticipant(
@@ -32,12 +47,17 @@ data class RaceParticipant(
     val boostMultiplier: Float = 1f,
     val stunRemainingSeconds: Float = 0f,
     val totalLikes: Int = 0,
+    val currentSpeed: Float = 0f,
+    val lastTapTimeMs: Long = 0L,
+    val tapIntensity: Float = 0f,
+    val runPhase: Float = 0f,
     val finishOrder: Int? = null,
     val finishTimeMs: Long? = null
 ) {
     val isBoosted: Boolean get() = boostRemainingSeconds > 0.05f
     val isStunned: Boolean get() = stunRemainingSeconds > 0.05f
     val isFinished: Boolean get() = finishOrder != null || progress >= 1f
+    val isMoving: Boolean get() = !isStunned && !isFinished && (currentSpeed > 0.002f || isBoosted)
 }
 
 data class ActiveRocketProjectile(
@@ -55,16 +75,26 @@ data class RaceGameUiState(
     val isSettingsSheetOpen: Boolean = false,
     val isTestPanelOpen: Boolean = false,
     val status: RaceStatus = RaceStatus.LOBBY,
+    val countdownLabel: String? = null,
     val settings: RaceGameSettings = RaceGameSettings(),
     val remainingSeconds: Int = 300,
     val roundNumber: Int = 1,
     val followedUsers: Set<String> = emptySet(),
     val participants: List<RaceParticipant> = emptyList(),
+    val top10Participants: List<RaceParticipant> = emptyList(),
+    val trailingDotSamples: List<TrailingDotSample> = emptyList(),
+    val trailingRunnerCount: Int = 0,
+    val leaderboardSnapshot: List<RaceLeaderboardEntry> = emptyList(),
     val waitingQueue: List<RaceParticipant> = emptyList(),
     val results: List<RaceParticipant> = emptyList(),
     val activeRockets: List<ActiveRocketProjectile> = emptyList(),
     val noticeMessage: String? = null
 )
+
+const val RACE_TOP_RENDER_LIMIT: Int = 10
+const val RACE_MAX_TRAILING_DOTS: Int = 80
+const val RACE_TRACK_METERS: Int = 500
+val raceMaxParticipantOptions: List<Int> = listOf(10, 20, 50, 100, 0)
 
 fun normalizeRaceUserKey(username: String): String =
     username.trim().removePrefix("@").lowercase()

@@ -156,4 +156,23 @@
     <string name="cd_disable_clean_screen">Tampilkan Kembali Semua Kontrol</string>
     <string name="msg_clean_screen_on">Mode Bersih aktif — ketuk ikon mata di pojok untuk menampilkan kontrol</string>
     <string name="label_studio_controls_panel">Kontrol Siaran Utama</string>
+    <string name="race_status_countdown">HITUNG MUNDUR</string>
+    <string name="race_countdown_go">MULAI!</string>
+    <string name="race_lobby_scroll_hint">%1$d Peserta • Geser atas/bawah untuk melihat semua</string>
+    <string name="race_running_pack_hint">%1$d Pelari • Tap-tap layar untuk berlari!</string>
+    <string name="race_participants_quota_label">PESERTA: %1$d/%2$d</string>
+    <string name="race_top10_showing_hint">Top %1$d tampil di lintasan dari %2$d peserta</string>
+    <string name="race_trailing_dots_hint">+%1$d di belakang Top 10</string>
+    <string name="race_queue_more_count">+%1$d lagi</string>
+    <string name="race_slot_max_runners_title">Maksimal Peserta per Ronde (Kloter)</string>
+    <string name="race_max_runners_unlimited">Tak Terbatas</string>
+    <string name="race_max_runners_helper">Jika kuota penuh, peserta baru otomatis masuk Antrean untuk ronde berikutnya.</string>
+    <string name="race_winner_show_all">Lihat Semua (%1$d)</string>
+    <string name="race_winner_show_top20">Tampilkan Top 20</string>
+    <string name="race_ticker_title">KLASEMEN LIVE</string>
+    <string name="race_ticker_row">#%1$d @%2$s • %3$dm</string>
+    <string name="cd_toggle_leaderboard_ticker">Tampilkan atau sembunyikan Klasemen Live</string>
+    <string name="race_slot_ticker_title">Klasemen Live Berjalan</string>
+    <string name="race_label_show_ticker">Tampilkan Klasemen Live</string>
+    <string name="race_label_show_ticker_desc">Teks urutan peserta bergulir otomatis di samping lintasan (tanpa avatar agar ringan)</string>
 </resources>

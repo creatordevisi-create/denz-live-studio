@@ -16,12 +16,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
@@ -32,13 +36,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.game.RaceParticipant
 import com.example.ui.theme.ConnectedGreen
@@ -71,10 +83,17 @@ fun RaceWinnerOverlay(
     onReset: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showAllResults by rememberSaveable(roundNumber) { mutableStateOf(false) }
     val first = results.getOrNull(0)
     val second = results.getOrNull(1)
     val third = results.getOrNull(2)
-    val others = if (results.size > 3) results.drop(3) else emptyList()
+    val allOthers = remember(results) {
+        if (results.size > 3) results.drop(3) else emptyList()
+    }
+    val hasMoreThan20 = results.size > 20
+    val visibleOthers = remember(allOthers, showAllResults) {
+        if (showAllResults) allOthers else allOthers.take(17) // #4..#20
+    }
 
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -143,17 +162,20 @@ fun RaceWinnerOverlay(
                 )
             }
 
-            // Peringkat 4 dan seterusnya (Tulisan kecil rapi berurutan ke bawah)
-            if (others.isNotEmpty()) {
+            // Peringkat 4..20 (ringan dengan LazyColumn; bisa diperluas untuk melihat semua peserta)
+            if (visibleOthers.isNotEmpty()) {
                 HorizontalDivider(color = StudioOutline)
-                Column(
+                LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 120.dp)
-                        .verticalScroll(rememberScrollState()),
+                        .heightIn(max = 128.dp)
+                        .testTag("race_winner_list"),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    others.forEachIndexed { index, runner ->
+                    itemsIndexed(
+                        items = visibleOthers,
+                        key = { _, runner -> runner.userKey }
+                    ) { index, runner ->
                         val rankNumber = index + 4
                         Row(
                             modifier = Modifier
@@ -178,7 +200,7 @@ fun RaceWinnerOverlay(
                                     color = TextSecondary
                                 )
                                 Text(
-                                    text = runner.username,
+                                    text = "@${runner.username.removePrefix("@")}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextPrimary,
                                     maxLines = 1,
@@ -192,6 +214,33 @@ fun RaceWinnerOverlay(
                                 fontSize = 10.sp
                             )
                         }
+                    }
+                }
+
+                if (hasMoreThan20) {
+                    TextButton(
+                        onClick = { showAllResults = !showAllResults },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("race_winner_toggle_all_button")
+                    ) {
+                        Icon(
+                            imageVector = if (showAllResults) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = TikTokCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (showAllResults) {
+                                stringResource(R.string.race_winner_show_top20)
+                            } else {
+                                stringResource(R.string.race_winner_show_all, results.size)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = TikTokCyan
+                        )
                     }
                 }
             }
@@ -289,30 +338,35 @@ private fun PodiumCard(
             )
 
             if (participant != null) {
-                if (participant.avatarUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = participant.avatarUrl,
-                        contentDescription = stringResource(R.string.cd_user_avatar),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(if (isChampion) 46.dp else 36.dp)
-                            .clip(CircleShape)
-                            .border(2.dp, accent, CircleShape)
+                val context = LocalContext.current
+                val avatarSize = if (isChampion) 46.dp else 36.dp
+                Box(
+                    modifier = Modifier
+                        .size(avatarSize)
+                        .clip(CircleShape)
+                        .background(Color(participant.colorHex))
+                        .border(2.dp, accent, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = participant.username.removePrefix("@").take(1).uppercase().ifBlank { "?" },
+                        fontSize = if (isChampion) 20.sp else 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = StudioCharcoal
                     )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(if (isChampion) 46.dp else 36.dp)
-                            .clip(CircleShape)
-                            .background(Color(participant.colorHex))
-                            .border(2.dp, accent, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = participant.username.take(1).uppercase(),
-                            fontSize = if (isChampion) 20.sp else 16.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = StudioCharcoal
+                    if (participant.avatarUrl.isNotBlank()) {
+                        val request = remember(participant.avatarUrl, context) {
+                            ImageRequest.Builder(context)
+                                .data(participant.avatarUrl)
+                                .size(96)
+                                .crossfade(false)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = request,
+                            contentDescription = stringResource(R.string.cd_user_avatar),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.matchParentSize()
                         )
                     }
                 }

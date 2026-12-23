@@ -20,6 +20,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Timer
@@ -35,6 +37,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -53,6 +57,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.game.RaceGameSettings
+import com.example.game.raceMaxParticipantOptions
 import com.example.ui.theme.ConnectedGreen
 import com.example.ui.theme.GiftAmber
 import com.example.ui.theme.GiftGold
@@ -90,6 +95,8 @@ fun RaceGameSettingsSheet(
     var rocketGift by rememberSaveable(settings) { mutableStateOf(settings.rocketGiftName) }
     var rocketStun by rememberSaveable(settings) { mutableStateOf(settings.rocketStunDurationSeconds.toString()) }
     var raceMinutes by rememberSaveable(settings) { mutableStateOf(settings.raceDurationMinutes.toString()) }
+    var maxPerRound by rememberSaveable(settings) { mutableStateOf(settings.maxParticipantsPerRound) }
+    var showLeaderboardTicker by rememberSaveable(settings) { mutableStateOf(settings.showLeaderboardTicker) }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = TikTokCyan,
@@ -286,6 +293,94 @@ fun RaceGameSettingsSheet(
                 )
             }
 
+            // Batas Maksimal Peserta per Ronde (Opsional Kloter)
+            SlotSectionCard(
+                icon = Icons.Rounded.Groups,
+                title = stringResource(R.string.race_slot_max_runners_title),
+                accent = ConnectedGreen
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    raceMaxParticipantOptions.forEach { option ->
+                        val isSelected = maxPerRound == option
+                        val label = if (option == 0) {
+                            stringResource(R.string.race_max_runners_unlimited)
+                        } else {
+                            option.toString()
+                        }
+                        OutlinedButton(
+                            onClick = { maxPerRound = option },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                width = if (isSelected) 1.6.dp else 1.dp,
+                                color = if (isSelected) ConnectedGreen else StudioOutline
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (isSelected) {
+                                    ConnectedGreen.copy(alpha = 0.22f)
+                                } else {
+                                    Color.Transparent
+                                },
+                                contentColor = if (isSelected) ConnectedGreen else TextPrimary
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("race_max_runners_option_$option")
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.race_max_runners_helper),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+            }
+
+            // Opsi Klasemen Live Berjalan (Ticker)
+            SlotSectionCard(
+                icon = Icons.Rounded.Leaderboard,
+                title = stringResource(R.string.race_slot_ticker_title),
+                accent = GiftGold
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = stringResource(R.string.race_label_show_ticker),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = stringResource(R.string.race_label_show_ticker_desc),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = showLeaderboardTicker,
+                        onCheckedChange = { showLeaderboardTicker = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = StudioCharcoal,
+                            checkedTrackColor = GiftGold
+                        ),
+                        modifier = Modifier.testTag("race_switch_show_ticker")
+                    )
+                }
+            }
+
             // Simpan Pengaturan
             Button(
                 onClick = {
@@ -300,7 +395,9 @@ fun RaceGameSettingsSheet(
                             boost2SpeedMultiplier = boost2Multiplier.toFloatOrNull() ?: 3.2f,
                             rocketGiftName = rocketGift,
                             rocketStunDurationSeconds = rocketStun.toIntOrNull() ?: 3,
-                            raceDurationMinutes = raceMinutes.toIntOrNull() ?: 5
+                            raceDurationMinutes = raceMinutes.toIntOrNull() ?: 5,
+                            maxParticipantsPerRound = maxPerRound,
+                            showLeaderboardTicker = showLeaderboardTicker
                         )
                     )
                 },

@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 class RaceGameController(
     private val scope: CoroutineScope
@@ -17,8 +18,10 @@ class RaceGameController(
     val state: StateFlow<RaceGameUiState> = _state.asStateFlow()
 
     private var tickJob: Job? = null
+    private var countdownJob: Job? = null
     private var noticeJob: Job? = null
     private var raceStartElapsedMs: Long = 0L
+    private var lastLeaderboardUpdateMs: Long = 0L
     private var nextFinishOrder: Int = 1
     private var simRunnerIndex: Int = 0
 
@@ -36,6 +39,26 @@ class RaceGameController(
         _state.update { it.copy(isSettingsSheetOpen = false) }
     }
 
+    fun toggleLeaderboardTicker() {
+        var isNowShown = true
+        _state.update { current ->
+            isNowShown = !current.settings.showLeaderboardTicker
+            val updatedSettings = current.settings.copy(showLeaderboardTicker = isNowShown)
+            val snapshot = if (isNowShown && current.participants.isNotEmpty()) {
+                buildLeaderboardSnapshot(current.participants, current.status)
+            } else {
+                current.leaderboardSnapshot
+            }
+            current.copy(
+                settings = updatedSettings,
+                leaderboardSnapshot = snapshot
+            )
+        }
+        showNotice(
+            if (isNowShown) "Klasemen Live ditampilkan" else "Klasemen Live disembunyikan"
+        )
+    }
+
     fun saveSettings(rawSettings: RaceGameSettings) {
         val sanitized = rawSettings.copy(
             entryGiftName = rawSettings.entryGiftName.trim().ifBlank { "Love Oren" },
@@ -47,7 +70,12 @@ class RaceGameController(
             boost2SpeedMultiplier = rawSettings.boost2SpeedMultiplier.coerceIn(1.1f, 10.0f),
             rocketGiftName = rawSettings.rocketGiftName.trim().ifBlank { "Rocket" },
             rocketStunDurationSeconds = rawSettings.rocketStunDurationSeconds.coerceIn(1, 15),
-            raceDurationMinutes = rawSettings.raceDurationMinutes.coerceIn(1, 30)
+            raceDurationMinutes = rawSettings.raceDurationMinutes.coerceIn(1, 30),
+            maxParticipantsPerRound = if (rawSettings.maxParticipantsPerRound <= 0) {
+                0
+            } else {
+                rawSettings.maxParticipantsPerRound.coerceIn(1, 10_000)
+            }
         )
         _state.update { current ->
             val updatedRemaining = if (current.status == RaceStatus.LOBBY) {
@@ -55,9 +83,15 @@ class RaceGameController(
             } else {
                 current.remainingSeconds
             }
+            val nextLeaderboard = if (sanitized.showLeaderboardTicker && current.participants.isNotEmpty()) {
+                buildLeaderboardSnapshot(current.participants, current.status)
+            } else {
+                current.leaderboardSnapshot
+            }
             current.copy(
                 settings = sanitized,
                 remainingSeconds = updatedRemaining,
+                leaderboardSnapshot = nextLeaderboard,
                 isSettingsSheetOpen = false
             )
         }
@@ -66,11 +100,26 @@ class RaceGameController(
 
     fun startRace() {
         val current = _state.value
-        if (current.status == RaceStatus.RUNNING) return
+        if (current.status == RaceStatus.RUNNING || current.status == RaceStatus.COUNTDOWN) return
 
-        val runnersToStart = when {
-            current.participants.isNotEmpty() -> current.participants
-            current.waitingQueue.isNotEmpty() -> current.waitingQueue
+        val quota = current.settings.maxParticipantsPerRound
+        val usedQueueDirectly = current.participants.isEmpty() && current.waitingQueue.isNotEmpty()
+        val runnersToStart: List<RaceParticipant>
+        val remainingQueue: List<RaceParticipant>
+        when {
+            current.participants.isNotEmpty() -> {
+                runnersToStart = current.participants
+                remainingQueue = current.waitingQueue
+            }
+            current.waitingQueue.isNotEmpty() -> {
+                if (quota > 0 && current.waitingQueue.size > quota) {
+                    runnersToStart = current.waitingQueue.take(quota)
+                    remainingQueue = current.waitingQueue.drop(quota)
+                } else {
+                    runnersToStart = current.waitingQueue
+                    remainingQueue = emptyList()
+                }
+            }
             else -> {
                 showNotice(
                     "Belum ada peserta! Follow + kirim \"${current.settings.entryGiftName}\" untuk ikut"
@@ -79,7 +128,9 @@ class RaceGameController(
             }
         }
 
-        val usedQueueDirectly = current.participants.isEmpty() && current.waitingQueue.isNotEmpty()
+        stopTickLoop()
+        stopCountdown()
+
         val preparedRunners = runnersToStart.mapIndexed { idx, p ->
             p.copy(
                 laneIndex = idx,
@@ -88,37 +139,70 @@ class RaceGameController(
                 boostMultiplier = 1f,
                 stunRemainingSeconds = 0f,
                 totalLikes = 0,
+                currentSpeed = 0f,
+                lastTapTimeMs = 0L,
+                tapIntensity = 0f,
+                runPhase = (idx % RACE_TOP_RENDER_LIMIT) * 0.6f,
                 finishOrder = null,
                 finishTimeMs = null
             )
         }
 
         val totalSeconds = current.settings.raceDurationMinutes * 60
-        raceStartElapsedMs = System.currentTimeMillis()
         nextFinishOrder = 1
+        lastLeaderboardUpdateMs = System.currentTimeMillis()
+        val snapshot = computeRenderSnapshot(preparedRunners, RaceStatus.COUNTDOWN)
+        val leaderboard = buildLeaderboardSnapshot(preparedRunners, RaceStatus.COUNTDOWN)
 
         _state.update { state ->
             state.copy(
                 isGameModeVisible = true,
-                status = RaceStatus.RUNNING,
+                status = RaceStatus.COUNTDOWN,
+                countdownLabel = "3",
                 participants = preparedRunners,
-                waitingQueue = if (usedQueueDirectly) emptyList() else state.waitingQueue,
+                top10Participants = snapshot.top10,
+                trailingDotSamples = snapshot.trailingDots,
+                trailingRunnerCount = snapshot.trailingCount,
+                leaderboardSnapshot = leaderboard,
+                waitingQueue = if (usedQueueDirectly) remainingQueue else state.waitingQueue,
                 results = emptyList(),
                 activeRockets = emptyList(),
                 remainingSeconds = totalSeconds
             )
         }
 
-        showNotice("Lomba Ronde #${_state.value.roundNumber} DIMULAI!")
-        startTickLoop()
+        countdownJob = scope.launch {
+            val steps = listOf("3" to 1000L, "2" to 1000L, "1" to 1000L, "MULAI!" to 850L)
+            for ((label, durationMs) in steps) {
+                _state.update { it.copy(countdownLabel = label) }
+                delay(durationMs)
+            }
+            if (_state.value.status != RaceStatus.COUNTDOWN) return@launch
+            raceStartElapsedMs = System.currentTimeMillis()
+            _state.update { state ->
+                state.copy(
+                    status = RaceStatus.RUNNING,
+                    countdownLabel = null,
+                    remainingSeconds = state.settings.raceDurationMinutes * 60
+                )
+            }
+            showNotice("Lomba Ronde #${_state.value.roundNumber} DIMULAI! Tap-tap layar untuk lari!")
+            startTickLoop()
+        }
     }
 
     fun resetRace() {
+        stopCountdown()
         stopTickLoop()
         _state.update { current ->
             current.copy(
                 status = RaceStatus.LOBBY,
+                countdownLabel = null,
                 participants = emptyList(),
+                top10Participants = emptyList(),
+                trailingDotSamples = emptyList(),
+                trailingRunnerCount = 0,
+                leaderboardSnapshot = emptyList(),
                 waitingQueue = emptyList(),
                 results = emptyList(),
                 activeRockets = emptyList(),
@@ -129,9 +213,22 @@ class RaceGameController(
     }
 
     fun startNewRound() {
+        stopCountdown()
         stopTickLoop()
         val current = _state.value
-        val promoted = current.waitingQueue.mapIndexed { idx, p ->
+        val quota = current.settings.maxParticipantsPerRound
+        val toPromote = if (quota > 0 && current.waitingQueue.size > quota) {
+            current.waitingQueue.take(quota)
+        } else {
+            current.waitingQueue
+        }
+        val remainingQueue = if (quota > 0 && current.waitingQueue.size > quota) {
+            current.waitingQueue.drop(quota)
+        } else {
+            emptyList()
+        }
+
+        val promoted = toPromote.mapIndexed { idx, p ->
             p.copy(
                 laneIndex = idx,
                 progress = 0f,
@@ -139,26 +236,41 @@ class RaceGameController(
                 boostMultiplier = 1f,
                 stunRemainingSeconds = 0f,
                 totalLikes = 0,
+                currentSpeed = 0f,
+                lastTapTimeMs = 0L,
+                tapIntensity = 0f,
+                runPhase = (idx % RACE_TOP_RENDER_LIMIT) * 0.6f,
                 finishOrder = null,
                 finishTimeMs = null
             )
         }
+        val snapshot = computeRenderSnapshot(promoted, RaceStatus.LOBBY)
+        val leaderboard = buildLeaderboardSnapshot(promoted, RaceStatus.LOBBY)
         val nextRound = current.roundNumber + 1
+        lastLeaderboardUpdateMs = System.currentTimeMillis()
         _state.update { state ->
             state.copy(
                 status = RaceStatus.LOBBY,
+                countdownLabel = null,
                 roundNumber = nextRound,
                 participants = promoted,
-                waitingQueue = emptyList(),
+                top10Participants = snapshot.top10,
+                trailingDotSamples = snapshot.trailingDots,
+                trailingRunnerCount = snapshot.trailingCount,
+                leaderboardSnapshot = leaderboard,
+                waitingQueue = remainingQueue,
                 results = emptyList(),
                 activeRockets = emptyList(),
                 remainingSeconds = state.settings.raceDurationMinutes * 60
             )
         }
-        val msg = if (promoted.isNotEmpty()) {
-            "Ronde #$nextRound siap! ${promoted.size} peserta antrean masuk lintasan"
-        } else {
-            "Ronde #$nextRound siap! Follow + kirim \"${current.settings.entryGiftName}\""
+        val msg = when {
+            promoted.isNotEmpty() && remainingQueue.isNotEmpty() ->
+                "Ronde #$nextRound siap! ${promoted.size} turun, ${remainingQueue.size} masih di antrean"
+            promoted.isNotEmpty() ->
+                "Ronde #$nextRound siap! ${promoted.size} peserta antrean masuk lintasan"
+            else ->
+                "Ronde #$nextRound siap! Follow + kirim \"${current.settings.entryGiftName}\""
         }
         showNotice(msg)
     }
@@ -184,46 +296,61 @@ class RaceGameController(
 
     fun onLike(username: String, count: Int) {
         val current = _state.value
+        // Selama LOBBY, COUNTDOWN, atau FINISHED, tap-tap tidak menggerakkan karakter
         if (current.status != RaceStatus.RUNNING) return
         val key = normalizeRaceUserKey(username)
         val safeCount = count.coerceIn(1, 50)
-        val targetExists = current.participants.any { it.userKey == key && !it.isFinished }
-        if (!targetExists) return
+        val targetIndex = current.participants.indexOfFirst { it.userKey == key && !it.isFinished }
+        if (targetIndex < 0) return
 
-        val nowElapsed = System.currentTimeMillis() - raceStartElapsedMs
-        val deltaAdvance = safeCount * LIKE_STEP_PROGRESS
+        val nowMs = System.currentTimeMillis()
+        val nowElapsed = nowMs - raceStartElapsedMs
+        val instantStep = safeCount * LIKE_INSTANT_STEP
+        val speedImpulse = safeCount * TAP_VELOCITY_IMPULSE
 
         var shouldFinish = false
         _state.update { state ->
-            val updated = state.participants.map { runner ->
-                if (runner.userKey != key || runner.isFinished) {
-                    runner
+            val idx = state.participants.indexOfFirst { it.userKey == key && !it.isFinished }
+            if (idx < 0) return@update state
+            val runner = state.participants[idx]
+            val updatedRunner = if (runner.isStunned) {
+                runner.copy(totalLikes = runner.totalLikes + safeCount)
+            } else {
+                val effectiveBoost = if (runner.isBoosted) runner.boostMultiplier else 1f
+                val nextSpeed = (runner.currentSpeed + speedImpulse * effectiveBoost)
+                    .coerceAtMost(MAX_TAP_SPEED * effectiveBoost)
+                val nextIntensity = (nextSpeed / MAX_TAP_SPEED).coerceIn(0f, 1.8f)
+                val nextProgress = (runner.progress + instantStep * effectiveBoost).coerceAtMost(1f)
+                if (nextProgress >= 1f && runner.finishOrder == null) {
+                    shouldFinish = true
+                    runner.copy(
+                        progress = 1f,
+                        totalLikes = runner.totalLikes + safeCount,
+                        currentSpeed = 0f,
+                        lastTapTimeMs = nowMs,
+                        tapIntensity = 0f,
+                        finishOrder = nextFinishOrder++,
+                        finishTimeMs = nowElapsed
+                    )
                 } else {
-                    val effectiveStep = if (runner.isStunned) {
-                        deltaAdvance * 0.15f
-                    } else if (runner.isBoosted) {
-                        deltaAdvance * runner.boostMultiplier
-                    } else {
-                        deltaAdvance
-                    }
-                    val nextProgress = (runner.progress + effectiveStep).coerceAtMost(1f)
-                    if (nextProgress >= 1f && runner.finishOrder == null) {
-                        shouldFinish = true
-                        runner.copy(
-                            progress = 1f,
-                            totalLikes = runner.totalLikes + safeCount,
-                            finishOrder = nextFinishOrder++,
-                            finishTimeMs = nowElapsed
-                        )
-                    } else {
-                        runner.copy(
-                            progress = nextProgress,
-                            totalLikes = runner.totalLikes + safeCount
-                        )
-                    }
+                    runner.copy(
+                        progress = nextProgress,
+                        totalLikes = runner.totalLikes + safeCount,
+                        currentSpeed = nextSpeed,
+                        lastTapTimeMs = nowMs,
+                        tapIntensity = nextIntensity
+                    )
                 }
             }
-            state.copy(participants = updated)
+            val updated = state.participants.toMutableList()
+            updated[idx] = updatedRunner
+            val snapshot = computeRenderSnapshot(updated, state.status)
+            state.copy(
+                participants = updated,
+                top10Participants = snapshot.top10,
+                trailingDotSamples = snapshot.trailingDots,
+                trailingRunnerCount = snapshot.trailingCount
+            )
         }
 
         if (shouldFinish) {
@@ -284,12 +411,16 @@ class RaceGameController(
         val alreadyQueued = current.waitingQueue.any { it.userKey == key }
         if (alreadyInRace || alreadyQueued) return
 
+        val isRaceLocked = current.status == RaceStatus.RUNNING || current.status == RaceStatus.COUNTDOWN
+        val maxPerRound = current.settings.maxParticipantsPerRound
+        val isQuotaFull = maxPerRound > 0 && current.participants.size >= maxPerRound
+        val mustQueue = isRaceLocked || isQuotaFull
         val colorIndex = (current.participants.size + current.waitingQueue.size) % runnerPaletteColors.size
         val runner = RaceParticipant(
             userKey = key,
             username = cleanName,
             avatarUrl = avatarUrl,
-            laneIndex = if (current.status == RaceStatus.RUNNING) {
+            laneIndex = if (mustQueue) {
                 current.waitingQueue.size
             } else {
                 current.participants.size
@@ -297,14 +428,36 @@ class RaceGameController(
             colorHex = runnerPaletteColors[colorIndex]
         )
 
-        if (current.status == RaceStatus.RUNNING) {
+        if (mustQueue) {
             _state.update { state ->
                 state.copy(waitingQueue = state.waitingQueue + runner)
             }
-            showNotice("@$cleanName masuk Antrean ronde berikutnya!")
+            val queueMsg = if (isQuotaFull && !isRaceLocked) {
+                "@$cleanName masuk Antrean (kuota ronde $maxPerRound penuh)!"
+            } else {
+                "@$cleanName masuk Antrean ronde berikutnya!"
+            }
+            showNotice(queueMsg)
         } else {
+            val nowMs = System.currentTimeMillis()
             _state.update { state ->
-                state.copy(participants = state.participants + runner)
+                val updated = state.participants + runner
+                val snapshot = computeRenderSnapshot(updated, state.status)
+                val shouldRefreshTicker = updated.size <= 30 ||
+                    (nowMs - lastLeaderboardUpdateMs) >= LEADERBOARD_UPDATE_INTERVAL_MS
+                val nextLeaderboard = if (shouldRefreshTicker && state.settings.showLeaderboardTicker) {
+                    lastLeaderboardUpdateMs = nowMs
+                    buildLeaderboardSnapshot(updated, state.status)
+                } else {
+                    state.leaderboardSnapshot
+                }
+                state.copy(
+                    participants = updated,
+                    top10Participants = snapshot.top10,
+                    trailingDotSamples = snapshot.trailingDots,
+                    trailingRunnerCount = snapshot.trailingCount,
+                    leaderboardSnapshot = nextLeaderboard
+                )
             }
             showNotice("@$cleanName resmi masuk lintasan lomba!")
         }
@@ -317,25 +470,29 @@ class RaceGameController(
         durationSeconds: Int,
         multiplier: Float
     ) {
-        val found = _state.value.participants.any { it.userKey == userKey && !it.isFinished }
-        if (!found) return
+        val targetIndex = _state.value.participants.indexOfFirst { it.userKey == userKey && !it.isFinished }
+        if (targetIndex < 0) return
 
         _state.update { state ->
-            val updated = state.participants.map { runner ->
-                if (runner.userKey == userKey && !runner.isFinished) {
-                    runner.copy(
-                        boostRemainingSeconds = maxOf(
-                            runner.boostRemainingSeconds,
-                            durationSeconds.toFloat()
-                        ),
-                        boostMultiplier = maxOf(runner.boostMultiplier, multiplier),
-                        stunRemainingSeconds = 0f
-                    )
-                } else {
-                    runner
-                }
-            }
-            state.copy(participants = updated)
+            val idx = state.participants.indexOfFirst { it.userKey == userKey && !it.isFinished }
+            if (idx < 0) return@update state
+            val runner = state.participants[idx]
+            val updated = state.participants.toMutableList()
+            updated[idx] = runner.copy(
+                boostRemainingSeconds = maxOf(
+                    runner.boostRemainingSeconds,
+                    durationSeconds.toFloat()
+                ),
+                boostMultiplier = maxOf(runner.boostMultiplier, multiplier),
+                stunRemainingSeconds = 0f
+            )
+            val snapshot = computeRenderSnapshot(updated, state.status)
+            state.copy(
+                participants = updated,
+                top10Participants = snapshot.top10,
+                trailingDotSamples = snapshot.trailingDots,
+                trailingRunnerCount = snapshot.trailingCount
+            )
         }
         showNotice("@$username BOOST $giftLabel (${durationSeconds}d • x$multiplier)!")
     }
@@ -393,57 +550,135 @@ class RaceGameController(
                 }
 
                 var someoneFinished = false
+                var anyParticipantChanged = false
                 val nowElapsed = nowMs - raceStartElapsedMs
 
                 val nextParticipants = current.participants.map { runner ->
-                    var boostLeft = (runner.boostRemainingSeconds - dtSec).coerceAtLeast(0f)
-                    var boostMult = if (boostLeft > 0.05f) runner.boostMultiplier else 1f
-                    var stunLeft = (runner.stunRemainingSeconds - dtSec).coerceAtLeast(0f)
-
-                    if (impactedTargets.contains(runner.userKey) && !runner.isFinished) {
-                        stunLeft = stunDurationSec
-                        boostLeft = 0f
-                        boostMult = 1f
-                    }
+                    val hitByRocket = impactedTargets.contains(runner.userKey) && !runner.isFinished
+                    val hadBoost = runner.boostRemainingSeconds > 0.05f
+                    val hadStun = runner.stunRemainingSeconds > 0.05f
 
                     if (runner.isFinished) {
-                        runner.copy(
-                            boostRemainingSeconds = 0f,
-                            boostMultiplier = 1f,
-                            stunRemainingSeconds = 0f
-                        )
-                    } else {
-                        val speedFactor = if (stunLeft > 0.05f) 0f else boostMult
-                        val nextProgress = (runner.progress + BASE_SPEED_PER_SEC * speedFactor * dtSec)
-                            .coerceAtMost(1f)
-
-                        if (nextProgress >= 1f) {
-                            someoneFinished = true
+                        if (hadBoost || hadStun || runner.currentSpeed > 0f || runner.tapIntensity > 0f) {
+                            anyParticipantChanged = true
                             runner.copy(
-                                progress = 1f,
+                                boostRemainingSeconds = 0f,
+                                boostMultiplier = 1f,
+                                stunRemainingSeconds = 0f,
+                                currentSpeed = 0f,
+                                tapIntensity = 0f
+                            )
+                        } else {
+                            runner
+                        }
+                    } else if (!hitByRocket && !hadBoost && !hadStun && runner.currentSpeed <= 0f) {
+                        // Fast-path: pelari diam tanpa boost/stun tidak perlu alokasi objek baru (hemat GC untuk 1.000+ peserta)
+                        runner
+                    } else {
+                        var boostLeft = (runner.boostRemainingSeconds - dtSec).coerceAtLeast(0f)
+                        var boostMult = if (boostLeft > 0.05f) runner.boostMultiplier else 1f
+                        var stunLeft = (runner.stunRemainingSeconds - dtSec).coerceAtLeast(0f)
+
+                        if (hitByRocket) {
+                            stunLeft = stunDurationSec
+                            boostLeft = 0f
+                            boostMult = 1f
+                        }
+
+                        anyParticipantChanged = true
+                        if (stunLeft > 0.05f) {
+                            runner.copy(
                                 boostRemainingSeconds = boostLeft,
                                 boostMultiplier = boostMult,
                                 stunRemainingSeconds = stunLeft,
-                                finishOrder = nextFinishOrder++,
-                                finishTimeMs = nowElapsed
+                                currentSpeed = 0f,
+                                tapIntensity = 0f,
+                                runPhase = runner.runPhase + dtSec * 6f
                             )
                         } else {
-                            runner.copy(
-                                progress = nextProgress,
-                                boostRemainingSeconds = boostLeft,
-                                boostMultiplier = boostMult,
-                                stunRemainingSeconds = stunLeft
-                            )
+                            // Kecepatan dasar = 0! Karakter hanya melaju dari momentum tap-tap layar atau durasi boost gift.
+                            val sinceTapMs = if (runner.lastTapTimeMs > 0L) nowMs - runner.lastTapTimeMs else Long.MAX_VALUE
+                            val decayedTapSpeed = when {
+                                sinceTapMs >= TAP_STOP_TIMEOUT_MS -> 0f
+                                sinceTapMs > TAP_COAST_HOLD_MS -> {
+                                    (runner.currentSpeed * (1f - dtSec * TAP_DECAY_RATE)).coerceAtLeast(0f)
+                                        .let { if (it < IDLE_SPEED_THRESHOLD) 0f else it }
+                                }
+                                else -> runner.currentSpeed
+                            }
+                            val nextIntensity = (decayedTapSpeed / MAX_TAP_SPEED).coerceIn(0f, 1.8f)
+
+                            val isBoostingNow = boostLeft > 0.05f
+                            val effectiveSpeed = when {
+                                isBoostingNow -> maxOf(decayedTapSpeed, BOOST_BASE_SPEED_PER_SEC * boostMult)
+                                else -> decayedTapSpeed
+                            }
+
+                            val nextProgress = (runner.progress + effectiveSpeed * dtSec).coerceAtMost(1f)
+                            val phaseSpeedRad = when {
+                                effectiveSpeed <= IDLE_SPEED_THRESHOLD -> 0f
+                                isBoostingNow -> 24f + (boostMult * 3f)
+                                else -> 6f + (nextIntensity * 16f)
+                            }
+                            val nextPhase = runner.runPhase + (phaseSpeedRad * dtSec)
+
+                            if (nextProgress >= 1f) {
+                                someoneFinished = true
+                                runner.copy(
+                                    progress = 1f,
+                                    boostRemainingSeconds = boostLeft,
+                                    boostMultiplier = boostMult,
+                                    stunRemainingSeconds = stunLeft,
+                                    currentSpeed = 0f,
+                                    tapIntensity = 0f,
+                                    runPhase = nextPhase,
+                                    finishOrder = nextFinishOrder++,
+                                    finishTimeMs = nowElapsed
+                                )
+                            } else {
+                                runner.copy(
+                                    progress = nextProgress,
+                                    boostRemainingSeconds = boostLeft,
+                                    boostMultiplier = boostMult,
+                                    stunRemainingSeconds = stunLeft,
+                                    currentSpeed = decayedTapSpeed,
+                                    tapIntensity = nextIntensity,
+                                    runPhase = nextPhase
+                                )
+                            }
                         }
                     }
                 }
 
-                _state.update { state ->
-                    state.copy(
-                        participants = nextParticipants,
-                        activeRockets = nextRockets,
-                        remainingSeconds = remaining
-                    )
+                val rocketsChanged = current.activeRockets.isNotEmpty() || nextRockets.isNotEmpty()
+                val timeChanged = remaining != current.remainingSeconds
+                val shouldRefreshLeaderboard = current.settings.showLeaderboardTicker &&
+                    (nowMs - lastLeaderboardUpdateMs) >= LEADERBOARD_UPDATE_INTERVAL_MS &&
+                    (anyParticipantChanged || current.leaderboardSnapshot.size != nextParticipants.size)
+
+                if (anyParticipantChanged || rocketsChanged || timeChanged || shouldRefreshLeaderboard) {
+                    val snapshot = if (anyParticipantChanged) {
+                        computeRenderSnapshot(nextParticipants, current.status)
+                    } else {
+                        null
+                    }
+                    val nextLeaderboard = if (shouldRefreshLeaderboard) {
+                        lastLeaderboardUpdateMs = nowMs
+                        buildLeaderboardSnapshot(nextParticipants, current.status)
+                    } else {
+                        null
+                    }
+                    _state.update { state ->
+                        state.copy(
+                            participants = if (anyParticipantChanged) nextParticipants else state.participants,
+                            top10Participants = snapshot?.top10 ?: state.top10Participants,
+                            trailingDotSamples = snapshot?.trailingDots ?: state.trailingDotSamples,
+                            trailingRunnerCount = snapshot?.trailingCount ?: state.trailingRunnerCount,
+                            leaderboardSnapshot = nextLeaderboard ?: state.leaderboardSnapshot,
+                            activeRockets = nextRockets,
+                            remainingSeconds = remaining
+                        )
+                    }
                 }
 
                 if (someoneFinished || remaining <= 0) {
@@ -455,17 +690,27 @@ class RaceGameController(
     }
 
     private fun finishRace() {
+        stopCountdown()
         stopTickLoop()
         _state.update { current ->
-            val ranked = current.participants.sortedWith(
-                compareBy<RaceParticipant> { it.finishOrder ?: Int.MAX_VALUE }
-                    .thenBy { it.finishTimeMs ?: Long.MAX_VALUE }
-                    .thenByDescending { it.progress }
-                    .thenByDescending { it.totalLikes }
-            )
+            val ranked = current.participants.sortedWith(raceRankingComparator)
+            val snapshot = computeRenderSnapshot(ranked, RaceStatus.FINISHED)
+            val leaderboard = ranked.mapIndexed { idx, runner ->
+                RaceLeaderboardEntry(
+                    rank = idx + 1,
+                    userKey = runner.userKey,
+                    username = runner.username,
+                    meters = (runner.progress.coerceIn(0f, 1f) * RACE_TRACK_METERS).roundToInt()
+                )
+            }
             current.copy(
                 status = RaceStatus.FINISHED,
+                countdownLabel = null,
                 results = ranked,
+                top10Participants = snapshot.top10,
+                trailingDotSamples = snapshot.trailingDots,
+                trailingRunnerCount = snapshot.trailingCount,
+                leaderboardSnapshot = leaderboard,
                 activeRockets = emptyList(),
                 remainingSeconds = if (ranked.any { it.finishOrder != null }) {
                     current.remainingSeconds
@@ -478,6 +723,142 @@ class RaceGameController(
         showNotice(
             if (winner != null) "SELESAI! Juara 1: @$winner" else "Waktu habis! Lomba selesai"
         )
+    }
+
+    private fun buildLeaderboardSnapshot(
+        participants: List<RaceParticipant>,
+        status: RaceStatus
+    ): List<RaceLeaderboardEntry> {
+        if (participants.isEmpty()) return emptyList()
+        val ordered = if (status == RaceStatus.RUNNING || status == RaceStatus.FINISHED) {
+            participants.sortedWith(raceRankingComparator)
+        } else {
+            participants
+        }
+        return ordered.mapIndexed { idx, runner ->
+            RaceLeaderboardEntry(
+                rank = idx + 1,
+                userKey = runner.userKey,
+                username = runner.username,
+                meters = (runner.progress.coerceIn(0f, 1f) * RACE_TRACK_METERS).roundToInt()
+            )
+        }
+    }
+
+    /**
+     * Pisahkan logika dan render: ambil HANYA Top 10 secara O(N) tanpa sort penuh,
+     * dan sampel maksimal [RACE_MAX_TRAILING_DOTS] titik untuk peserta di luar Top 10.
+     */
+    private fun computeRenderSnapshot(
+        participants: List<RaceParticipant>,
+        status: RaceStatus
+    ): TrackRenderSnapshot {
+        val total = participants.size
+        if (total == 0) {
+            return TrackRenderSnapshot(emptyList(), emptyList(), 0)
+        }
+
+        if (status == RaceStatus.LOBBY || status == RaceStatus.COUNTDOWN) {
+            val top = if (total > RACE_TOP_RENDER_LIMIT) {
+                participants.take(RACE_TOP_RENDER_LIMIT)
+            } else {
+                participants
+            }
+            val trailingCount = (total - top.size).coerceAtLeast(0)
+            val dots = if (trailingCount > 0) {
+                sampleTrailingDots(participants, startIndex = top.size, maxSamples = RACE_MAX_TRAILING_DOTS)
+            } else {
+                emptyList()
+            }
+            return TrackRenderSnapshot(top, dots, trailingCount)
+        }
+
+        if (total <= RACE_TOP_RENDER_LIMIT) {
+            return TrackRenderSnapshot(
+                top10 = participants.sortedWith(raceRankingComparator),
+                trailingDots = emptyList(),
+                trailingCount = 0
+            )
+        }
+
+        // Seleksi O(N) untuk Top 10 menggunakan buffer kecil
+        val topBuffer = ArrayList<RaceParticipant>(RACE_TOP_RENDER_LIMIT + 1)
+        val topKeys = HashSet<String>(RACE_TOP_RENDER_LIMIT * 2)
+        for (runner in participants) {
+            var insertIdx = -1
+            for (i in 0 until topBuffer.size) {
+                if (raceRankingComparator.compare(runner, topBuffer[i]) < 0) {
+                    insertIdx = i
+                    break
+                }
+            }
+            if (insertIdx >= 0) {
+                topBuffer.add(insertIdx, runner)
+                if (topBuffer.size > RACE_TOP_RENDER_LIMIT) {
+                    topBuffer.removeAt(RACE_TOP_RENDER_LIMIT)
+                }
+            } else if (topBuffer.size < RACE_TOP_RENDER_LIMIT) {
+                topBuffer.add(runner)
+            }
+        }
+        for (r in topBuffer) topKeys.add(r.userKey)
+
+        val trailingCount = (total - topBuffer.size).coerceAtLeast(0)
+        val dots = ArrayList<TrailingDotSample>(minOf(trailingCount, RACE_MAX_TRAILING_DOTS))
+        if (trailingCount > 0) {
+            val stride = (trailingCount.toFloat() / RACE_MAX_TRAILING_DOTS).coerceAtLeast(1f)
+            var seenTrailing = 0
+            var nextSampleThreshold = 0f
+            for (runner in participants) {
+                if (topKeys.contains(runner.userKey)) continue
+                if (seenTrailing.toFloat() >= nextSampleThreshold && dots.size < RACE_MAX_TRAILING_DOTS) {
+                    dots.add(TrailingDotSample(progress = runner.progress, colorHex = runner.colorHex))
+                    nextSampleThreshold += stride
+                }
+                seenTrailing++
+            }
+        }
+
+        return TrackRenderSnapshot(
+            top10 = topBuffer,
+            trailingDots = dots,
+            trailingCount = trailingCount
+        )
+    }
+
+    private fun sampleTrailingDots(
+        participants: List<RaceParticipant>,
+        startIndex: Int,
+        maxSamples: Int
+    ): List<TrailingDotSample> {
+        val trailingCount = (participants.size - startIndex).coerceAtLeast(0)
+        if (trailingCount == 0) return emptyList()
+        val dots = ArrayList<TrailingDotSample>(minOf(trailingCount, maxSamples))
+        val stride = (trailingCount.toFloat() / maxSamples).coerceAtLeast(1f)
+        var offset = 0f
+        while (offset < trailingCount && dots.size < maxSamples) {
+            val p = participants[(startIndex + offset.toInt()).coerceAtMost(participants.lastIndex)]
+            dots.add(TrailingDotSample(progress = p.progress, colorHex = p.colorHex))
+            offset += stride
+        }
+        return dots
+    }
+
+    private data class TrackRenderSnapshot(
+        val top10: List<RaceParticipant>,
+        val trailingDots: List<TrailingDotSample>,
+        val trailingCount: Int
+    )
+
+    private val raceRankingComparator = compareBy<RaceParticipant> { it.finishOrder ?: Int.MAX_VALUE }
+        .thenBy { it.finishTimeMs ?: Long.MAX_VALUE }
+        .thenByDescending { it.progress }
+        .thenByDescending { it.totalLikes }
+        .thenBy { it.laneIndex }
+
+    private fun stopCountdown() {
+        countdownJob?.cancel()
+        countdownJob = null
     }
 
     private fun stopTickLoop() {
@@ -577,15 +958,23 @@ class RaceGameController(
     }
 
     fun clear() {
+        stopCountdown()
         stopTickLoop()
         noticeJob?.cancel()
     }
 
     companion object {
-        private const val TICK_INTERVAL_MS = 60L
-        private const val BASE_SPEED_PER_SEC = 0.0085f
-        private const val LIKE_STEP_PROGRESS = 0.0055f
+        private const val TICK_INTERVAL_MS = 50L
+        private const val LIKE_INSTANT_STEP = 0.0030f
+        private const val TAP_VELOCITY_IMPULSE = 0.0055f
+        private const val MAX_TAP_SPEED = 0.145f
+        private const val BOOST_BASE_SPEED_PER_SEC = 0.032f
+        private const val IDLE_SPEED_THRESHOLD = 0.002f
+        private const val TAP_COAST_HOLD_MS = 220L
+        private const val TAP_STOP_TIMEOUT_MS = 1000L
+        private const val TAP_DECAY_RATE = 3.8f
         private const val ROCKET_FLIGHT_SECONDS = 0.75f
+        private const val LEADERBOARD_UPDATE_INTERVAL_MS = 750L
         private const val NOTICE_DURATION_MS = 3200L
     }
 }

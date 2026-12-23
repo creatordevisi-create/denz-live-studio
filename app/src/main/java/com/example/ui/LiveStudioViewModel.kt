@@ -719,6 +719,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun toggleRaceTestPanel() = raceGameController.toggleTestPanel()
+    fun toggleRaceLeaderboardTicker() = raceGameController.toggleLeaderboardTicker()
 
     fun startRaceGame() {
         raceGameController.startRace()

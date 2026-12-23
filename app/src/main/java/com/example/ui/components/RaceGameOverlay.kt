@@ -1,11 +1,14 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,6 +47,7 @@ import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.LocalFlorist
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -59,9 +64,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -71,7 +80,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -80,15 +91,19 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.game.ActiveRocketProjectile
+import com.example.game.RACE_TOP_RENDER_LIMIT
 import com.example.game.RaceGameUiState
 import com.example.game.RaceParticipant
 import com.example.game.RaceStatus
+import com.example.game.TrailingDotSample
 import com.example.ui.theme.ConnectedGreen
 import com.example.ui.theme.ConnectingAmber
 import com.example.ui.theme.GiftGold
@@ -124,6 +139,7 @@ fun RaceGameOverlay(
     onOpenSettings: () -> Unit,
     onHideGame: () -> Unit,
     onToggleTestPanel: () -> Unit = {},
+    onToggleLeaderboardTicker: () -> Unit = {},
     onSimulateFollowOnly: () -> Unit = {},
     onSimulateRunnerJoin: () -> Unit = {},
     onSimulateTapLike: () -> Unit = {},
@@ -136,6 +152,7 @@ fun RaceGameOverlay(
     modifier: Modifier = Modifier
 ) {
     val isRunning = state.status == RaceStatus.RUNNING
+    val isCountdown = state.status == RaceStatus.COUNTDOWN
     val isFinished = state.status == RaceStatus.FINISHED
 
     Column(
@@ -158,12 +175,15 @@ fun RaceGameOverlay(
         RaceScoreboardHeader(
             remainingSeconds = state.remainingSeconds,
             participantCount = state.participants.size,
+            maxParticipantsPerRound = state.settings.maxParticipantsPerRound,
             queueCount = state.waitingQueue.size,
             status = state.status,
             isCleanScreenMode = isCleanScreenMode,
             isTestPanelOpen = state.isTestPanelOpen,
+            isLeaderboardTickerVisible = state.settings.showLeaderboardTicker,
             onToggleCleanScreenMode = onToggleCleanScreenMode,
             onToggleTestPanel = onToggleTestPanel,
+            onToggleLeaderboardTicker = onToggleLeaderboardTicker,
             onHideGame = onHideGame
         )
 
@@ -194,22 +214,58 @@ fun RaceGameOverlay(
             }
         }
 
-        // 2. Arena utama memenuhi seluruh sisa ruang landscape (6 jalur memanjang ke kanan ke garis FINISH)
-        Box(
+        // 2. Arena utama memenuhi seluruh sisa ruang landscape (panel Klasemen Live di sisi kiri tanpa menutup lintasan)
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
             contentAlignment = Alignment.Center
         ) {
             if (!isFinished) {
-                RaceTrackStadiumBoard(
-                    participants = state.participants,
-                    rockets = state.activeRockets,
-                    isRunning = isRunning,
-                    entryGiftName = state.settings.entryGiftName,
-                    followedCount = state.followedUsers.size,
-                    modifier = Modifier.fillMaxSize()
-                )
+                val showSideTicker = state.settings.showLeaderboardTicker &&
+                    state.leaderboardSnapshot.isNotEmpty()
+                val tickerWidthDp = if (maxWidth < 620.dp) 118.dp else 142.dp
+
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (showSideTicker) {
+                        RaceLeaderboardTicker(
+                            entries = state.leaderboardSnapshot,
+                            modifier = Modifier
+                                .width(tickerWidthDp)
+                                .fillMaxHeight()
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        RaceTrackStadiumBoard(
+                            top10Participants = state.top10Participants,
+                            totalParticipantCount = state.participants.size,
+                            trailingDotSamples = state.trailingDotSamples,
+                            trailingRunnerCount = state.trailingRunnerCount,
+                            rockets = state.activeRockets,
+                            status = state.status,
+                            entryGiftName = state.settings.entryGiftName,
+                            followedCount = state.followedUsers.size,
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        // Overlay Hitungan Mundur Besar 3 - 2 - 1 - MULAI! di tengah lintasan
+                        if (isCountdown && !state.countdownLabel.isNullOrBlank()) {
+                            RaceCountdownBanner(
+                                label = state.countdownLabel,
+                                modifier = Modifier.align(Alignment.Center)
+                            )
+                        }
+                    }
+                }
             } else {
                 RaceWinnerOverlay(
                     roundNumber = state.roundNumber,
@@ -221,8 +277,10 @@ fun RaceGameOverlay(
             }
         }
 
-        // Daftar chip antrean ringkas jika ada peserta menunggu ronde berikutnya (saat bukan Mode Bersih)
+        // Daftar chip antrean ringkas (maks 20 chip agar tetap ringan untuk ratusan antrean)
         if (!isCleanScreenMode && state.waitingQueue.isNotEmpty() && !isFinished) {
+            val previewQueue = state.waitingQueue.take(20)
+            val overflowQueueCount = (state.waitingQueue.size - previewQueue.size).coerceAtLeast(0)
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = ScoreboardFrameDark.copy(alpha = 0.85f),
@@ -251,7 +309,7 @@ fun RaceGameOverlay(
                         color = ConnectingAmber,
                         fontWeight = FontWeight.Bold
                     )
-                    state.waitingQueue.forEach { queued ->
+                    previewQueue.forEach { queued ->
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = Color.White,
@@ -262,6 +320,21 @@ fun RaceGameOverlay(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF1F2933),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    if (overflowQueueCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = ConnectingAmber.copy(alpha = 0.25f),
+                            border = BorderStroke(1.dp, ConnectingAmber)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.race_queue_more_count, overflowQueueCount),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFFFFF3C4),
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
@@ -296,6 +369,7 @@ fun RaceGameOverlay(
             RaceBottomInfoAndControls(
                 state = state,
                 isRunning = isRunning,
+                isCountdown = isCountdown,
                 isFinished = isFinished,
                 onStartRace = onStartRace,
                 onStartNewRound = onStartNewRound,
@@ -310,12 +384,15 @@ fun RaceGameOverlay(
 private fun RaceScoreboardHeader(
     remainingSeconds: Int,
     participantCount: Int,
+    maxParticipantsPerRound: Int,
     queueCount: Int,
     status: RaceStatus,
     isCleanScreenMode: Boolean,
     isTestPanelOpen: Boolean,
+    isLeaderboardTickerVisible: Boolean,
     onToggleCleanScreenMode: () -> Unit,
     onToggleTestPanel: () -> Unit,
+    onToggleLeaderboardTicker: () -> Unit,
     onHideGame: () -> Unit
 ) {
     val pulseTransition = rememberInfiniteTransition(label = "race_live_pulse")
@@ -358,7 +435,15 @@ private fun RaceScoreboardHeader(
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = stringResource(R.string.race_participants_label, participantCount),
+                            text = if (maxParticipantsPerRound > 0) {
+                                stringResource(
+                                    R.string.race_participants_quota_label,
+                                    participantCount,
+                                    maxParticipantsPerRound
+                                )
+                            } else {
+                                stringResource(R.string.race_participants_label, participantCount)
+                            },
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White,
@@ -401,16 +486,17 @@ private fun RaceScoreboardHeader(
                             .size(7.dp)
                             .clip(CircleShape)
                             .background(
-                                if (status == RaceStatus.RUNNING) {
-                                    LiveRed.copy(alpha = liveAlpha)
-                                } else {
-                                    ConnectingAmber
+                                when (status) {
+                                    RaceStatus.RUNNING -> LiveRed.copy(alpha = liveAlpha)
+                                    RaceStatus.COUNTDOWN -> GiftGold.copy(alpha = liveAlpha)
+                                    RaceStatus.LOBBY, RaceStatus.FINISHED -> ConnectingAmber
                                 }
                             )
                     )
                     Text(
                         text = when (status) {
                             RaceStatus.RUNNING -> stringResource(R.string.race_banner_live)
+                            RaceStatus.COUNTDOWN -> stringResource(R.string.race_status_countdown)
                             RaceStatus.FINISHED -> stringResource(R.string.race_status_finished)
                             RaceStatus.LOBBY -> stringResource(R.string.race_status_lobby)
                         },
@@ -570,6 +656,31 @@ private fun RaceScoreboardHeader(
 
                 Surface(
                     shape = CircleShape,
+                    color = if (isLeaderboardTickerVisible) {
+                        GiftGold.copy(alpha = 0.24f)
+                    } else {
+                        ScoreboardFrameDark.copy(alpha = 0.88f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isLeaderboardTickerVisible) GiftGold else Color.White.copy(alpha = 0.22f)
+                    )
+                ) {
+                    IconButton(
+                        onClick = onToggleLeaderboardTicker,
+                        modifier = Modifier.testTag("race_ticker_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Leaderboard,
+                            contentDescription = stringResource(R.string.cd_toggle_leaderboard_ticker),
+                            tint = if (isLeaderboardTickerVisible) GiftGold else Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
                     color = ScoreboardFrameDark.copy(alpha = 0.88f),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
                 ) {
@@ -610,348 +721,616 @@ private fun RaceScoreboardHeader(
 }
 
 @Composable
+private fun RaceCountdownBanner(
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    val scaleAnim = remember(label) { Animatable(1.65f) }
+    val alphaAnim = remember(label) { Animatable(0f) }
+
+    LaunchedEffect(label) {
+        alphaAnim.snapTo(1f)
+        scaleAnim.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium
+            )
+        )
+    }
+
+    val isGo = label.equals("MULAI!", ignoreCase = true)
+    val accent = when (label) {
+        "3" -> LiveRed
+        "2" -> LoveOrangeColor
+        "1" -> GiftGold
+        else -> ConnectedGreen
+    }
+
+    key(label) {
+        Box(
+            modifier = modifier
+                .graphicsLayer {
+                    scaleX = scaleAnim.value
+                    scaleY = scaleAnim.value
+                    alpha = alphaAnim.value
+                }
+                .testTag("race_countdown_overlay"),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = if (isGo) RoundedCornerShape(28.dp) else CircleShape,
+                color = ScoreboardFrameDark.copy(alpha = 0.90f),
+                border = BorderStroke(5.dp, accent),
+                shadowElevation = 18.dp
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = if (isGo) {
+                        Modifier.padding(horizontal = 36.dp, vertical = 18.dp)
+                    } else {
+                        Modifier.size(124.dp)
+                    }
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = if (isGo) 44.sp else 64.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = if (isGo) 3.sp else 0.sp,
+                        color = accent
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun RaceTrackStadiumBoard(
-    participants: List<RaceParticipant>,
+    top10Participants: List<RaceParticipant>,
+    totalParticipantCount: Int,
+    trailingDotSamples: List<TrailingDotSample>,
+    trailingRunnerCount: Int,
     rockets: List<ActiveRocketProjectile>,
-    isRunning: Boolean,
+    status: RaceStatus,
     entryGiftName: String,
     followedCount: Int,
     modifier: Modifier = Modifier
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "race_mockup_cycle")
-    val runPhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 420, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "runner_bob_phase"
-    )
+    val isRunning = status == RaceStatus.RUNNING
+    val visibleLaneCount = 6
 
-    val displayLaneCount = maxOf(6, participants.size)
+    // Hanya Top 10 yang dikirim ke UI — nol proses sort di main thread Compose!
+    val culledRunners = remember(top10Participants) {
+        if (top10Participants.size > RACE_TOP_RENDER_LIMIT) {
+            top10Participants.take(RACE_TOP_RENDER_LIMIT)
+        } else {
+            top10Participants
+        }
+    }
+
+    // 6 jalur selalu tampil penuh di layar; hingga 10 pelari terdepan berbagi jalur secara rapi
+    val displayLaneCount = visibleLaneCount
     val finishArchHeaderDp = 30.dp
 
-    Column(modifier = modifier.fillMaxSize()) {
-        // Baris atas rumput + lengkungan FINISH papan catur hitam-putih
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(finishArchHeaderDp)
-        ) {
-            // Rumput hijau tipis di atas lintasan
+    Column(
+        modifier = modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
+            // Baris atas rumput + lengkungan FINISH papan catur hitam-putih
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(9.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(listOf(GrassTop, GrassBottom))
-                    )
-                    .border(
-                        width = 0.8.dp,
-                        color = Color.White.copy(alpha = 0.35f)
-                    )
-            )
-
-            // Lengkungan FINISH hitam-putih di kanan atas
-            FinishArchBadge(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 4.dp)
-            )
-        }
-
-        // Badan lintasan oranye-merah bernomor 1..6+ memenuhi seluruh tinggi & lebar layar landscape
-        Surface(
-            shape = RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp),
-            color = TrackClayTop,
-            border = BorderStroke(1.5.dp, Color(0xFF4B372E)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-        ) {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val availableHeight = maxHeight
-                val visibleLaneCount = 6
-                val laneHeightDp = (availableHeight / visibleLaneCount).coerceAtLeast(36.dp)
-                val totalTrackHeightDp = laneHeightDp * displayLaneCount
-                val needsScroll = displayLaneCount > visibleLaneCount
-                val density = LocalDensity.current
-                val totalWidthPx = with(density) { maxWidth.toPx() }
-                val laneHeightPx = with(density) { laneHeightDp.toPx() }
-                val startXPaddingPx = with(density) { 50.dp.toPx() }
-                val finishStripWidthPx = with(density) { 30.dp.toPx() }
-                val numberColWidthPx = with(density) { 32.dp.toPx() }
-                val finishX = totalWidthPx - finishStripWidthPx
-                val usableTrackWidthPx = (finishX - numberColWidthPx - startXPaddingPx)
-                    .coerceAtLeast(64f)
-
+                    .height(finishArchHeaderDp)
+            ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .then(if (needsScroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                ) {
+                        .fillMaxWidth()
+                        .height(9.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(listOf(GrassTop, GrassBottom))
+                        )
+                        .border(
+                            width = 0.8.dp,
+                            color = Color.White.copy(alpha = 0.35f)
+                        )
+                )
+
+                FinishArchBadge(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 4.dp)
+                )
+            }
+
+            // Badan lintasan oranye-merah bernomor 1..6 (HANYA menggambar maksimal 10 pelari terdepan)
+            Surface(
+                shape = RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp),
+                color = TrackClayTop,
+                border = BorderStroke(1.5.dp, Color(0xFF4B372E)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val availableHeight = maxHeight
+                    val laneHeightDp = (availableHeight / visibleLaneCount).coerceAtLeast(32.dp)
+                    val density = LocalDensity.current
+                    val totalWidthPx = with(density) { maxWidth.toPx() }
+                    val laneHeightPx = with(density) { laneHeightDp.toPx() }
+                    val startXPaddingPx = with(density) { 58.dp.toPx() }
+                    val finishStripWidthPx = with(density) { 30.dp.toPx() }
+                    val numberColWidthPx = with(density) { 32.dp.toPx() }
+                    val finishX = totalWidthPx - finishStripWidthPx
+                    val usableTrackWidthPx = (finishX - numberColWidthPx - startXPaddingPx)
+                        .coerceAtLeast(64f)
+
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(totalTrackHeightDp)
+                            .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(TrackClayTop, TrackClayBottom)
                                 )
                             )
                     ) {
+                        // Latar garis lintasan putih, garis FINISH catur, dan batas pinggir
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            for (i in 1 until displayLaneCount) {
+                                val y = i * laneHeightPx
+                                drawLine(
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    start = Offset(0f, y),
+                                    end = Offset(finishX, y),
+                                    strokeWidth = 2.2f
+                                )
+                            }
 
-                    // Latar garis lintasan putih, garis FINISH catur, dan batas pinggir
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        // Garis putih pemisah jalur
-                        for (i in 1 until displayLaneCount) {
-                            val y = i * laneHeightPx
                             drawLine(
-                                color = Color.White.copy(alpha = 0.85f),
-                                start = Offset(0f, y),
-                                end = Offset(finishX, y),
-                                strokeWidth = 2.2f
+                                color = Color.White.copy(alpha = 0.72f),
+                                start = Offset(startXPaddingPx, 0f),
+                                end = Offset(startXPaddingPx, size.height),
+                                strokeWidth = 3f
                             )
-                        }
 
-                        // Garis START putih-cyan di kiri
-                        drawLine(
-                            color = Color.White.copy(alpha = 0.72f),
-                            start = Offset(startXPaddingPx, 0f),
-                            end = Offset(startXPaddingPx, size.height),
-                            strokeWidth = 3f
-                        )
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.65f),
+                                start = Offset(finishX - numberColWidthPx, 0f),
+                                end = Offset(finishX - numberColWidthPx, size.height),
+                                strokeWidth = 1.6f
+                            )
 
-                        // Garis batas sebelum angka jalur
-                        drawLine(
-                            color = Color.White.copy(alpha = 0.65f),
-                            start = Offset(finishX - numberColWidthPx, 0f),
-                            end = Offset(finishX - numberColWidthPx, size.height),
-                            strokeWidth = 1.6f
-                        )
-
-                        // Garis FINISH motif papan catur hitam-putih
-                        val sqSize = finishStripWidthPx / 2f
-                        val rows = (size.height / sqSize).toInt() + 1
-                        for (row in 0 until rows) {
-                            for (col in 0..1) {
-                                val isWhite = (row + col) % 2 == 0
-                                drawRect(
-                                    color = if (isWhite) Color.White else Color(0xFF1A1A1A),
-                                    topLeft = Offset(finishX + col * sqSize, row * sqSize),
-                                    size = Size(sqSize, sqSize)
-                                )
-                            }
-                        }
-
-                        // Garis tepi hijau bawah tipis
-                        drawRect(
-                            color = GrassBottom.copy(alpha = 0.65f),
-                            topLeft = Offset(0f, size.height - 4.dp.toPx()),
-                            size = Size(size.width, 4.dp.toPx())
-                        )
-                    }
-
-                    // Nomor jalur putih 1..6+ di sebelah kiri garis finis
-                    for (lane in 0 until displayLaneCount) {
-                        Box(
-                            modifier = Modifier
-                                .offset {
-                                    IntOffset(
-                                        x = (finishX - numberColWidthPx).roundToInt(),
-                                        y = (lane * laneHeightPx).roundToInt()
+                            val sqSize = finishStripWidthPx / 2f
+                            val rows = (size.height / sqSize).toInt() + 1
+                            for (row in 0 until rows) {
+                                for (col in 0..1) {
+                                    val isWhite = (row + col) % 2 == 0
+                                    drawRect(
+                                        color = if (isWhite) Color.White else Color(0xFF1A1A1A),
+                                        topLeft = Offset(finishX + col * sqSize, row * sqSize),
+                                        size = Size(sqSize, sqSize)
                                     )
                                 }
-                                .width(32.dp)
-                                .height(laneHeightDp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "${lane + 1}",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Black,
-                                color = Color.White.copy(alpha = 0.92f)
-                            )
-                        }
-                    }
-
-                    // Jika belum ada peserta, tampilkan pesan lobby ramah di tengah lintasan oranye-merah
-                    if (participants.isEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = ScoreboardFrameDark.copy(alpha = 0.84f),
-                            border = BorderStroke(1.dp, LoveOrangeColor.copy(alpha = 0.8f)),
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(horizontal = 24.dp)
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.race_empty_title, entryGiftName),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFFFD54F)
-                                )
-                                Text(
-                                    text = stringResource(R.string.race_empty_subtitle, followedCount),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.85f)
-                                )
                             }
-                        }
-                    }
 
-                    // Karakter pelari 2D animasi + foto profil bulat + label @username di atas kepala
-                    val runnerHeightDp = (laneHeightDp * 0.60f).coerceIn(22.dp, 38.dp)
-                    val runnerWidthDp = runnerHeightDp * 1.46f
-                    val runnerBoxWidthDp = 96.dp
-                    val avatarSizeDp = (laneHeightDp * 0.30f).coerceIn(13.dp, 18.dp)
-                    participants.forEachIndexed { idx, runner ->
-                        val runnerColor = Color(runner.colorHex)
-                        val xPx = startXPaddingPx + (runner.progress.coerceIn(0f, 1f) * usableTrackWidthPx)
-                        val yPx = idx * laneHeightPx
-                        val runnerBoxWidthPx = with(density) { runnerBoxWidthDp.toPx() }
-                        val runnerTopOffsetPx = yPx
-
-                        Box(
-                            modifier = Modifier
-                                .offset {
-                                    IntOffset(
-                                        x = (xPx - runnerBoxWidthPx * 0.50f).roundToInt(),
-                                        y = runnerTopOffsetPx.roundToInt()
-                                    )
-                                }
-                                .width(runnerBoxWidthDp)
-                                .height(laneHeightDp)
-                        ) {
-                            // Karakter pelari 2D chibi animasi (digambar di bawah label)
-                            RaceCartoonRunner(
-                                jerseyColor = runnerColor,
-                                laneIndex = idx,
-                                phase = if (isRunning) runPhase + (idx * 1.1f) else 0.1f,
-                                isMoving = isRunning && !runner.isStunned && !runner.isFinished,
-                                isBoosted = runner.isBoosted,
-                                isStunned = runner.isStunned,
-                                modifier = Modifier
-                                    .size(width = runnerWidthDp, height = runnerHeightDp)
-                                    .align(Alignment.BottomCenter)
+                            drawRect(
+                                color = GrassBottom.copy(alpha = 0.65f),
+                                topLeft = Offset(0f, size.height - 4.dp.toPx()),
+                                size = Size(size.width, 4.dp.toPx())
                             )
+                        }
 
-                            // Avatar bulat + label @username sejajar tepat di atas kepala karakter
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        // Nomor jalur putih 1..6
+                        for (lane in 0 until displayLaneCount) {
+                            Box(
                                 modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .padding(top = 1.dp)
-                            ) {
-                                if (runner.avatarUrl.isNotBlank()) {
-                                    AsyncImage(
-                                        model = runner.avatarUrl,
-                                        contentDescription = stringResource(R.string.cd_user_avatar),
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(avatarSizeDp)
-                                            .clip(CircleShape)
-                                            .border(1.2.dp, Color.White, CircleShape)
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(avatarSizeDp)
-                                            .clip(CircleShape)
-                                            .background(runnerColor)
-                                            .border(1.2.dp, Color.White, CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = runner.username.removePrefix("@").take(1).uppercase(),
-                                            fontSize = 8.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = Color.White
+                                    .offset {
+                                        IntOffset(
+                                            x = (finishX - numberColWidthPx).roundToInt(),
+                                            y = (lane * laneHeightPx).roundToInt()
                                         )
                                     }
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = Color.White.copy(alpha = 0.96f),
-                                    border = BorderStroke(
-                                        width = 1.dp,
-                                        color = when {
-                                            runner.isStunned -> LiveRed
-                                            runner.isBoosted -> LoveOrangeColor
-                                            else -> Color(0xFF2B2B2B).copy(alpha = 0.35f)
-                                        }
-                                    )
-                                ) {
-                                    Text(
-                                        text = "@${runner.username.removePrefix("@")}",
-                                        fontSize = 7.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFF1A2228),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .padding(horizontal = 4.dp, vertical = 0.5.dp)
-                                            .widthIn(max = 68.dp)
-                                    )
-                                }
+                                    .width(32.dp)
+                                    .height(laneHeightDp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${lane + 1}",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color.White.copy(alpha = 0.92f)
+                                )
                             }
+                        }
 
-                            // Label SPEED BOOST! saat mendapat boost Rose / Doughnut
-                            if (runner.isBoosted && !runner.isStunned) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = Color(0xFFE65100),
-                                    border = BorderStroke(1.dp, Color(0xFFFFF176)),
-                                    modifier = Modifier
-                                        .align(Alignment.CenterStart)
-                                        .offset(x = (-10).dp, y = 4.dp)
+                        // Jika belum ada peserta, tampilkan pesan lobby ramah di tengah lintasan
+                        if (totalParticipantCount == 0) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = ScoreboardFrameDark.copy(alpha = 0.84f),
+                                border = BorderStroke(1.dp, LoveOrangeColor.copy(alpha = 0.8f)),
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .padding(horizontal = 24.dp)
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     Text(
-                                        text = stringResource(R.string.race_speed_boost_badge),
-                                        fontSize = 6.5.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = Color(0xFFFFF9C4),
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                        text = stringResource(R.string.race_empty_title, entryGiftName),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFFFD54F)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.race_empty_subtitle, followedCount),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.85f)
                                     )
                                 }
                             }
                         }
-                    }
 
-                    // Proyektil Bom Roket dengan jejak asap meluncur menuju target
-                    rockets.forEach { rocket ->
-                        val curProgress = rocket.startProgress +
-                            (rocket.targetProgress - rocket.startProgress) * rocket.flightProgress
-                        val rocketXPx = startXPaddingPx + (curProgress.coerceIn(0f, 1f) * usableTrackWidthPx)
-                        val laneIdx = rocket.targetLaneIndex.coerceIn(0, (displayLaneCount - 1).coerceAtLeast(0))
-                        val arcOffsetY = sin(rocket.flightProgress * PI).toFloat() * -20f
-                        val rocketYPx = laneIdx * laneHeightPx + (laneHeightPx * 0.25f) + arcOffsetY
+                        // Hitung slot tampilan hanya untuk Top 10 (ranks #1..#6 di depan, #7..#10 bertumpuk rapi di belakang)
+                        val runnerHeightDp = (laneHeightDp * 0.58f).coerceIn(22.dp, 38.dp)
+                        val runnerWidthDp = runnerHeightDp * 1.46f
+                        val runnerBoxWidthDp = 114.dp
+                        val avatarSizeDp = (laneHeightDp * 0.28f).coerceIn(13.dp, 18.dp)
+                        val runnerBoxWidthPx = with(density) { runnerBoxWidthDp.toPx() }
+                        val staggerStepPx = with(density) { 4.5.dp.toPx() }
 
-                        RaceRocketProjectileView(
-                            modifier = Modifier
-                                .offset {
-                                    IntOffset(
-                                        x = (rocketXPx - with(density) { 26.dp.toPx() }).roundToInt(),
-                                        y = rocketYPx.roundToInt()
+                        val renderEntries = culledRunners.mapIndexed { rankIdx, runner ->
+                            val laneIdx = rankIdx % visibleLaneCount
+                            val subSlot = rankIdx / visibleLaneCount
+                            val staggerY = if (subSlot == 0) 0f else -staggerStepPx
+                            RunnerRenderEntry(
+                                runner = runner,
+                                rankNumber = rankIdx + 1,
+                                displayLane = laneIdx,
+                                subSlot = subSlot,
+                                yOffsetPx = staggerY
+                            )
+                        }
+
+                        val displayedLaneByKey = renderEntries.associate { it.runner.userKey to it.displayLane }
+                        // Gambar #7..#10 lebih dulu agar pemimpin #1..#6 selalu tampil paling depan
+                        val drawOrder = renderEntries.sortedByDescending { it.subSlot }
+
+                        drawOrder.forEach { entry ->
+                            val runner = entry.runner
+                            key(runner.userKey) {
+                                val runnerColor = Color(runner.colorHex)
+                                val xPx = startXPaddingPx + (runner.progress.coerceIn(0f, 1f) * usableTrackWidthPx)
+                                val yPx = entry.displayLane * laneHeightPx + entry.yOffsetPx
+                                val visualAlpha = if (entry.subSlot == 0) 1f else 0.90f
+
+                                Box(
+                                    modifier = Modifier
+                                        .offset {
+                                            IntOffset(
+                                                x = (xPx - runnerBoxWidthPx * 0.50f).roundToInt(),
+                                                y = yPx.roundToInt()
+                                            )
+                                        }
+                                        .width(runnerBoxWidthDp)
+                                        .height(laneHeightDp)
+                                        .alpha(visualAlpha)
+                                ) {
+                                    RaceCartoonRunner(
+                                        jerseyColor = runnerColor,
+                                        laneIndex = entry.displayLane + entry.subSlot,
+                                        phase = runner.runPhase,
+                                        isMoving = isRunning && runner.isMoving,
+                                        isBoosted = runner.isBoosted,
+                                        isStunned = runner.isStunned,
+                                        modifier = Modifier
+                                            .size(
+                                                width = if (entry.subSlot == 0) runnerWidthDp else runnerWidthDp * 0.90f,
+                                                height = if (entry.subSlot == 0) runnerHeightDp else runnerHeightDp * 0.90f
+                                            )
+                                            .align(Alignment.BottomCenter)
                                     )
+
+                                    val badgeBorderColor = when {
+                                        runner.isStunned -> LiveRed
+                                        runner.isBoosted -> LoveOrangeColor
+                                        isRunning && entry.rankNumber == 1 -> GiftGold
+                                        isRunning && entry.rankNumber == 2 -> Color(0xFFD9E2EC)
+                                        isRunning && entry.rankNumber == 3 -> Color(0xFFE09F67)
+                                        else -> Color(0xFF2B2B2B).copy(alpha = 0.35f)
+                                    }
+
+                                    // Avatar HANYA dimuat untuk Top 10 dengan ukuran decode kecil (64px)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        modifier = Modifier
+                                            .align(Alignment.TopCenter)
+                                            .padding(top = 1.dp)
+                                    ) {
+                                        RunnerAvatarBadge(
+                                            avatarUrl = runner.avatarUrl,
+                                            username = runner.username,
+                                            fallbackColor = runnerColor,
+                                            sizeDp = avatarSizeDp
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (isRunning && entry.rankNumber == 1) {
+                                                Color(0xFFFFF8E1)
+                                            } else {
+                                                Color.White.copy(alpha = 0.96f)
+                                            },
+                                            border = BorderStroke(
+                                                width = if (isRunning && entry.rankNumber <= 3) 1.4.dp else 1.dp,
+                                                color = badgeBorderColor
+                                            )
+                                        ) {
+                                            Text(
+                                                text = "#${entry.rankNumber} @${runner.username.removePrefix("@")}",
+                                                fontSize = if (entry.subSlot == 0) 7.5.sp else 6.8.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color(0xFF1A2228),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .padding(horizontal = 4.dp, vertical = 0.5.dp)
+                                                    .widthIn(max = 84.dp)
+                                            )
+                                        }
+                                    }
+
+                                    if (runner.isBoosted && !runner.isStunned) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color(0xFFE65100),
+                                            border = BorderStroke(1.dp, Color(0xFFFFF176)),
+                                            modifier = Modifier
+                                                .align(Alignment.CenterStart)
+                                                .offset(x = (-8).dp, y = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.race_speed_boost_badge),
+                                                fontSize = 6.5.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = Color(0xFFFFF9C4),
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
                                 }
-                                .size(width = 52.dp, height = 28.dp)
-                        )
+                            }
+                        }
+
+                        // Proyektil Bom Roket mengikuti posisi jalur terkini dari target (aman bila target di luar Top 10)
+                        rockets.forEach { rocket ->
+                            val curProgress = rocket.startProgress +
+                                (rocket.targetProgress - rocket.startProgress) * rocket.flightProgress
+                            val rocketXPx = startXPaddingPx + (curProgress.coerceIn(0f, 1f) * usableTrackWidthPx)
+                            val laneIdx = (displayedLaneByKey[rocket.targetUserKey]
+                                ?: (rocket.targetLaneIndex % visibleLaneCount))
+                                .coerceIn(0, visibleLaneCount - 1)
+                            val arcOffsetY = sin(rocket.flightProgress * PI).toFloat() * -20f
+                            val rocketYPx = laneIdx * laneHeightPx + (laneHeightPx * 0.25f) + arcOffsetY
+
+                            RaceRocketProjectileView(
+                                modifier = Modifier
+                                    .offset {
+                                        IntOffset(
+                                            x = (rocketXPx - with(density) { 26.dp.toPx() }).roundToInt(),
+                                            y = rocketYPx.roundToInt()
+                                        )
+                                    }
+                                    .size(width = 52.dp, height = 28.dp)
+                            )
+                        }
+
+                        // Badge informasi kecil saat peserta > 10 atau ringkasan Top 3 saat lomba aktif
+                        if (trailingRunnerCount > 0 && !isRunning) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = ScoreboardFrameDark.copy(alpha = 0.88f),
+                                border = BorderStroke(1.dp, GiftGold.copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 5.dp)
+                                    .testTag("race_top10_culling_hint")
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.race_top10_showing_hint,
+                                        culledRunners.size,
+                                        totalParticipantCount
+                                    ),
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFFFF3C4),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                                )
+                            }
+                        } else if (isRunning && totalParticipantCount > visibleLaneCount) {
+                            val topThreeText = culledRunners.take(3).mapIndexed { i, r ->
+                                "#${i + 1} @${r.username.removePrefix("@")}"
+                            }.joinToString(" • ")
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = ScoreboardFrameDark.copy(alpha = 0.84f),
+                                border = BorderStroke(1.dp, GiftGold.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 5.dp)
+                                    .testTag("race_live_top_leaders_pill")
+                            ) {
+                                Text(
+                                    text = "$topThreeText  ($totalParticipantCount pelari)",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFFFF3C4),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
-                    }
+                }
+            }
+        }
+
+        // Progress bar titik ringan untuk mewakili peserta di luar Top 10 (maks 80 titik via Canvas)
+        if (trailingRunnerCount > 0) {
+            RacePackMinimapBar(
+                top10Participants = culledRunners,
+                trailingDots = trailingDotSamples,
+                trailingCount = trailingRunnerCount
+            )
+        }
+    }
+}
+
+@Composable
+private fun RunnerAvatarBadge(
+    avatarUrl: String,
+    username: String,
+    fallbackColor: Color,
+    sizeDp: Dp
+) {
+    val context = LocalContext.current
+    val initial = remember(username) {
+        username.removePrefix("@").take(1).uppercase().ifBlank { "?" }
+    }
+    Box(
+        modifier = Modifier
+            .size(sizeDp)
+            .clip(CircleShape)
+            .background(fallbackColor)
+            .border(1.2.dp, Color.White, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = initial,
+            fontSize = 8.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color.White
+        )
+        if (avatarUrl.isNotBlank()) {
+            val request = remember(avatarUrl, context) {
+                ImageRequest.Builder(context)
+                    .data(avatarUrl)
+                    .size(64)
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = stringResource(R.string.cd_user_avatar),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+private fun RacePackMinimapBar(
+    top10Participants: List<RaceParticipant>,
+    trailingDots: List<TrailingDotSample>,
+    trailingCount: Int
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = ScoreboardFrameDark.copy(alpha = 0.88f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(20.dp)
+            .testTag("race_pack_minimap_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.race_trailing_dots_hint, trailingCount),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFFFF3C4),
+                maxLines = 1
+            )
+            Canvas(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(10.dp)
+            ) {
+                val trackY = size.height / 2f
+                val padX = 4.dp.toPx()
+                val usableW = (size.width - padX * 2f).coerceAtLeast(10f)
+
+                // Garis lintasan mini
+                drawLine(
+                    color = Color.White.copy(alpha = 0.25f),
+                    start = Offset(padX, trackY),
+                    end = Offset(padX + usableW, trackY),
+                    strokeWidth = 3.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+
+                // Garis finis mini di ujung kanan
+                drawLine(
+                    color = GiftGold.copy(alpha = 0.9f),
+                    start = Offset(padX + usableW, 1.dp.toPx()),
+                    end = Offset(padX + usableW, size.height - 1.dp.toPx()),
+                    strokeWidth = 2.dp.toPx()
+                )
+
+                // Titik kecil untuk peserta di luar Top 10 (dibatasi maksimal 80 titik untuk 60fps)
+                val smallRadius = 2.2.dp.toPx()
+                for (i in trailingDots.indices) {
+                    val sample = trailingDots[i]
+                    val x = padX + sample.progress.coerceIn(0f, 1f) * usableW
+                    val jitterY = ((i % 3) - 1) * 2.dp.toPx()
+                    drawCircle(
+                        color = Color(sample.colorHex).copy(alpha = 0.85f),
+                        radius = smallRadius,
+                        center = Offset(x, trackY + jitterY)
+                    )
+                }
+
+                // Titik besar berbingkai putih untuk Top 10 agar posisi terdepan langsung terlihat
+                val leaderRadius = 3.4.dp.toPx()
+                for (i in top10Participants.indices.reversed()) {
+                    val runner = top10Participants[i]
+                    val x = padX + runner.progress.coerceIn(0f, 1f) * usableW
+                    drawCircle(
+                        color = Color.White,
+                        radius = leaderRadius + 1.dp.toPx(),
+                        center = Offset(x, trackY)
+                    )
+                    drawCircle(
+                        color = if (i == 0) GiftGold else Color(runner.colorHex),
+                        radius = leaderRadius,
+                        center = Offset(x, trackY)
+                    )
                 }
             }
         }
     }
 }
+
+private data class RunnerRenderEntry(
+    val runner: RaceParticipant,
+    val rankNumber: Int,
+    val displayLane: Int,
+    val subSlot: Int,
+    val yOffsetPx: Float
+)
 
 @Composable
 private fun FinishArchBadge(modifier: Modifier = Modifier) {
@@ -1030,6 +1409,7 @@ private fun FinishArchBadge(modifier: Modifier = Modifier) {
 private fun RaceBottomInfoAndControls(
     state: RaceGameUiState,
     isRunning: Boolean,
+    isCountdown: Boolean,
     isFinished: Boolean,
     onStartRace: () -> Unit,
     onStartNewRound: () -> Unit,
@@ -1135,17 +1515,25 @@ private fun RaceBottomInfoAndControls(
             ) {
                 Button(
                     onClick = if (isFinished) onStartNewRound else onStartRace,
-                    enabled = !isRunning,
+                    enabled = !isRunning && !isCountdown,
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (isFinished) GiftGold else ControlBtnBg,
                         contentColor = if (isFinished) ScoreboardFrameDark else Color.White,
-                        disabledContainerColor = ConnectedGreen.copy(alpha = 0.35f),
+                        disabledContainerColor = if (isCountdown) {
+                            GiftGold.copy(alpha = 0.35f)
+                        } else {
+                            ConnectedGreen.copy(alpha = 0.35f)
+                        },
                         disabledContentColor = Color.White
                     ),
                     border = BorderStroke(
                         1.dp,
-                        if (isRunning) ConnectedGreen else Color.White.copy(alpha = 0.25f)
+                        when {
+                            isCountdown -> GiftGold
+                            isRunning -> ConnectedGreen
+                            else -> Color.White.copy(alpha = 0.25f)
+                        }
                     ),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier
@@ -1163,6 +1551,7 @@ private fun RaceBottomInfoAndControls(
                         text = stringResource(
                             when {
                                 isFinished -> R.string.race_btn_new_round
+                                isCountdown -> R.string.race_status_countdown
                                 isRunning -> R.string.race_status_running
                                 else -> R.string.race_btn_start
                             }
