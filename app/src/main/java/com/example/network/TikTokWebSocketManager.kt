@@ -192,12 +192,23 @@ class TikTokWebSocketManager {
                     val giftName = optNonObjectString(payload, "giftName").ifBlank {
                         optNonObjectString(payload, "name")
                     }.ifBlank { "Rose" }
+                    val coinValue = when {
+                        payload.has("diamondCount") -> payload.optInt("diamondCount", 0)
+                        payload.has("diamond_count") -> payload.optInt("diamond_count", 0)
+                        payload.has("coinCount") -> payload.optInt("coinCount", 0)
+                        payload.has("coins") -> payload.optInt("coins", 0)
+                        payload.has("coin") -> payload.optInt("coin", 0)
+                        payload.has("diamonds") -> payload.optInt("diamonds", 0)
+                        payload.has("price") -> payload.optInt("price", 0)
+                        else -> 0
+                    }.coerceAtLeast(0)
                     val giftComment = TikTokComment(
                         username = user,
                         avatarUrl = avatar,
                         comment = "mengirim $giftName!",
                         isGift = true,
                         giftName = giftName,
+                        coinValue = coinValue,
                         uniqueId = uniqueId
                     )
                     appendComment(giftComment)
@@ -295,17 +306,18 @@ class TikTokWebSocketManager {
         }
     }
 
-    fun simulateGift(specificGiftName: String? = null) {
+    fun simulateGift(specificGiftName: String? = null, coinValue: Int? = null) {
         val sampleGifts = listOf(
-            "sultan_muda" to "TikTok Universe",
-            "aurel.vip" to "Rose",
-            "bima_pro" to "Galaxy",
-            "caca_luv" to "Donut",
-            "raja_gift" to "Lion"
+            Triple("sultan_muda", "TikTok Universe", 44999),
+            Triple("aurel.vip", "Rose", 1),
+            Triple("bima_pro", "Galaxy", 1000),
+            Triple("caca_luv", "Donut", 30),
+            Triple("raja_gift", "Lion", 29999)
         )
-        val (defaultUser, defaultGift) = sampleGifts[simIndex % sampleGifts.size]
+        val (defaultUser, defaultGift, defaultCoins) = sampleGifts[simIndex % sampleGifts.size]
         val user = if (specificGiftName != null) "mawar_lovers_${(simIndex % 9) + 1}" else defaultUser
         val giftName = specificGiftName ?: defaultGift
+        val resolvedCoins = coinValue ?: if (specificGiftName == null) defaultCoins else 1
         simIndex++
         val giftComment = TikTokComment(
             username = user,
@@ -313,6 +325,7 @@ class TikTokWebSocketManager {
             comment = "mengirim $giftName!",
             isGift = true,
             giftName = giftName,
+            coinValue = resolvedCoins,
             uniqueId = user
         )
         appendComment(giftComment)

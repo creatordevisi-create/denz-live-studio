@@ -9,6 +9,7 @@ data class TikTokComment(
     val comment: String,
     val isGift: Boolean = false,
     val giftName: String? = null,
+    val coinValue: Int = 0,
     val timestamp: Long = System.currentTimeMillis(),
     val uniqueId: String = ""
 )

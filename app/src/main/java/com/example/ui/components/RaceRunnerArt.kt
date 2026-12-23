@@ -150,6 +150,7 @@ internal fun DrawScope.drawCartoonRunnerSprite(
     isMoving: Boolean,
     isBoosted: Boolean,
     isStunned: Boolean,
+    isShielded: Boolean = false,
     boostKind: Int = 0,
     strideIntensity: Float,
     compactMode: Boolean = false,
@@ -207,12 +208,37 @@ internal fun DrawScope.drawCartoonRunnerSprite(
     }) {
 
     // Bayangan oval di lintasan (mengecil sedikit saat pelari melayang di puncak langkah)
-    val shadowScale = (1f + bob / (h * 0.42f)).coerceIn(0.58f, 1f)
+    val shadowScale = (1f + bob / (h * 0.42f)).coerceIn(0.55f, 1f)
     drawOval(
         color = Color.Black.copy(alpha = 0.28f * shadowScale),
-        topLeft = Offset(cx - w * 0.27f * shadowScale, baseFootY - h * 0.045f),
-        size = Size(w * 0.54f * shadowScale, h * 0.095f)
+        topLeft = Offset(cx - w * 0.28f * shadowScale, baseFootY - h * 0.045f),
+        size = Size(w * 0.56f * shadowScale, h * 0.095f)
     )
+
+    // Efek bayangan gerak (motion trail / afterimages) saat lari kencang atau Boost
+    if (!isStunned && (isBoosted || activePower >= 0.72f)) {
+        val trailCount = if (isBoosted) 3 else 2
+        val trailColor = when {
+            isBoosted && boostKind == 2 -> Color(0xFFFF4081)
+            isBoosted -> Color(0xFFFF9100)
+            else -> jerseyColor
+        }
+        for (t in trailCount downTo 1) {
+            val trailAlpha = ((if (isBoosted) 0.30f else 0.18f) / t.toFloat())
+            val tx = cx - w * (0.16f * t)
+            val ty = shoulderY + h * 0.02f
+            drawOval(
+                color = trailColor.copy(alpha = trailAlpha),
+                topLeft = Offset(tx - w * 0.17f, ty - h * 0.18f),
+                size = Size(w * 0.34f, h * 0.42f)
+            )
+            drawCircle(
+                color = trailColor.copy(alpha = trailAlpha * 0.90f),
+                radius = headRadius * (0.94f - t * 0.08f),
+                center = Offset(tx + w * 0.02f, headCenterY + h * 0.02f)
+            )
+        }
+    }
 
     // Mode padat (120+ pelari non-Top-10): super ringan 60fps dengan ayunan kaki/lengan besar & debu
     if (compactMode && !isBoosted && !isStunned) {
@@ -308,19 +334,19 @@ internal fun DrawScope.drawCartoonRunnerSprite(
     }
 
     val stunnedShakeX = if (isStunned) sin(effectivePhase * 4.5f) * (w * 0.045f) else 0f
-    // Kemiringan badan ke depan (forward lean) meningkat otomatis saat ngebut / boost
+    // Kemiringan badan ke depan (forward lean) lebih condong saat lari cepat / Boost
     val tiltAngle = when {
         isStunned -> -72f + sin(effectivePhase * 2.4f) * 6f
-        isBoosted -> 27f + sin(effectivePhase * 2f) * 2.8f
-        activePower >= 0.45f -> 17f + (activePower * 5.0f)
-        isVisiblyRunning -> 10f
+        isBoosted -> 30f + sin(effectivePhase * 2.2f) * 3.0f
+        activePower >= 0.45f -> 19f + (activePower * 6.0f).coerceAtMost(7.5f)
+        isVisiblyRunning -> 12f
         else -> 0f
     }
     val pivot = if (isStunned) Offset(cx - w * 0.06f + stunnedShakeX, hipY + h * 0.12f) else Offset(cx, hipY)
 
-    // Sudut ayunan trigonometri lengan & kaki (berlawanan fase agar terlihat atletik & hidup)
-    val maxHipRad = if (isVisiblyRunning) (1.02f * amp).coerceIn(0.42f, 1.16f) else 0.10f
-    val maxArmRad = if (isVisiblyRunning) (1.14f * amp).coerceIn(0.48f, 1.30f) else 0.14f
+    // Sudut ayunan trigonometri lengan & kaki (berlawanan fase, lebar & dinamis)
+    val maxHipRad = if (isVisiblyRunning) (1.08f * amp).coerceIn(0.48f, 1.24f) else 0.10f
+    val maxArmRad = if (isVisiblyRunning) (1.20f * amp).coerceIn(0.52f, 1.36f) else 0.14f
     val thighLen = h * 0.175f
     val shinLen = h * 0.165f
     val upperArmLen = h * 0.125f
@@ -704,6 +730,24 @@ internal fun DrawScope.drawCartoonRunnerSprite(
             )
         }
     }
+    // Kubah Perisai Energi (Shield) biru-cyan berkilau untuk pelari yang kebal roket
+    if (isShielded && !isStunned) {
+        val shieldCenter = Offset(cx, top + h * 0.50f + bob * 0.5f)
+        val shieldRx = w * 0.44f
+        val shieldRy = h * 0.52f
+        val pulse = 0.85f + sin(effectivePhase * 1.4f) * 0.15f
+        drawOval(
+            color = Color(0xFF00E5FF).copy(alpha = 0.16f * pulse),
+            topLeft = Offset(shieldCenter.x - shieldRx, shieldCenter.y - shieldRy),
+            size = Size(shieldRx * 2f, shieldRy * 2f)
+        )
+        drawOval(
+            color = Color(0xFF80F2FF).copy(alpha = 0.82f * pulse),
+            topLeft = Offset(shieldCenter.x - shieldRx, shieldCenter.y - shieldRy),
+            size = Size(shieldRx * 2f, shieldRy * 2f),
+            style = Stroke(width = 2.1f)
+        )
+    }
     } // end withTransform facingLeft
 }
 
@@ -763,43 +807,53 @@ private fun DrawScope.drawRunningDustAndSpeedLines(
     phase: Float,
     intensity: Float
 ) {
-    val norm = ((intensity + 0.14f) / 1.0f).coerceIn(0.45f, 1.25f)
-    // 4 kepulan debu halus mengembang di belakang sepatu mengikuti ritme langkah
-    val puffCount = if (intensity >= 0.50f) 4 else 3
+    val norm = ((intensity + 0.18f) / 1.0f).coerceIn(0.50f, 1.35f)
+    // 4-5 kepulan debu tebal mengembang di belakang sepatu mengikuti ritme langkah
+    val puffCount = if (intensity >= 0.75f) 5 else 4
     for (p in 0 until puffCount) {
         val cycle = (((phase / PI.toFloat()) + p * (1f / puffCount)) % 1f + 1f) % 1f
-        val alpha = ((1f - cycle) * 0.88f * norm).coerceIn(0f, 0.88f)
-        val dx = cx - w * (0.20f + cycle * 0.58f)
-        val dy = baseFootY - h * (0.04f + cycle * 0.16f) + sin(phase + p * 1.4f) * (h * 0.022f)
-        val radius = h * (0.052f + cycle * 0.082f) * norm.coerceAtMost(1.10f)
+        val alpha = ((1f - cycle) * 0.92f * norm).coerceIn(0f, 0.92f)
+        val dx = cx - w * (0.18f + cycle * 0.68f)
+        val dy = baseFootY - h * (0.04f + cycle * 0.17f) + sin(phase + p * 1.4f) * (h * 0.025f)
+        val radius = h * (0.056f + cycle * 0.092f) * norm.coerceAtMost(1.16f)
         drawCircle(
             color = if (p % 2 == 0) {
                 Color(0xFFFFFBE6).copy(alpha = alpha)
             } else {
-                Color(0xFFF5F0E6).copy(alpha = alpha * 0.90f)
+                Color(0xFFF0E6D8).copy(alpha = alpha * 0.92f)
             },
             radius = radius,
             center = Offset(dx, dy)
         )
     }
 
-    if (intensity >= 0.35f) {
-        val lineAlpha = (norm * 0.78f).coerceIn(0.28f, 0.82f)
-        val jitter = sin(phase * 2.4f) * (w * 0.06f)
+    if (intensity >= 0.30f) {
+        val isHighSpeed = intensity >= 0.78f
+        val lineAlpha = (norm * (if (isHighSpeed) 0.92f else 0.76f)).coerceIn(0.32f, 0.92f)
+        val jitter = sin(phase * 2.8f) * (w * 0.07f)
         drawLine(
             color = Color.White.copy(alpha = lineAlpha),
-            start = Offset(cx - w * 0.66f + jitter, shoulderY + h * 0.02f),
-            end = Offset(cx - w * 0.30f + jitter, shoulderY + h * 0.02f),
-            strokeWidth = 1.8f,
+            start = Offset(cx - w * (if (isHighSpeed) 0.88f else 0.68f) + jitter, shoulderY - h * 0.04f),
+            end = Offset(cx - w * 0.28f + jitter, shoulderY - h * 0.04f),
+            strokeWidth = if (isHighSpeed) 2.4f else 1.8f,
             cap = StrokeCap.Round
         )
         drawLine(
-            color = Color(0xFFFFE082).copy(alpha = lineAlpha * 0.88f),
-            start = Offset(cx - w * 0.58f - jitter, shoulderY + h * 0.22f),
-            end = Offset(cx - w * 0.26f - jitter, shoulderY + h * 0.22f),
-            strokeWidth = 1.5f,
+            color = Color(0xFFFFE082).copy(alpha = lineAlpha * 0.92f),
+            start = Offset(cx - w * (if (isHighSpeed) 0.82f else 0.60f) - jitter, shoulderY + h * 0.16f),
+            end = Offset(cx - w * 0.24f - jitter, shoulderY + h * 0.16f),
+            strokeWidth = if (isHighSpeed) 2.1f else 1.5f,
             cap = StrokeCap.Round
         )
+        if (isHighSpeed) {
+            drawLine(
+                color = Color(0xFF80D8FF).copy(alpha = lineAlpha * 0.80f),
+                start = Offset(cx - w * 0.76f + jitter * 0.6f, shoulderY + h * 0.34f),
+                end = Offset(cx - w * 0.32f + jitter * 0.6f, shoulderY + h * 0.34f),
+                strokeWidth = 1.9f,
+                cap = StrokeCap.Round
+            )
+        }
     }
 }
 

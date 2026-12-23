@@ -169,9 +169,9 @@ fun RaceLeaderboardTicker(
                                     modifier = Modifier.weight(1f)
                                 )
                                 Text(
-                                    text = "L${entry.lap}/${entry.totalLaps}",
-                                    fontSize = 7.5.sp,
-                                    lineHeight = 9.sp,
+                                    text = "${entry.meters}m",
+                                    fontSize = 8.sp,
+                                    lineHeight = 9.5.sp,
                                     fontWeight = FontWeight.Black,
                                     color = Color(0xFFFFF8DC),
                                     maxLines = 1
@@ -225,8 +225,8 @@ fun RaceLeaderboardTicker(
                                         modifier = Modifier.weight(1f)
                                     )
                                     Text(
-                                        text = "L${entry.lap}/${entry.totalLaps}",
-                                        fontSize = 7.3.sp,
+                                        text = "${entry.meters}m",
+                                        fontSize = 7.6.sp,
                                         lineHeight = 9.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = GiftGold.copy(alpha = 0.90f),

@@ -194,6 +194,7 @@ class RaceGameController(
                 boostRemainingSeconds = 0f,
                 boostMultiplier = 1f,
                 boostKind = 0,
+                shieldRemainingSeconds = 0f,
                 stunRemainingSeconds = 0f,
                 totalLikes = 0,
                 currentSpeed = 0f,
@@ -254,7 +255,7 @@ class RaceGameController(
                     remainingSeconds = state.settings.raceDurationMinutes * 60
                 )
             }
-            showNotice("Lomba Ronde #${_state.value.roundNumber} (${_state.value.settings.totalLaps} LAP) DIMULAI! Tap-tap layar untuk lari!")
+            showNotice("Lomba Ronde #${_state.value.roundNumber} (${RACE_TRACK_METERS}m) DIMULAI! Tap-tap layar untuk melesat!")
             startTickLoop()
             if (_state.value.isAutoTapTestEnabled) {
                 startAutoTapLoop()
@@ -312,6 +313,7 @@ class RaceGameController(
                 progress = 0f,
                 boostRemainingSeconds = 0f,
                 boostMultiplier = 1f,
+                shieldRemainingSeconds = 0f,
                 stunRemainingSeconds = 0f,
                 totalLikes = 0,
                 currentSpeed = 0f,
@@ -564,25 +566,43 @@ class RaceGameController(
         username: String,
         avatarUrl: String,
         giftName: String,
-        uniqueId: String = ""
+        uniqueId: String = "",
+        coinValue: Int = 0
     ) {
         val cleanName = username.trim().ifBlank { "Penonton" }
         val key = resolveUserKey(cleanName, uniqueId)
         val normalizedGift = giftName.trim().lowercase()
         val settings = _state.value.settings
+        val safeCoins = coinValue.coerceAtLeast(0)
 
-        val isEntryGift = matchesGift(normalizedGift, settings.entryGiftName, listOf("love orange"))
-        val isBoost1Gift = matchesGift(normalizedGift, settings.boost1GiftName, listOf("rose", "mawar"))
-        val isBoost2Gift = matchesGift(normalizedGift, settings.boost2GiftName, listOf("rosa", "boba", "ice cream"))
-        val isRocketGift = matchesGift(normalizedGift, settings.rocketGiftName, listOf("donut", "donat", "doughnut"))
+        val isEntryGift = matchesGift(normalizedGift, settings.entryGiftName, listOf("love orange", "love oren"))
+        val isBoost1Gift = matchesGift(normalizedGift, settings.boost1GiftName, listOf("rose", "mawar", "aroma cinta"))
+        val isBoost2Gift = matchesGift(normalizedGift, settings.boost2GiftName, listOf("rosa", "buket bunga", "boba", "ice cream"))
+        val isRocketGift = matchesGift(normalizedGift, settings.rocketGiftName, listOf("donut", "donat", "doughnut", "topi dan kumis"))
+        val isKnownSpecialGift = isEntryGift || isBoost1Gift || isBoost2Gift || isRocketGift
 
         if (isEntryGift) {
             handleEntryGift(key, cleanName, uniqueId, avatarUrl, settings.entryGiftName)
         }
 
-        if (_state.value.status == RaceStatus.RUNNING) {
-            when {
-                isBoost2Gift -> applyBoost(
+        if (_state.value.status != RaceStatus.RUNNING) {
+            if (!isEntryGift && settings.registrationMode == RaceRegistrationMode.STRICT_FOLLOW_GIFT) {
+                val alreadyInRace = _state.value.participants.any { matchesRunnerIdentity(it, key, cleanName, uniqueId) }
+                if (!alreadyInRace) {
+                    val coinSuffix = if (safeCoins > 0) " ($safeCoins koin)" else ""
+                    showNotice("@$cleanName kirim \"$giftName\"$coinSuffix • Follow + kirim \"${settings.entryGiftName}\" untuk ikut!")
+                }
+            }
+            return
+        }
+
+        val isRegisteredActive = _state.value.participants.any {
+            !it.isFinished && matchesRunnerIdentity(it, key, cleanName, uniqueId)
+        }
+
+        if (isBoost2Gift) {
+            if (isRegisteredActive) {
+                applyBoost(
                     userKey = key,
                     username = cleanName,
                     uniqueId = uniqueId,
@@ -591,7 +611,15 @@ class RaceGameController(
                     multiplier = settings.boost2SpeedMultiplier,
                     boostKind = 2
                 )
-                isBoost1Gift -> applyBoost(
+            } else {
+                notifyUnregisteredGift(cleanName, giftName, safeCoins, settings)
+            }
+            return
+        }
+
+        if (isBoost1Gift) {
+            if (isRegisteredActive) {
+                applyBoost(
                     userKey = key,
                     username = cleanName,
                     uniqueId = uniqueId,
@@ -600,8 +628,101 @@ class RaceGameController(
                     multiplier = settings.boost1SpeedMultiplier,
                     boostKind = 1
                 )
-                isRocketGift -> launchRocket(senderKey = key, senderName = cleanName)
+            } else {
+                notifyUnregisteredGift(cleanName, giftName, safeCoins, settings)
             }
+            return
+        }
+
+        if (isRocketGift) {
+            if (isRegisteredActive) {
+                launchRocket(senderKey = key, senderName = cleanName)
+            } else {
+                notifyUnregisteredGift(cleanName, giftName, safeCoins, settings)
+            }
+            return
+        }
+
+        // Fallback otomatis berdasarkan harga koin untuk semua gift lain di luar daftar khusus
+        if (!isKnownSpecialGift) {
+            if (!isRegisteredActive) {
+                notifyUnregisteredGift(cleanName, giftName, safeCoins, settings)
+                return
+            }
+            when {
+                safeCoins >= 99 -> {
+                    // Efek Sultan: Badai Roket (8 pelari acak) + Boost kencang & Perisai untuk pengirim
+                    applyBoost(
+                        userKey = key,
+                        username = cleanName,
+                        uniqueId = uniqueId,
+                        giftLabel = "$giftName ($safeCoins koin)",
+                        durationSeconds = 18,
+                        multiplier = 4.2f,
+                        boostKind = 2,
+                        shieldSeconds = 18,
+                        customNotice = "👑 SULTAN @$cleanName ($giftName • $safeCoins koin): BADAI ROKET + BOOST!"
+                    )
+                    launchSultanRocketStorm(senderKey = key, senderName = cleanName, totalTargets = 8)
+                }
+                safeCoins in 30..98 -> applyBoost(
+                    userKey = key,
+                    username = cleanName,
+                    uniqueId = uniqueId,
+                    giftLabel = "$giftName ($safeCoins koin)",
+                    durationSeconds = 25,
+                    multiplier = 3.8f,
+                    boostKind = 2,
+                    shieldSeconds = 25,
+                    customNotice = "🛡️🔥 @$cleanName MEGA BOOST + PERISAI 25d ($giftName • $safeCoins koin)!"
+                )
+                safeCoins in 10..29 -> applyBoost(
+                    userKey = key,
+                    username = cleanName,
+                    uniqueId = uniqueId,
+                    giftLabel = "$giftName ($safeCoins koin)",
+                    durationSeconds = 15,
+                    multiplier = 3.2f,
+                    boostKind = 2,
+                    customNotice = "⚡ @$cleanName SUPER BOOST 15d ($giftName • $safeCoins koin)!"
+                )
+                safeCoins in 5..9 -> applyBoost(
+                    userKey = key,
+                    username = cleanName,
+                    uniqueId = uniqueId,
+                    giftLabel = "$giftName ($safeCoins koin)",
+                    durationSeconds = 10,
+                    multiplier = 1.35f,
+                    boostKind = 1,
+                    shieldSeconds = 10,
+                    customNotice = "🛡️ @$cleanName PERISAI KEBAL ROKET 10d + Boost ($giftName • $safeCoins koin)!"
+                )
+                safeCoins in 1..4 -> applyBoost(
+                    userKey = key,
+                    username = cleanName,
+                    uniqueId = uniqueId,
+                    giftLabel = "$giftName ($safeCoins koin)",
+                    durationSeconds = 8,
+                    multiplier = 2.0f,
+                    boostKind = 1,
+                    customNotice = "🚀 @$cleanName SPEED BOOST 8d ($giftName • $safeCoins koin)!"
+                )
+                else -> showNotice("@$cleanName mengirim gift \"$giftName\"!")
+            }
+        }
+    }
+
+    private fun notifyUnregisteredGift(
+        cleanName: String,
+        giftName: String,
+        coins: Int,
+        settings: RaceGameSettings
+    ) {
+        val coinSuffix = if (coins > 0) " ($coins koin)" else ""
+        if (settings.registrationMode == RaceRegistrationMode.STRICT_FOLLOW_GIFT) {
+            showNotice("@$cleanName kirim \"$giftName\"$coinSuffix • Wajib Follow + \"${settings.entryGiftName}\" untuk ikut!")
+        } else {
+            showNotice("@$cleanName kirim \"$giftName\"$coinSuffix • Ikut ronde berikutnya!")
         }
     }
 
@@ -704,7 +825,9 @@ class RaceGameController(
         giftLabel: String,
         durationSeconds: Int,
         multiplier: Float,
-        boostKind: Int
+        boostKind: Int,
+        shieldSeconds: Int = 0,
+        customNotice: String? = null
     ) {
         val targetIndex = _state.value.participants.indexOfFirst {
             !it.isFinished && matchesRunnerIdentity(it, userKey, username, uniqueId)
@@ -725,6 +848,11 @@ class RaceGameController(
                 ),
                 boostMultiplier = maxOf(runner.boostMultiplier, multiplier),
                 boostKind = if (boostKind == 2 || runner.boostKind == 2) 2 else 1,
+                shieldRemainingSeconds = if (shieldSeconds > 0) {
+                    maxOf(runner.shieldRemainingSeconds, shieldSeconds.toFloat())
+                } else {
+                    runner.shieldRemainingSeconds
+                },
                 stunRemainingSeconds = 0f
             )
             val snapshot = computeRenderSnapshot(updated, state.status)
@@ -736,7 +864,45 @@ class RaceGameController(
             )
         }
         _soundEvents.tryEmit(RaceSoundEvent.BoostPowerUp)
-        showNotice("@$username AUTO BOOST $giftLabel (${durationSeconds}d • x$multiplier)!")
+        showNotice(customNotice ?: "@$username AUTO BOOST $giftLabel (${durationSeconds}d • x$multiplier)!")
+    }
+
+    private fun launchSultanRocketStorm(senderKey: String, senderName: String, totalTargets: Int = 8) {
+        val current = _state.value
+        val activeRunners = current.participants.filter { !it.isFinished }
+        if (activeRunners.isEmpty()) return
+
+        val nonSenderPool = activeRunners.filter { it.userKey != senderKey }
+        val targetPool = if (nonSenderPool.isNotEmpty()) nonSenderPool else activeRunners
+        val picked = targetPool.shuffled().take(minOf(totalTargets, targetPool.size))
+        if (picked.isEmpty()) return
+
+        val chunks = picked.chunked(4)
+        val newProjectiles = chunks.mapIndexed { idx, group ->
+            val primary = group.first()
+            val avgProgress = group.map { it.progress }.average().toFloat().coerceIn(0f, 1f)
+            val laneIdx = primary.laneIndex.mod(6)
+            val laneFrac = (laneIdx + 0.5f) / 6f
+            ActiveRocketProjectile(
+                senderName = senderName,
+                targetUserKey = primary.userKey,
+                targetUserKeys = group.map { it.userKey },
+                targetLaneIndex = primary.laneIndex,
+                startProgress = (avgProgress - 0.18f).coerceIn(0f, 0.82f),
+                targetProgress = avgProgress.coerceIn(0.05f, 1f),
+                startNormalizedX = 0.04f,
+                startNormalizedY = if (idx % 2 == 0) 0.12f else 0.90f,
+                targetNormalizedX = (0.42f + idx * 0.18f).coerceIn(0.32f, 0.78f),
+                targetNormalizedY = (0.24f + laneFrac * 0.56f).coerceIn(0.24f, 0.80f),
+                flightProgress = 0f
+            )
+        }
+
+        _state.update { state ->
+            state.copy(activeRockets = state.activeRockets + newProjectiles)
+        }
+        _soundEvents.tryEmit(RaceSoundEvent.RocketLaunch)
+        showNotice("👑 BADAI ROKET SULTAN! ${picked.size} pelari acak dibidik @$senderName!")
     }
 
     private fun launchRocket(senderKey: String, senderName: String) {
@@ -758,21 +924,15 @@ class RaceGameController(
         val primaryTarget = selectedTargets.first()
         val avgProgress = selectedTargets.map { it.progress }.average().toFloat().coerceIn(0f, 1f)
 
-        // Roket meluncur dari sudut layar langsung menuju posisi pelari target di lintasan oval
+        // Roket meluncur dari sudut layar menuju target pelari di jalur lintasan lurus horizontal
         val fromBottom = !rocketLaunchToggle
         rocketLaunchToggle = !rocketLaunchToggle
         val startNormX = 0.04f
-        val startNormY = if (fromBottom) 0.88f else 0.14f
-        val targetLapFrac = computeLapFraction(primaryTarget.progress, current.settings.totalLaps)
-        val targetOvalPt = computeOvalTrackPoint(
-            lapFraction = targetLapFrac,
-            cx = 0.50f,
-            cy = 0.50f,
-            rx = 0.36f,
-            ry = 0.30f
-        )
-        val targetNormX = targetOvalPt.x.coerceIn(0.14f, 0.86f)
-        val targetNormY = targetOvalPt.y.coerceIn(0.16f, 0.84f)
+        val startNormY = if (fromBottom) 0.90f else 0.12f
+        val laneIdx = primaryTarget.laneIndex.mod(6)
+        val laneFrac = (laneIdx + 0.5f) / 6f
+        val targetNormX = (0.50f + ((primaryTarget.progress - avgProgress) * 1.4f)).coerceIn(0.32f, 0.78f)
+        val targetNormY = (0.24f + laneFrac * 0.56f).coerceIn(0.24f, 0.80f)
 
         val projectile = ActiveRocketProjectile(
             senderName = senderName,
@@ -836,20 +996,23 @@ class RaceGameController(
                 var someoneFinished = false
                 var anyParticipantChanged = false
                 var hitRunnerCount = 0
+                var blockedByShieldCount = 0
                 val nowElapsed = nowMs - raceStartElapsedMs
 
                 val nextParticipants = current.participants.map { runner ->
                     val hitByRocket = impactedTargets.contains(runner.userKey) && !runner.isFinished
                     val hadBoost = runner.boostRemainingSeconds > 0.05f
+                    val hadShield = runner.shieldRemainingSeconds > 0.05f
                     val hadStun = runner.stunRemainingSeconds > 0.05f
                     val hadJog = runner.jogCooldownSeconds > 0.05f
 
                     if (runner.isFinished) {
-                        if (hadBoost || hadStun || hadJog || runner.currentSpeed > 0f || runner.tapIntensity > 0f) {
+                        if (hadBoost || hadShield || hadStun || hadJog || runner.currentSpeed > 0f || runner.tapIntensity > 0f) {
                             anyParticipantChanged = true
                             runner.copy(
                                 boostRemainingSeconds = 0f,
                                 boostMultiplier = 1f,
+                                shieldRemainingSeconds = 0f,
                                 stunRemainingSeconds = 0f,
                                 currentSpeed = 0f,
                                 tapIntensity = 0f,
@@ -858,28 +1021,34 @@ class RaceGameController(
                         } else {
                             runner
                         }
-                    } else if (!hitByRocket && !hadBoost && !hadStun && !hadJog && runner.currentSpeed <= 0f) {
-                        // Fast-path: pelari diam tanpa boost/stun/jogging tidak perlu alokasi objek baru (hemat GC)
+                    } else if (!hitByRocket && !hadBoost && !hadShield && !hadStun && !hadJog && runner.currentSpeed <= 0f) {
+                        // Fast-path: pelari diam tanpa boost/perisai/stun/jogging tidak perlu alokasi objek baru (hemat GC)
                         runner
                     } else {
                         var boostLeft = (runner.boostRemainingSeconds - dtSec).coerceAtLeast(0f)
                         var boostMult = if (boostLeft > 0.05f) runner.boostMultiplier else 1f
                         var activeBoostKind = if (boostLeft > 0.05f) runner.boostKind else 0
+                        val shieldLeft = (runner.shieldRemainingSeconds - dtSec).coerceAtLeast(0f)
                         var stunLeft = (runner.stunRemainingSeconds - dtSec).coerceAtLeast(0f)
                         var jogLeft = (runner.jogCooldownSeconds - dtSec).coerceAtLeast(0f)
                         var knockedProgress = runner.progress
 
                         if (hitByRocket) {
-                            hitRunnerCount++
-                            // Damage besar: mundur ~8%-15% (berdasarkan pengaturan) + stun penuh
-                            val variance = 0.85f + (Math.random().toFloat() * 0.30f)
-                            val knockbackAmount = (baseKnockback * variance).coerceIn(0.05f, 0.30f)
-                            knockedProgress = (runner.progress - knockbackAmount).coerceAtLeast(0f)
-                            stunLeft = stunDurationSec
-                            boostLeft = 0f
-                            boostMult = 1f
-                            activeBoostKind = 0
-                            jogLeft = 0f
+                            if (shieldLeft > 0.05f) {
+                                // Perisai kebal roket memblokir ledakan sepenuhnya!
+                                blockedByShieldCount++
+                            } else {
+                                hitRunnerCount++
+                                // Damage besar: mundur ~8%-15% (berdasarkan pengaturan) + stun penuh
+                                val variance = 0.85f + (Math.random().toFloat() * 0.30f)
+                                val knockbackAmount = (baseKnockback * variance).coerceIn(0.05f, 0.30f)
+                                knockedProgress = (runner.progress - knockbackAmount).coerceAtLeast(0f)
+                                stunLeft = stunDurationSec
+                                boostLeft = 0f
+                                boostMult = 1f
+                                activeBoostKind = 0
+                                jogLeft = 0f
+                            }
                         }
 
                         anyParticipantChanged = true
@@ -889,6 +1058,7 @@ class RaceGameController(
                                 boostRemainingSeconds = boostLeft,
                                 boostMultiplier = boostMult,
                                 boostKind = activeBoostKind,
+                                shieldRemainingSeconds = shieldLeft,
                                 stunRemainingSeconds = stunLeft,
                                 currentSpeed = 0f,
                                 tapIntensity = 0f,
@@ -922,9 +1092,9 @@ class RaceGameController(
 
                             val nextProgress = (runner.progress + effectiveSpeed * dtSec).coerceAtMost(1f)
                             val phaseSpeedRad = when {
-                                isBoostingNow -> 24f + (boostMult * 3f)
-                                effectiveSpeed > IDLE_SPEED_THRESHOLD -> 10f + (nextIntensity * 14f)
-                                jogLeft > 0.05f -> 4f + (jogLeft / JOG_COOLDOWN_SECONDS) * 6f
+                                isBoostingNow -> 34f + (boostMult * 4.0f)
+                                effectiveSpeed > IDLE_SPEED_THRESHOLD -> 14f + (nextIntensity * 22f)
+                                jogLeft > 0.05f -> 7.5f + (jogLeft / JOG_COOLDOWN_SECONDS) * 8f
                                 else -> 0f
                             }
                             val nextPhase = runner.runPhase + (phaseSpeedRad * dtSec)
@@ -936,6 +1106,7 @@ class RaceGameController(
                                     boostRemainingSeconds = boostLeft,
                                     boostMultiplier = boostMult,
                                     boostKind = activeBoostKind,
+                                    shieldRemainingSeconds = shieldLeft,
                                     stunRemainingSeconds = stunLeft,
                                     currentSpeed = 0f,
                                     tapIntensity = 0f,
@@ -950,6 +1121,7 @@ class RaceGameController(
                                     boostRemainingSeconds = boostLeft,
                                     boostMultiplier = boostMult,
                                     boostKind = activeBoostKind,
+                                    shieldRemainingSeconds = shieldLeft,
                                     stunRemainingSeconds = stunLeft,
                                     currentSpeed = decayedTapSpeed,
                                     tapIntensity = nextIntensity,
@@ -965,7 +1137,7 @@ class RaceGameController(
                     _soundEvents.tryEmit(RaceSoundEvent.RocketExplosion)
                     detonatedRockets.map { rocket ->
                         val localHits = rocket.targetUserKeys.size.coerceAtLeast(1)
-                        val displayHits = if (detonatedRockets.size == 1 && hitRunnerCount > 0) {
+                        val displayHits = if (detonatedRockets.size == 1) {
                             hitRunnerCount
                         } else {
                             localHits
@@ -998,8 +1170,13 @@ class RaceGameController(
 
                 if (newExplosions.isNotEmpty()) {
                     val lastBlast = newExplosions.last()
+                    val shieldNote = if (blockedByShieldCount > 0) {
+                        " (🛡️ $blockedByShieldCount kebal roket!)"
+                    } else {
+                        ""
+                    }
                     showBoomBanner(
-                        "BOOM! @${lastBlast.senderName.removePrefix("@")} menjatuhkan ${lastBlast.hitCount} pelari!"
+                        "BOOM! @${lastBlast.senderName.removePrefix("@")} menjatuhkan ${lastBlast.hitCount} pelari!$shieldNote"
                     )
                 }
 
@@ -1397,17 +1574,17 @@ class RaceGameController(
 
     companion object {
         private const val TICK_INTERVAL_MS = 33L
-        // Kalibrasi maraton 5 lap (~3–5 menit) agar penonton punya banyak waktu tap-tap & lempar Roket Donat
-        private const val LIKE_INSTANT_STEP = 0.00028f
-        private const val TAP_VELOCITY_IMPULSE = 0.00085f
-        private const val MAX_TAP_SPEED = 0.0072f
-        private const val BOOST_BASE_SPEED_PER_SEC = 0.0048f
-        private const val IDLE_SPEED_THRESHOLD = 0.00025f
-        private const val TAP_COAST_HOLD_MS = 1000L
-        private const val TAP_STOP_TIMEOUT_MS = 4500L
-        private const val TAP_DECAY_RATE = 0.48f
+        // Kalibrasi sprint panjang 500m: tap-tap super responsif namun lomba tetap seru (~1.5–4 menit)
+        private const val LIKE_INSTANT_STEP = 0.00055f
+        private const val TAP_VELOCITY_IMPULSE = 0.0022f
+        private const val MAX_TAP_SPEED = 0.0155f
+        private const val BOOST_BASE_SPEED_PER_SEC = 0.0068f
+        private const val IDLE_SPEED_THRESHOLD = 0.0003f
+        private const val TAP_COAST_HOLD_MS = 1150L
+        private const val TAP_STOP_TIMEOUT_MS = 4600L
+        private const val TAP_DECAY_RATE = 0.42f
         private const val JOG_COOLDOWN_SECONDS = 4.2f
-        private const val AUTO_TAP_INTERVAL_MS = 190L
+        private const val AUTO_TAP_INTERVAL_MS = 175L
         private const val ROCKET_FLIGHT_SECONDS = RACE_ROCKET_FLIGHT_SECONDS
         private const val ROCKET_MIN_TARGETS = 3
         private const val ROCKET_MAX_TARGETS = 5

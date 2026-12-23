@@ -126,7 +126,8 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                     username = gift.username,
                     avatarUrl = gift.avatarUrl,
                     giftName = giftName,
-                    uniqueId = gift.uniqueId
+                    uniqueId = gift.uniqueId,
+                    coinValue = gift.coinValue
                 )
                 val mapping = findMappingForGift(giftName)
                 val queuedVideo = QueuedGiftVideo(

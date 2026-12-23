@@ -74,6 +74,7 @@ data class RaceParticipant(
     val boostRemainingSeconds: Float = 0f,
     val boostMultiplier: Float = 1f,
     val boostKind: Int = 0, // 0 = none, 1 = Mawar, 2 = Rosa
+    val shieldRemainingSeconds: Float = 0f,
     val stunRemainingSeconds: Float = 0f,
     val totalLikes: Int = 0,
     val currentSpeed: Float = 0f,
@@ -85,16 +86,17 @@ data class RaceParticipant(
     val finishTimeMs: Long? = null
 ) {
     val isBoosted: Boolean get() = boostRemainingSeconds > 0.05f
+    val isShielded: Boolean get() = shieldRemainingSeconds > 0.05f
     val isStunned: Boolean get() = stunRemainingSeconds > 0.05f
     val isFinished: Boolean get() = finishOrder != null || progress >= 1f
     val isJogging: Boolean get() = !isStunned && !isFinished && jogCooldownSeconds > 0.05f
-    val isMoving: Boolean get() = !isStunned && !isFinished && (currentSpeed > 0.00025f || isBoosted || isJogging)
+    val isMoving: Boolean get() = !isStunned && !isFinished && (currentSpeed > 0.0003f || isBoosted || isJogging)
     val strideIntensity: Float
         get() = when {
             isStunned || isFinished -> 0f
-            isBoosted -> maxOf(1.25f, tapIntensity)
-            currentSpeed > 0.00025f -> tapIntensity.coerceIn(0.50f, 1.5f)
-            isJogging -> (jogCooldownSeconds / 4.0f).coerceIn(0.28f, 0.52f)
+            isBoosted -> maxOf(1.35f, tapIntensity)
+            currentSpeed > 0.0003f -> tapIntensity.coerceIn(0.55f, 1.8f)
+            isJogging -> (jogCooldownSeconds / 4.0f).coerceIn(0.32f, 0.58f)
             else -> 0f
         }
 }
@@ -153,7 +155,7 @@ data class RaceGameUiState(
 const val RACE_TOP_RENDER_LIMIT: Int = 10
 const val RACE_MAX_TRAILING_DOTS: Int = 50
 const val RACE_TOTAL_LAPS: Int = 5
-const val RACE_TRACK_METERS: Int = 2000 // 5 Lap x 400m lintasan stadion oval
+const val RACE_TRACK_METERS: Int = 500 // Lintasan lurus panjang 500m (penanda tiap 50m)
 const val RACE_ROCKET_FLIGHT_SECONDS: Float = 10.0f
 val raceMaxParticipantOptions: List<Int> = listOf(10, 20, 50, 100, 0)
 

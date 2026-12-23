@@ -60,8 +60,9 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
+import com.example.game.RACE_TRACK_METERS
 import com.example.game.RaceParticipant
-import com.example.game.computeCurrentLap
+import kotlin.math.roundToInt
 import com.example.ui.theme.ConnectedGreen
 import com.example.ui.theme.GiftAmber
 import com.example.ui.theme.GiftGold
@@ -208,9 +209,9 @@ fun RaceWinnerOverlay(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            val runnerLap = computeCurrentLap(runner.progress)
+                            val runnerMeters = (runner.progress.coerceIn(0f, 1f) * RACE_TRACK_METERS).roundToInt()
                             Text(
-                                text = "LAP $runnerLap/5 • ${(runner.progress * 100).toInt()}% • ${runner.totalLikes} like",
+                                text = "${runnerMeters}m • ${(runner.progress * 100).toInt()}% • ${runner.totalLikes} like",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary,
                                 fontSize = 10.sp
@@ -382,9 +383,9 @@ private fun PodiumCard(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
-                val pLap = computeCurrentLap(participant.progress)
+                val pMeters = (participant.progress.coerceIn(0f, 1f) * RACE_TRACK_METERS).roundToInt()
                 Text(
-                    text = "LAP $pLap/5 • ${(participant.progress * 100).toInt()}%",
+                    text = "${pMeters}m • ${(participant.progress * 100).toInt()}%",
                     fontSize = if (isChampion) 11.5.sp else 9.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = accent

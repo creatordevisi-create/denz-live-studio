@@ -58,6 +58,8 @@ function connectTikTok(rawUsername) {
       user: data.nickname || data.uniqueId || 'Penonton',
       avatar: data.profilePictureUrl || '',
       giftName: data.giftName || 'Rose',
+      diamondCount: typeof data.diamondCount === 'number' ? data.diamondCount : (typeof data.diamond_count === 'number' ? data.diamond_count : 1),
+      repeatCount: typeof data.repeatCount === 'number' ? data.repeatCount : 1,
     });
   });
 
