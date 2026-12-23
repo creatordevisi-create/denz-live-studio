@@ -133,22 +133,47 @@ class TikTokWebSocketManager {
 
     internal fun handleIncomingJson(rawJson: String) {
         try {
-            val json = JSONObject(rawJson)
-            val event = json.optString("event", "").lowercase()
-            val rawUniqueId = json.optString("uniqueId", "").trim()
-            val rawUser = json.optString("user", "")
-                .ifBlank { json.optString("username", "") }
-                .ifBlank { json.optString("nickname", "") }
+            val root = JSONObject(rawJson)
+            val event = root.optString("event", "")
+                .ifBlank { root.optString("type", "") }
+                .lowercase()
+            val payload = root.optJSONObject("data") ?: root
+            val userObj = payload.optJSONObject("user")
+                ?: payload.optJSONObject("author")
+                ?: payload.optJSONObject("sender")
+                ?: root.optJSONObject("user")
+
+            fun optNonObjectString(obj: JSONObject?, key: String): String {
+                if (obj == null || !obj.has(key) || obj.isNull(key)) return ""
+                val raw = obj.opt(key) ?: return ""
+                return if (raw is JSONObject) "" else raw.toString().trim()
+            }
+
+            val rawUniqueId = optNonObjectString(userObj, "uniqueId")
+                .ifBlank { optNonObjectString(payload, "uniqueId") }
+                .ifBlank { optNonObjectString(root, "uniqueId") }
+            val rawUser = optNonObjectString(userObj, "nickname")
+                .ifBlank { optNonObjectString(userObj, "username") }
+                .ifBlank { optNonObjectString(payload, "user") }
+                .ifBlank { optNonObjectString(payload, "username") }
+                .ifBlank { optNonObjectString(payload, "nickname") }
+                .ifBlank { optNonObjectString(root, "user") }
+                .ifBlank { optNonObjectString(root, "username") }
+                .ifBlank { optNonObjectString(root, "nickname") }
                 .ifBlank { rawUniqueId }
                 .ifBlank { "Penonton" }
             val user = rawUser
             val uniqueId = rawUniqueId.ifBlank { user }
-            val avatar = json.optString("avatar", "").ifBlank { buildAvatarUrl(uniqueId) }
+            val avatar = optNonObjectString(userObj, "avatar")
+                .ifBlank { optNonObjectString(userObj, "profilePictureUrl") }
+                .ifBlank { optNonObjectString(payload, "avatar") }
+                .ifBlank { optNonObjectString(payload, "profilePictureUrl") }
+                .ifBlank { buildAvatarUrl(uniqueId) }
 
             when (event) {
                 "chat", "comment" -> {
-                    val commentText = json.optString("comment", "").ifBlank {
-                        json.optString("message", "")
+                    val commentText = optNonObjectString(payload, "comment").ifBlank {
+                        optNonObjectString(payload, "message")
                     }
                     if (commentText.isNotBlank()) {
                         val chatComment = TikTokComment(
@@ -164,8 +189,8 @@ class TikTokWebSocketManager {
                 }
 
                 "gift" -> {
-                    val giftName = json.optString("giftName", "").ifBlank {
-                        json.optString("name", "Rose")
+                    val giftName = optNonObjectString(payload, "giftName").ifBlank {
+                        optNonObjectString(payload, "name")
                     }.ifBlank { "Rose" }
                     val giftComment = TikTokComment(
                         username = user,
@@ -196,8 +221,13 @@ class TikTokWebSocketManager {
                 }
 
                 "like" -> {
-                    val count = json.optInt("count", 1).coerceAtLeast(1)
-                    val total = json.optInt("totalLikeCount", -1)
+                    val count = when {
+                        payload.has("count") -> payload.optInt("count", 1)
+                        payload.has("likeCount") -> payload.optInt("likeCount", 1)
+                        payload.has("likes") -> payload.optInt("likes", 1)
+                        else -> 1
+                    }.coerceAtLeast(1)
+                    val total = payload.optInt("totalLikeCount", -1)
                     if (total >= 0) {
                         _likeCount.value = total
                     } else {
@@ -224,9 +254,9 @@ class TikTokWebSocketManager {
 
                 "roomuser", "room_user", "viewer", "viewers", "room" -> {
                     val count = when {
-                        json.has("viewerCount") -> json.optInt("viewerCount", -1)
-                        json.has("count") -> json.optInt("count", -1)
-                        json.has("viewers") -> json.optInt("viewers", -1)
+                        payload.has("viewerCount") -> payload.optInt("viewerCount", -1)
+                        payload.has("count") -> payload.optInt("count", -1)
+                        payload.has("viewers") -> payload.optInt("viewers", -1)
                         else -> -1
                     }
                     if (count >= 0) {

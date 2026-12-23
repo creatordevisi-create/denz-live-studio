@@ -138,7 +138,7 @@
     <string name="race_info_entry_prefix">Kirim </string>
     <string name="race_info_entry_suffix"> Untuk Ikut Balap!</string>
     <string name="race_info_boost">Tap-tap Layar / Gift %1$s &amp; %2$s untuk Boost!</string>
-    <string name="race_speed_boost_badge">AUTO BOOST %1$ds</string>
+    <string name="race_speed_boost_badge">+SPEED BOOST! %1$ds</string>
     <string name="race_btn_settings_full">Pengaturan Game</string>
     <string name="race_finish_arch">FINISH</string>
     <string name="race_btn_test_panel">Panel Tes</string>
@@ -149,7 +149,7 @@
     <string name="race_test_tap_like">Tap-Tap (+10 Like)</string>
     <string name="race_test_boost_rose">Boost Mawar (Rose)</string>
     <string name="race_test_boost_donut">Boost Donat</string>
-    <string name="race_test_rocket">Bom Roket</string>
+    <string name="race_test_rocket">Tes Roket (Donat)</string>
     <string name="race_test_finish">Selesai / Finis</string>
     <string name="btn_clean_screen">Mode Bersih</string>
     <string name="cd_enable_clean_screen">Aktifkan Mode Bersih Layar</string>

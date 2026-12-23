@@ -571,6 +571,13 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
 
     fun simulateLike() {
         webSocketManager.simulateLike()
+        val raceState = raceGameController.state.value
+        if (raceState.isGameModeVisible &&
+            raceState.status == RaceStatus.RUNNING &&
+            raceState.participants.isNotEmpty()
+        ) {
+            raceGameController.simulateTapLikeForRandom()
+        }
     }
 
     fun onGiftVideoFinished() {
@@ -780,6 +787,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     fun simulateRaceFollowOnly() = raceGameController.simulateFollowOnly()
     fun simulateRaceRunnerJoin() = raceGameController.simulateRunnerJoin()
     fun simulateRaceTapLike() = raceGameController.simulateTapLikeForRandom()
+    fun tapRaceTrackLeader() = raceGameController.onTapTrackLeader()
     fun simulateRaceBoost1() = raceGameController.simulateBoost1ForLeader()
     fun simulateRaceBoost2() = raceGameController.simulateBoost2ForTrailing()
     fun simulateRaceRocket() = raceGameController.simulateRocketAttack()

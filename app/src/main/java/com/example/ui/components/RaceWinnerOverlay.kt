@@ -97,7 +97,7 @@ fun RaceWinnerOverlay(
 
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = StudioCharcoal.copy(alpha = 0.94f),
+        color = StudioCharcoal.copy(alpha = 0.80f),
         border = BorderStroke(
             width = 1.5.dp,
             brush = Brush.horizontalGradient(listOf(GiftGold, TikTokCyan, GiftAmber))

@@ -64,9 +64,10 @@ private val runnerBoostFlameBrush = Brush.horizontalGradient(
 internal class RunnerScratchPaths {
     val primaryPath: Path = Path()
     val secondaryPath: Path = Path()
-    val outlineStrokeThin: Stroke = Stroke(width = 1.1f)
-    val outlineStrokeStar: Stroke = Stroke(width = 0.9f, join = StrokeJoin.Round)
-    val boostFlameStroke: Stroke = Stroke(width = 2.2f, cap = StrokeCap.Round)
+    val outlineStrokeThin: Stroke = Stroke(width = 1.4f, join = StrokeJoin.Round)
+    val outlineStrokeBold: Stroke = Stroke(width = 2.15f, join = StrokeJoin.Round)
+    val outlineStrokeStar: Stroke = Stroke(width = 1.15f, join = StrokeJoin.Round)
+    val boostFlameStroke: Stroke = Stroke(width = 2.5f, cap = StrokeCap.Round)
 }
 
 @Composable
@@ -130,8 +131,8 @@ internal fun RaceCartoonRunner(
 }
 
 /**
- * Menggambar satu sprite pelari kartun chibi atletik ber-outline tegas langsung di dalam Canvas bersama.
- * - Normal: wajah tersenyum fokus + mata berbinar + ayunan lari lebar
+ * Menggambar satu sprite pelari kartun chibi atletik ber-outline hitam tebal langsung di dalam Canvas bersama.
+ * - Normal: wajah tersenyum fokus + mata berbinar + ayunan tangan & kaki lebar
  * - Speed Boost: wajah penuh semangat berapi-api + aura api oranye-kuning + ikon Rose/Donat
  * - Stunned: terpental/terjatuh ke belakang dengan mata X, mulut kaget, & bintang kuning berputar
  */
@@ -162,9 +163,14 @@ internal fun DrawScope.drawCartoonRunnerSprite(
         else -> jerseyColor
     }
     val hasHeadband = !isPonytailStyle || isBoosted
-    val shortsColor = if (laneIndex % 4 == 2) Color(0xFF283593) else Color(0xFF263238)
+    val shortsColor = when (laneIndex % 4) {
+        1 -> Color(0xFF1E3A8A)
+        2 -> Color(0xFF1F2937)
+        else -> Color(0xFF263238)
+    }
     val outline = runnerOutlineColor
-    val strokeW = (h * 0.048f).coerceIn(1.3f, 2.9f)
+    val strokeW = (h * 0.056f).coerceIn(1.75f, 3.6f)
+    val boldStroke = if (h >= 72f) scratch.outlineStrokeBold else scratch.outlineStrokeThin
 
     val activePower = when {
         isStunned -> 0f
@@ -175,64 +181,64 @@ internal fun DrawScope.drawCartoonRunnerSprite(
     val amp = activePower.coerceIn(0f, 1.18f)
     val isVisiblyRunning = activePower > 0.05f
 
-    val bob = if (isVisiblyRunning) -abs(sin(effectivePhase)) * (h * 0.115f * amp) else 0f
+    val bob = if (isVisiblyRunning) -abs(sin(effectivePhase)) * (h * 0.11f * amp) else 0f
     val swing = if (isVisiblyRunning) sin(effectivePhase) * amp.coerceAtLeast(0.45f) else 0.08f
 
     val cx = left + w * 0.54f
-    val baseFootY = top + h * 0.91f
-    val hipY = top + h * 0.64f + bob
-    val shoulderY = top + h * 0.45f + bob
-    val headCenterY = top + h * 0.255f + bob
-    val headRadius = h * 0.192f // Proporsi chibi kepala besar-lucu
+    val baseFootY = top + h * 0.93f
+    val hipY = top + h * 0.67f + bob
+    val shoulderY = top + h * 0.485f + bob
+    val headCenterY = top + h * 0.27f + bob
+    val headRadius = h * 0.21f // Proporsi kepala chibi besar-ekspresif
 
     // Bayangan oval di lintasan
     val shadowScale = (1f + bob / (h * 0.5f)).coerceIn(0.66f, 1f)
     drawOval(
         color = Color.Black.copy(alpha = 0.28f * shadowScale),
-        topLeft = Offset(cx - w * 0.25f * shadowScale, baseFootY - h * 0.045f),
-        size = Size(w * 0.50f * shadowScale, h * 0.095f)
+        topLeft = Offset(cx - w * 0.26f * shadowScale, baseFootY - h * 0.045f),
+        size = Size(w * 0.52f * shadowScale, h * 0.095f)
     )
 
     // Mode padat (120+ pelari non-Top-10): super ringan 60fps tanpa alokasi berlebih
     if (compactMode && !isBoosted && !isStunned) {
         val leanDeg = if (activePower >= 0.45f) 12f else if (isVisiblyRunning) 5f else 0f
         rotate(degrees = leanDeg, pivot = Offset(cx, hipY)) {
-            val armSw = swing * (w * 0.26f)
-            val legSw = swing * (w * 0.27f)
-            val limbW = (strokeW * 1.95f).coerceAtLeast(1.8f)
+            val armSw = swing * (w * 0.27f)
+            val legSw = swing * (w * 0.28f)
+            val limbW = (strokeW * 1.9f).coerceAtLeast(1.9f)
 
-            drawLine(outline, Offset(cx - w * 0.04f, shoulderY), Offset(cx - armSw, shoulderY + h * 0.12f), strokeWidth = limbW + 1.2f, cap = StrokeCap.Round)
+            drawLine(outline, Offset(cx - w * 0.04f, shoulderY), Offset(cx - armSw, shoulderY + h * 0.12f), strokeWidth = limbW + 1.5f, cap = StrokeCap.Round)
             drawLine(skinColor, Offset(cx - w * 0.04f, shoulderY), Offset(cx - armSw, shoulderY + h * 0.12f), strokeWidth = limbW, cap = StrokeCap.Round)
 
-            drawLine(outline, Offset(cx - w * 0.04f, hipY), Offset(cx - legSw, baseFootY - h * 0.02f), strokeWidth = limbW + 1.2f, cap = StrokeCap.Round)
+            drawLine(outline, Offset(cx - w * 0.04f, hipY), Offset(cx - legSw, baseFootY - h * 0.02f), strokeWidth = limbW + 1.5f, cap = StrokeCap.Round)
             drawLine(skinColor, Offset(cx - w * 0.04f, hipY), Offset(cx - legSw, baseFootY - h * 0.02f), strokeWidth = limbW, cap = StrokeCap.Round)
             drawCircle(Color.White, radius = strokeW * 1.35f, center = Offset(cx - legSw, baseFootY - h * 0.02f))
 
-            drawLine(outline, Offset(cx + w * 0.04f, hipY), Offset(cx + legSw, baseFootY - h * 0.02f), strokeWidth = limbW + 1.2f, cap = StrokeCap.Round)
+            drawLine(outline, Offset(cx + w * 0.04f, hipY), Offset(cx + legSw, baseFootY - h * 0.02f), strokeWidth = limbW + 1.5f, cap = StrokeCap.Round)
             drawLine(skinColor, Offset(cx + w * 0.04f, hipY), Offset(cx + legSw, baseFootY - h * 0.02f), strokeWidth = limbW, cap = StrokeCap.Round)
             drawCircle(Color(0xFFFFD54F), radius = strokeW * 1.4f, center = Offset(cx + legSw, baseFootY - h * 0.02f))
 
             drawRoundRect(
                 color = shortsColor,
-                topLeft = Offset(cx - w * 0.11f, hipY - h * 0.05f),
-                size = Size(w * 0.22f, h * 0.10f),
+                topLeft = Offset(cx - w * 0.115f, hipY - h * 0.05f),
+                size = Size(w * 0.23f, h * 0.105f),
                 cornerRadius = CornerRadius(3f, 3f)
             )
             drawRoundRect(
                 color = jerseyColor,
-                topLeft = Offset(cx - w * 0.12f, shoulderY - h * 0.03f),
-                size = Size(w * 0.24f, h * 0.20f),
+                topLeft = Offset(cx - w * 0.125f, shoulderY - h * 0.03f),
+                size = Size(w * 0.25f, h * 0.205f),
                 cornerRadius = CornerRadius(4f, 4f)
             )
             drawRoundRect(
                 color = outline,
-                topLeft = Offset(cx - w * 0.12f, shoulderY - h * 0.03f),
-                size = Size(w * 0.24f, h * 0.20f),
+                topLeft = Offset(cx - w * 0.125f, shoulderY - h * 0.03f),
+                size = Size(w * 0.25f, h * 0.205f),
                 cornerRadius = CornerRadius(4f, 4f),
                 style = scratch.outlineStrokeThin
             )
 
-            drawLine(outline, Offset(cx + w * 0.05f, shoulderY), Offset(cx + armSw + w * 0.05f, shoulderY + h * 0.11f), strokeWidth = limbW + 1.2f, cap = StrokeCap.Round)
+            drawLine(outline, Offset(cx + w * 0.05f, shoulderY), Offset(cx + armSw + w * 0.05f, shoulderY + h * 0.11f), strokeWidth = limbW + 1.5f, cap = StrokeCap.Round)
             drawLine(skinColor, Offset(cx + w * 0.05f, shoulderY), Offset(cx + armSw + w * 0.05f, shoulderY + h * 0.11f), strokeWidth = limbW, cap = StrokeCap.Round)
 
             drawCircle(skinColor, radius = headRadius, center = Offset(cx + w * 0.01f, headCenterY))
@@ -241,9 +247,9 @@ internal fun DrawScope.drawCartoonRunnerSprite(
         }
 
         if (showHeadDot) {
-            val dotY = headCenterY - headRadius * 1.44f
+            val dotY = headCenterY - headRadius * 1.38f
             val dotR = (h * 0.105f).coerceIn(2.6f, 4.6f)
-            drawCircle(Color.White, radius = dotR + 1.0f, center = Offset(cx, dotY))
+            drawCircle(Color.White, radius = dotR + 1.1f, center = Offset(cx, dotY))
             drawCircle(jerseyColor, radius = dotR, center = Offset(cx, dotY))
         }
         return
@@ -266,7 +272,7 @@ internal fun DrawScope.drawCartoonRunnerSprite(
     if (isBoosted && !isStunned) {
         drawBoostFlameAura(
             cx = cx,
-            cy = shoulderY + h * 0.05f,
+            cy = shoulderY + h * 0.04f,
             w = w,
             h = h,
             phase = effectivePhase,
@@ -290,28 +296,29 @@ internal fun DrawScope.drawCartoonRunnerSprite(
             Offset(cx - w * 0.28f, shoulderY - h * 0.14f)
         } else {
             Offset(
-                x = cx - swing * (w * 0.30f) - w * 0.04f,
-                y = shoulderY + h * 0.11f - abs(swing) * (h * 0.07f)
+                x = cx - swing * (w * 0.31f) - w * 0.04f,
+                y = shoulderY + h * 0.11f - abs(swing) * (h * 0.075f)
             )
         }
-        drawLine(outline, Offset(cx - w * 0.04f, shoulderY), backArmEnd, strokeWidth = strokeW * 2.45f, cap = StrokeCap.Round)
-        drawLine(skinColor, Offset(cx - w * 0.04f, shoulderY), backArmEnd, strokeWidth = strokeW * 1.45f, cap = StrokeCap.Round)
-        drawCircle(headbandColor, radius = strokeW * 0.95f, center = backArmEnd)
+        drawLine(outline, Offset(cx - w * 0.04f, shoulderY), backArmEnd, strokeWidth = strokeW * 2.55f, cap = StrokeCap.Round)
+        drawLine(skinColor, Offset(cx - w * 0.04f, shoulderY), backArmEnd, strokeWidth = strokeW * 1.48f, cap = StrokeCap.Round)
+        drawCircle(outline, radius = strokeW * 1.15f, center = backArmEnd)
+        drawCircle(headbandColor, radius = strokeW * 0.85f, center = backArmEnd)
 
         // Kaki belakang + sepatu atletik
         val backKnee = if (isStunned) {
             Offset(cx + w * 0.16f, hipY + h * 0.06f)
         } else {
             Offset(
-                x = cx - swing * (w * 0.28f),
-                y = hipY + h * 0.12f - (if (swing < 0) -swing * h * 0.09f else 0f)
+                x = cx - swing * (w * 0.29f),
+                y = hipY + h * 0.12f - (if (swing < 0) -swing * h * 0.095f else 0f)
             )
         }
         val backFoot = if (isStunned) {
             Offset(cx + w * 0.30f, hipY - h * 0.06f)
         } else {
             Offset(
-                x = backKnee.x - w * 0.08f - swing * (w * 0.13f),
+                x = backKnee.x - w * 0.08f - swing * (w * 0.135f),
                 y = (backKnee.y + h * 0.14f - (if (swing > 0) swing * h * 0.06f else 0f)).coerceAtMost(baseFootY)
             )
         }
@@ -322,41 +329,41 @@ internal fun DrawScope.drawCartoonRunnerSprite(
             Offset(cx + w * 0.20f, hipY + h * 0.15f)
         } else {
             Offset(
-                x = cx + swing * (w * 0.29f),
-                y = hipY + h * 0.12f - (if (swing > 0) swing * h * 0.09f else 0f)
+                x = cx + swing * (w * 0.30f),
+                y = hipY + h * 0.12f - (if (swing > 0) swing * h * 0.095f else 0f)
             )
         }
         val frontFoot = if (isStunned) {
             Offset(cx + w * 0.36f, hipY + h * 0.10f)
         } else {
             Offset(
-                x = frontKnee.x + w * 0.06f + swing * (w * 0.12f),
+                x = frontKnee.x + w * 0.06f + swing * (w * 0.125f),
                 y = (frontKnee.y + h * 0.14f - (if (swing < 0) -swing * h * 0.06f else 0f)).coerceAtMost(baseFootY)
             )
         }
         drawRunnerLeg(outline, skinColor, Color(0xFFFFD54F), jerseyColor, Offset(cx + w * 0.04f, hipY), frontKnee, frontFoot, strokeW)
 
-        // Celana pendek atletik dengan garis pinggir putih & outline tegas
+        // Celana pendek atletik dengan garis pinggir putih & outline hitam tebal
         drawRoundRect(
             color = shortsColor,
-            topLeft = Offset(cx - w * 0.125f, hipY - h * 0.055f),
-            size = Size(w * 0.25f, h * 0.115f),
+            topLeft = Offset(cx - w * 0.13f, hipY - h * 0.055f),
+            size = Size(w * 0.26f, h * 0.115f),
             cornerRadius = CornerRadius(4f, 4f)
         )
-        drawLine(Color.White.copy(alpha = 0.78f), Offset(cx + w * 0.09f, hipY - h * 0.04f), Offset(cx + w * 0.09f, hipY + h * 0.045f), strokeWidth = 1.4f)
+        drawLine(Color.White.copy(alpha = 0.85f), Offset(cx + w * 0.095f, hipY - h * 0.04f), Offset(cx + w * 0.095f, hipY + h * 0.045f), strokeWidth = 1.6f)
         drawRoundRect(
             color = outline,
-            topLeft = Offset(cx - w * 0.125f, hipY - h * 0.055f),
-            size = Size(w * 0.25f, h * 0.115f),
+            topLeft = Offset(cx - w * 0.13f, hipY - h * 0.055f),
+            size = Size(w * 0.26f, h * 0.115f),
             cornerRadius = CornerRadius(4f, 4f),
-            style = scratch.outlineStrokeThin
+            style = boldStroke
         )
 
-        // Singlet / kaos lari warna cerah dengan outline tegas & kerah putih
+        // Singlet / kaos lari warna cerah dengan outline hitam tebal & kerah putih
         drawRoundRect(
             color = jerseyColor,
-            topLeft = Offset(cx - w * 0.135f, shoulderY - h * 0.03f),
-            size = Size(w * 0.27f, h * 0.21f),
+            topLeft = Offset(cx - w * 0.14f, shoulderY - h * 0.03f),
+            size = Size(w * 0.28f, h * 0.21f),
             cornerRadius = CornerRadius(6f, 6f)
         )
         drawArc(
@@ -364,30 +371,30 @@ internal fun DrawScope.drawCartoonRunnerSprite(
             startAngle = 0f,
             sweepAngle = 180f,
             useCenter = false,
-            topLeft = Offset(cx - w * 0.055f, shoulderY - h * 0.05f),
-            size = Size(w * 0.11f, h * 0.06f),
-            style = Stroke(width = 1.8f, cap = StrokeCap.Round)
+            topLeft = Offset(cx - w * 0.06f, shoulderY - h * 0.05f),
+            size = Size(w * 0.12f, h * 0.065f),
+            style = Stroke(width = 2.0f, cap = StrokeCap.Round)
         )
         drawRoundRect(
             color = outline,
-            topLeft = Offset(cx - w * 0.135f, shoulderY - h * 0.03f),
-            size = Size(w * 0.27f, h * 0.21f),
+            topLeft = Offset(cx - w * 0.14f, shoulderY - h * 0.03f),
+            size = Size(w * 0.28f, h * 0.21f),
             cornerRadius = CornerRadius(6f, 6f),
-            style = scratch.outlineStrokeThin
+            style = boldStroke
         )
 
-        // Nomor dada putih bersih
+        // Nomor dada putih bersih berbingkai tegas
         drawRoundRect(
             color = Color.White,
-            topLeft = Offset(cx - w * 0.065f, shoulderY + h * 0.035f),
-            size = Size(w * 0.13f, h * 0.095f),
-            cornerRadius = CornerRadius(2f, 2f)
+            topLeft = Offset(cx - w * 0.068f, shoulderY + h * 0.035f),
+            size = Size(w * 0.136f, h * 0.095f),
+            cornerRadius = CornerRadius(2.5f, 2.5f)
         )
         drawRoundRect(
-            color = outline.copy(alpha = 0.72f),
-            topLeft = Offset(cx - w * 0.065f, shoulderY + h * 0.035f),
-            size = Size(w * 0.13f, h * 0.095f),
-            cornerRadius = CornerRadius(2f, 2f),
+            color = outline,
+            topLeft = Offset(cx - w * 0.068f, shoulderY + h * 0.035f),
+            size = Size(w * 0.136f, h * 0.095f),
+            cornerRadius = CornerRadius(2.5f, 2.5f),
             style = scratch.outlineStrokeThin
         )
 
@@ -396,73 +403,106 @@ internal fun DrawScope.drawCartoonRunnerSprite(
             Offset(cx + w * 0.24f, shoulderY - h * 0.18f)
         } else {
             Offset(
-                x = cx + swing * (w * 0.29f) + w * 0.07f,
-                y = shoulderY + h * 0.10f - abs(swing) * (h * 0.06f)
+                x = cx + swing * (w * 0.30f) + w * 0.075f,
+                y = shoulderY + h * 0.10f - abs(swing) * (h * 0.065f)
             )
         }
-        drawLine(outline, Offset(cx + w * 0.05f, shoulderY), frontArmEnd, strokeWidth = strokeW * 2.5f, cap = StrokeCap.Round)
-        drawLine(skinColor, Offset(cx + w * 0.05f, shoulderY), frontArmEnd, strokeWidth = strokeW * 1.48f, cap = StrokeCap.Round)
-        drawCircle(headbandColor, radius = strokeW * 0.95f, center = frontArmEnd)
+        drawLine(outline, Offset(cx + w * 0.05f, shoulderY), frontArmEnd, strokeWidth = strokeW * 2.6f, cap = StrokeCap.Round)
+        drawLine(skinColor, Offset(cx + w * 0.05f, shoulderY), frontArmEnd, strokeWidth = strokeW * 1.52f, cap = StrokeCap.Round)
+        drawCircle(outline, radius = strokeW * 1.15f, center = frontArmEnd)
+        drawCircle(headbandColor, radius = strokeW * 0.85f, center = frontArmEnd)
 
-        // Kepala Chibi Besar-Lucu dengan rambut/kuncir & outline tegas
+        // Kepala Chibi Besar-Lucu dengan rambut/kuncir & outline hitam tebal
         val headCenter = Offset(cx + w * 0.01f, headCenterY)
         if (isPonytailStyle) {
-            val hairBounce = if (isVisiblyRunning) sin(effectivePhase * 1.6f) * (headRadius * 0.24f) else 0f
+            val hairBounce = if (isVisiblyRunning) sin(effectivePhase * 1.6f) * (headRadius * 0.25f) else 0f
+            drawOval(
+                color = outline,
+                topLeft = Offset(headCenter.x - headRadius * 1.56f, headCenter.y - headRadius * 0.51f + hairBounce),
+                size = Size(headRadius * 1.02f, headRadius * 0.78f)
+            )
             drawOval(
                 color = hairColor,
-                topLeft = Offset(headCenter.x - headRadius * 1.52f, headCenter.y - headRadius * 0.48f + hairBounce),
-                size = Size(headRadius * 0.95f, headRadius * 0.72f)
+                topLeft = Offset(headCenter.x - headRadius * 1.51f, headCenter.y - headRadius * 0.47f + hairBounce),
+                size = Size(headRadius * 0.92f, headRadius * 0.69f)
+            )
+            drawCircle(
+                color = outline,
+                radius = headRadius * 0.24f,
+                center = Offset(headCenter.x - headRadius * 0.88f, headCenter.y - headRadius * 0.24f)
             )
             drawCircle(
                 color = headbandColor,
-                radius = headRadius * 0.20f,
+                radius = headRadius * 0.19f,
                 center = Offset(headCenter.x - headRadius * 0.88f, headCenter.y - headRadius * 0.24f)
             )
         } else {
             drawCircle(
+                color = outline,
+                radius = headRadius * 1.12f,
+                center = Offset(headCenter.x - headRadius * 0.22f, headCenter.y - headRadius * 0.18f)
+            )
+            drawCircle(
                 color = hairColor,
-                radius = headRadius * 1.07f,
+                radius = headRadius * 1.04f,
                 center = Offset(headCenter.x - headRadius * 0.22f, headCenter.y - headRadius * 0.18f)
             )
         }
 
-        // Wajah + telinga kecil + outline hitam tegas
-        drawCircle(skinColor, radius = headRadius * 0.22f, center = Offset(headCenter.x - headRadius * 0.86f, headCenter.y + headRadius * 0.14f))
+        // Wajah + telinga kecil + outline hitam tebal
+        drawCircle(outline, radius = headRadius * 0.26f, center = Offset(headCenter.x - headRadius * 0.86f, headCenter.y + headRadius * 0.14f))
+        drawCircle(skinColor, radius = headRadius * 0.20f, center = Offset(headCenter.x - headRadius * 0.86f, headCenter.y + headRadius * 0.14f))
         drawCircle(skinColor, radius = headRadius, center = headCenter)
-        drawCircle(outline, radius = headRadius, center = headCenter, style = Stroke(width = strokeW * 0.92f))
+        drawCircle(outline, radius = headRadius, center = headCenter, style = boldStroke)
 
-        // Rona pipi merah muda tipis
+        // Rona pipi merah muda cerah
         drawCircle(
-            color = runnerCheekBlush.copy(alpha = if (isBoosted) 0.55f else 0.42f),
-            radius = headRadius * 0.17f,
-            center = Offset(headCenter.x + headRadius * 0.05f, headCenter.y + headRadius * 0.30f)
+            color = runnerCheekBlush.copy(alpha = if (isBoosted) 0.62f else 0.48f),
+            radius = headRadius * 0.18f,
+            center = Offset(headCenter.x + headRadius * 0.04f, headCenter.y + headRadius * 0.30f)
         )
 
-        // Rambut atas chibi
+        // Rambut atas chibi dengan outline hitam tegas
         drawArc(
             color = hairColor,
             startAngle = 172f,
             sweepAngle = 202f,
             useCenter = true,
-            topLeft = Offset(headCenter.x - headRadius * 1.04f, headCenter.y - headRadius * 1.09f),
+            topLeft = Offset(headCenter.x - headRadius * 1.04f, headCenter.y - headRadius * 1.08f),
             size = Size(headRadius * 2.08f, headRadius * 1.24f)
+        )
+        drawArc(
+            color = outline,
+            startAngle = 175f,
+            sweepAngle = 196f,
+            useCenter = false,
+            topLeft = Offset(headCenter.x - headRadius * 1.04f, headCenter.y - headRadius * 1.08f),
+            size = Size(headRadius * 2.08f, headRadius * 1.24f),
+            style = scratch.outlineStrokeThin
         )
 
         // Bandana / Ikat Kepala Merah atau Biru berkibar saat berlari
         if (hasHeadband) {
             drawLine(
+                color = outline,
+                start = Offset(headCenter.x - headRadius * 0.96f, headCenter.y - headRadius * 0.26f),
+                end = Offset(headCenter.x + headRadius * 0.96f, headCenter.y - headRadius * 0.33f),
+                strokeWidth = strokeW * 2.6f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
                 color = headbandColor,
-                start = Offset(headCenter.x - headRadius * 0.94f, headCenter.y - headRadius * 0.26f),
-                end = Offset(headCenter.x + headRadius * 0.94f, headCenter.y - headRadius * 0.33f),
-                strokeWidth = strokeW * 2.15f,
+                start = Offset(headCenter.x - headRadius * 0.93f, headCenter.y - headRadius * 0.26f),
+                end = Offset(headCenter.x + headRadius * 0.93f, headCenter.y - headRadius * 0.33f),
+                strokeWidth = strokeW * 1.85f,
                 cap = StrokeCap.Round
             )
             val wave = if (isVisiblyRunning) sin(effectivePhase * 1.8f) * (headRadius * 0.52f) else 0f
             val tailPath = scratch.primaryPath.apply {
                 reset()
                 moveTo(headCenter.x - headRadius * 0.88f, headCenter.y - headRadius * 0.26f)
-                lineTo(headCenter.x - headRadius * (if (isVisiblyRunning) 2.05f else 1.55f), headCenter.y - headRadius * 0.52f + wave)
-                lineTo(headCenter.x - headRadius * (if (isVisiblyRunning) 1.85f else 1.45f), headCenter.y - headRadius * 0.08f + wave)
+                lineTo(headCenter.x - headRadius * (if (isVisiblyRunning) 2.08f else 1.58f), headCenter.y - headRadius * 0.52f + wave)
+                lineTo(headCenter.x - headRadius * (if (isVisiblyRunning) 1.88f else 1.48f), headCenter.y - headRadius * 0.06f + wave)
                 close()
             }
             drawPath(tailPath, headbandColor)
@@ -472,61 +512,75 @@ internal fun DrawScope.drawCartoonRunnerSprite(
         // Ekspresi Wajah: Normal / Speed Boost / Stunned
         val eyeY = headCenter.y + headRadius * 0.07f
         val eyeX1 = headCenter.x + headRadius * 0.16f
-        val eyeX2 = headCenter.x + headRadius * 0.58f
+        val eyeX2 = headCenter.x + headRadius * 0.59f
         if (isStunned) {
-            val es = headRadius * 0.17f
-            drawLine(outline, Offset(eyeX1 - es, eyeY - es), Offset(eyeX1 + es, eyeY + es), strokeWidth = 1.9f, cap = StrokeCap.Round)
-            drawLine(outline, Offset(eyeX1 - es, eyeY + es), Offset(eyeX1 + es, eyeY - es), strokeWidth = 1.9f, cap = StrokeCap.Round)
-            drawLine(outline, Offset(eyeX2 - es, eyeY - es), Offset(eyeX2 + es, eyeY + es), strokeWidth = 1.9f, cap = StrokeCap.Round)
-            drawLine(outline, Offset(eyeX2 - es, eyeY + es), Offset(eyeX2 + es, eyeY - es), strokeWidth = 1.9f, cap = StrokeCap.Round)
+            val es = headRadius * 0.18f
+            drawLine(outline, Offset(eyeX1 - es, eyeY - es), Offset(eyeX1 + es, eyeY + es), strokeWidth = 2.2f, cap = StrokeCap.Round)
+            drawLine(outline, Offset(eyeX1 - es, eyeY + es), Offset(eyeX1 + es, eyeY - es), strokeWidth = 2.2f, cap = StrokeCap.Round)
+            drawLine(outline, Offset(eyeX2 - es, eyeY - es), Offset(eyeX2 + es, eyeY + es), strokeWidth = 2.2f, cap = StrokeCap.Round)
+            drawLine(outline, Offset(eyeX2 - es, eyeY + es), Offset(eyeX2 + es, eyeY - es), strokeWidth = 2.2f, cap = StrokeCap.Round)
         } else {
             // Alis ekspresif (menukik berapi-api saat boost, fokus ceria saat normal)
-            val browTilt = if (isBoosted) headRadius * 0.12f else 0f
+            val browTilt = if (isBoosted) headRadius * 0.14f else 0f
             drawLine(
                 color = outline,
-                start = Offset(eyeX1 - headRadius * 0.12f, eyeY - headRadius * 0.24f - browTilt * 0.5f),
-                end = Offset(eyeX1 + headRadius * 0.14f, eyeY - headRadius * 0.24f + browTilt),
-                strokeWidth = 1.5f,
+                start = Offset(eyeX1 - headRadius * 0.13f, eyeY - headRadius * 0.25f - browTilt * 0.5f),
+                end = Offset(eyeX1 + headRadius * 0.15f, eyeY - headRadius * 0.25f + browTilt),
+                strokeWidth = 1.75f,
                 cap = StrokeCap.Round
             )
             drawLine(
                 color = outline,
-                start = Offset(eyeX2 - headRadius * 0.12f, eyeY - headRadius * 0.24f + browTilt),
-                end = Offset(eyeX2 + headRadius * 0.14f, eyeY - headRadius * 0.24f - browTilt * 0.5f),
-                strokeWidth = 1.5f,
+                start = Offset(eyeX2 - headRadius * 0.13f, eyeY - headRadius * 0.25f + browTilt),
+                end = Offset(eyeX2 + headRadius * 0.15f, eyeY - headRadius * 0.25f - browTilt * 0.5f),
+                strokeWidth = 1.75f,
                 cap = StrokeCap.Round
             )
-            // Bola mata & kilau putih berbinar
-            drawCircle(outline, radius = headRadius * 0.145f, center = Offset(eyeX1, eyeY))
-            drawCircle(outline, radius = headRadius * 0.145f, center = Offset(eyeX2, eyeY))
-            drawCircle(Color.White, radius = headRadius * 0.058f, center = Offset(eyeX1 + 1.1f, eyeY - 1.2f))
-            drawCircle(Color.White, radius = headRadius * 0.058f, center = Offset(eyeX2 + 1.1f, eyeY - 1.2f))
+            // Bola mata chibi & kilau putih berbinar (2 titik kilau)
+            val eyeR = headRadius * 0.16f
+            drawCircle(outline, radius = eyeR, center = Offset(eyeX1, eyeY))
+            drawCircle(outline, radius = eyeR, center = Offset(eyeX2, eyeY))
+            drawCircle(Color.White, radius = eyeR * 0.44f, center = Offset(eyeX1 + eyeR * 0.24f, eyeY - eyeR * 0.30f))
+            drawCircle(Color.White, radius = eyeR * 0.44f, center = Offset(eyeX2 + eyeR * 0.24f, eyeY - eyeR * 0.30f))
+            drawCircle(Color.White.copy(alpha = 0.88f), radius = eyeR * 0.20f, center = Offset(eyeX1 - eyeR * 0.26f, eyeY + eyeR * 0.28f))
+            drawCircle(Color.White.copy(alpha = 0.88f), radius = eyeR * 0.20f, center = Offset(eyeX2 - eyeR * 0.26f, eyeY + eyeR * 0.28f))
         }
 
-        val mouthY = headCenter.y + headRadius * 0.45f
+        val mouthY = headCenter.y + headRadius * 0.47f
         if (isStunned) {
             drawCircle(
                 color = Color(0xFF8B1E1E),
-                radius = headRadius * 0.18f,
-                center = Offset(headCenter.x + headRadius * 0.37f, mouthY)
+                radius = headRadius * 0.19f,
+                center = Offset(headCenter.x + headRadius * 0.38f, mouthY)
             )
             drawCircle(
                 color = outline,
-                radius = headRadius * 0.18f,
-                center = Offset(headCenter.x + headRadius * 0.37f, mouthY),
+                radius = headRadius * 0.19f,
+                center = Offset(headCenter.x + headRadius * 0.38f, mouthY),
                 style = scratch.outlineStrokeThin
             )
         } else {
             val excitedMouth = isBoosted || activePower >= 0.65f
             drawArc(
-                color = if (isBoosted) Color(0xFFB71C1C) else outline,
+                color = if (isBoosted) Color(0xFFC62828) else outline,
                 startAngle = 0f,
                 sweepAngle = 180f,
                 useCenter = excitedMouth,
-                topLeft = Offset(headCenter.x + headRadius * 0.14f, mouthY - headRadius * 0.15f),
-                size = Size(headRadius * 0.46f, headRadius * 0.30f),
-                style = if (excitedMouth) androidx.compose.ui.graphics.drawscope.Fill else Stroke(width = 1.7f)
+                topLeft = Offset(headCenter.x + headRadius * 0.13f, mouthY - headRadius * 0.16f),
+                size = Size(headRadius * 0.48f, headRadius * 0.32f),
+                style = if (excitedMouth) androidx.compose.ui.graphics.drawscope.Fill else Stroke(width = 1.9f, cap = StrokeCap.Round)
             )
+            if (excitedMouth) {
+                drawArc(
+                    color = outline,
+                    startAngle = 0f,
+                    sweepAngle = 180f,
+                    useCenter = true,
+                    topLeft = Offset(headCenter.x + headRadius * 0.13f, mouthY - headRadius * 0.16f),
+                    size = Size(headRadius * 0.48f, headRadius * 0.32f),
+                    style = scratch.outlineStrokeThin
+                )
+            }
         }
     }
 
@@ -534,7 +588,7 @@ internal fun DrawScope.drawCartoonRunnerSprite(
     if (isBoosted && !isStunned) {
         val giftCx = cx + w * 0.42f
         val giftCy = shoulderY - h * 0.02f + sin(effectivePhase * 1.4f) * (h * 0.04f)
-        val giftR = (h * 0.16f).coerceIn(5.5f, 11f)
+        val giftR = (h * 0.16f).coerceIn(5.5f, 11.5f)
         drawBoostGiftIcon(
             cx = giftCx,
             cy = giftCy,
@@ -546,8 +600,8 @@ internal fun DrawScope.drawCartoonRunnerSprite(
 
     // Titik warna kecil di atas kepala untuk peserta di belakang tanpa badge username
     if (showHeadDot && !isStunned) {
-        val dotY = headCenterY - headRadius * 1.48f
-        val dotR = (h * 0.11f).coerceIn(3.0f, 5.2f)
+        val dotY = headCenterY - headRadius * 1.42f
+        val dotR = (h * 0.105f).coerceIn(3.0f, 5.2f)
         drawCircle(Color.White, radius = dotR + 1.2f, center = Offset(cx, dotY))
         drawCircle(if (isBoosted) Color(0xFFFF6D00) else jerseyColor, radius = dotR, center = Offset(cx, dotY))
     }
@@ -572,8 +626,8 @@ internal fun DrawScope.drawCartoonRunnerSprite(
             val sy = swirlCenter.y + sin(angle) * ry
             drawStarShape(
                 center = Offset(sx, sy),
-                outerR = if (s % 2 == 0) 6.2f else 4.8f,
-                innerR = if (s % 2 == 0) 2.6f else 2.0f,
+                outerR = if (s % 2 == 0) 6.5f else 5.0f,
+                innerR = if (s % 2 == 0) 2.7f else 2.1f,
                 color = if (s % 2 == 0) Color(0xFFFFE042) else Color.White,
                 scratch = scratch
             )

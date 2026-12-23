@@ -20,10 +20,10 @@ data class RaceGameSettings(
     val boost1GiftName: String = "Rose",
     val boost1DurationSeconds: Int = 8,
     val boost1SpeedMultiplier: Float = 2.0f,
-    val boost2GiftName: String = "Doughnut",
+    val boost2GiftName: String = "Boba",
     val boost2DurationSeconds: Int = 15,
     val boost2SpeedMultiplier: Float = 3.2f,
-    val rocketGiftName: String = "Rocket",
+    val rocketGiftName: String = "Donat",
     val rocketStunDurationSeconds: Int = 4,
     val rocketKnockbackPercent: Int = 12, // 8%-15% default = 12%
     val raceDurationMinutes: Int = 5,
@@ -60,6 +60,7 @@ data class RaceLeaderboardEntry(
 data class RaceParticipant(
     val userKey: String,
     val username: String,
+    val uniqueId: String = "",
     val avatarUrl: String = "",
     val laneIndex: Int,
     val progress: Float = 0f,

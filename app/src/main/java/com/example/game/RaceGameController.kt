@@ -114,10 +114,10 @@ class RaceGameController(
             boost1GiftName = rawSettings.boost1GiftName.trim().ifBlank { "Rose" },
             boost1DurationSeconds = rawSettings.boost1DurationSeconds.coerceIn(1, 60),
             boost1SpeedMultiplier = rawSettings.boost1SpeedMultiplier.coerceIn(1.1f, 8.0f),
-            boost2GiftName = rawSettings.boost2GiftName.trim().ifBlank { "Doughnut" },
+            boost2GiftName = rawSettings.boost2GiftName.trim().ifBlank { "Boba" },
             boost2DurationSeconds = rawSettings.boost2DurationSeconds.coerceIn(1, 60),
             boost2SpeedMultiplier = rawSettings.boost2SpeedMultiplier.coerceIn(1.1f, 10.0f),
-            rocketGiftName = rawSettings.rocketGiftName.trim().ifBlank { "Rocket" },
+            rocketGiftName = rawSettings.rocketGiftName.trim().ifBlank { "Donat" },
             rocketStunDurationSeconds = rawSettings.rocketStunDurationSeconds.coerceIn(1, 15),
             rocketKnockbackPercent = rawSettings.rocketKnockbackPercent.coerceIn(5, 30),
             raceDurationMinutes = rawSettings.raceDurationMinutes.coerceIn(1, 30),
@@ -367,6 +367,28 @@ class RaceGameController(
         return normalizeRaceUserKey(raw)
     }
 
+    private fun matchesRunnerIdentity(
+        runner: RaceParticipant,
+        key: String,
+        cleanName: String,
+        uniqueId: String
+    ): Boolean {
+        if (runner.userKey == key) return true
+        val normUid = normalizeRaceUserKey(uniqueId)
+        if (normUid.isNotBlank() &&
+            (runner.userKey == normUid || normalizeRaceUserKey(runner.uniqueId) == normUid)
+        ) {
+            return true
+        }
+        val normName = normalizeRaceUserKey(cleanName)
+        if (normName.isNotBlank() &&
+            (runner.userKey == normName || normalizeRaceUserKey(runner.username) == normName)
+        ) {
+            return true
+        }
+        return false
+    }
+
     fun onJoin(username: String, avatarUrl: String = "", uniqueId: String = "") {
         val current = _state.value
         if (current.settings.registrationMode != RaceRegistrationMode.AUTO_JOIN) return
@@ -378,6 +400,7 @@ class RaceGameController(
         registerParticipantIfAbsent(
             key = key,
             cleanName = cleanName,
+            uniqueId = uniqueId,
             avatarUrl = safeAvatar,
             noticeOnJoin = "@$cleanName masuk & otomatis ikut balap!"
         )
@@ -394,6 +417,7 @@ class RaceGameController(
         registerParticipantIfAbsent(
             key = key,
             cleanName = cleanName,
+            uniqueId = uniqueId,
             avatarUrl = safeAvatar,
             noticeOnJoin = "@$cleanName komen & otomatis ikut balap!"
         )
@@ -402,12 +426,17 @@ class RaceGameController(
     fun onFollow(username: String, avatarUrl: String = "", uniqueId: String = "") {
         val cleanName = username.trim().ifBlank { "Penonton" }
         val key = resolveUserKey(cleanName, uniqueId)
+        val nameKey = normalizeRaceUserKey(cleanName)
         var shouldPromptGift = false
 
         _state.update { current ->
-            val updatedFollows = current.followedUsers + key
-            val alreadyJoined = current.participants.any { it.userKey == key } ||
-                current.waitingQueue.any { it.userKey == key }
+            val updatedFollows = buildSet {
+                addAll(current.followedUsers)
+                add(key)
+                if (nameKey.isNotBlank()) add(nameKey)
+            }
+            val alreadyJoined = current.participants.any { matchesRunnerIdentity(it, key, cleanName, uniqueId) } ||
+                current.waitingQueue.any { matchesRunnerIdentity(it, key, cleanName, uniqueId) }
             shouldPromptGift = !alreadyJoined &&
                 current.settings.registrationMode == RaceRegistrationMode.STRICT_FOLLOW_GIFT
             current.copy(followedUsers = updatedFollows)
@@ -435,6 +464,7 @@ class RaceGameController(
             registerParticipantIfAbsent(
                 key = key,
                 cleanName = cleanName,
+                uniqueId = uniqueId,
                 avatarUrl = safeAvatar,
                 noticeOnJoin = "@$cleanName tap-tap & otomatis ikut balap!"
             )
@@ -444,7 +474,9 @@ class RaceGameController(
         // Selama LOBBY, COUNTDOWN, atau FINISHED, tap-tap tidak menggerakkan karakter
         if (current.status != RaceStatus.RUNNING) return
         val safeCount = count.coerceIn(1, 50)
-        val targetIndex = current.participants.indexOfFirst { it.userKey == key && !it.isFinished }
+        val targetIndex = current.participants.indexOfFirst {
+            !it.isFinished && matchesRunnerIdentity(it, key, cleanName, uniqueId)
+        }
         if (targetIndex < 0) return
 
         val nowMs = System.currentTimeMillis()
@@ -454,7 +486,9 @@ class RaceGameController(
 
         var shouldFinish = false
         _state.update { state ->
-            val idx = state.participants.indexOfFirst { it.userKey == key && !it.isFinished }
+            val idx = state.participants.indexOfFirst {
+                !it.isFinished && matchesRunnerIdentity(it, key, cleanName, uniqueId)
+            }
             if (idx < 0) return@update state
             val runner = state.participants[idx]
             val updatedRunner = if (runner.isStunned) {
@@ -504,6 +538,27 @@ class RaceGameController(
         }
     }
 
+    fun onTapTrackLeader() {
+        val current = _state.value
+        if (current.status != RaceStatus.RUNNING) {
+            if (current.status == RaceStatus.LOBBY && current.participants.isNotEmpty()) {
+                showNotice("Tekan Mulai Lomba dulu untuk mulai berlari!")
+            }
+            return
+        }
+        val activeRunners = current.participants.filter { !it.isFinished }
+        if (activeRunners.isEmpty()) return
+        val leader = current.top10Participants.firstOrNull { !it.isFinished }
+            ?: activeRunners.maxByOrNull { it.progress }
+            ?: activeRunners.first()
+        onLike(
+            username = leader.username,
+            count = 6,
+            avatarUrl = leader.avatarUrl,
+            uniqueId = leader.uniqueId
+        )
+    }
+
     fun onGift(
         username: String,
         avatarUrl: String,
@@ -516,12 +571,12 @@ class RaceGameController(
         val settings = _state.value.settings
 
         val isEntryGift = matchesGift(normalizedGift, settings.entryGiftName, listOf("love orange"))
-        val isBoost2Gift = matchesGift(normalizedGift, settings.boost2GiftName, listOf("donut", "donat", "doughnut"))
         val isBoost1Gift = matchesGift(normalizedGift, settings.boost1GiftName, listOf("rose", "mawar"))
-        val isRocketGift = matchesGift(normalizedGift, settings.rocketGiftName, listOf("rocket", "roket", "bom", "bomb"))
+        val isBoost2Gift = matchesGift(normalizedGift, settings.boost2GiftName, listOf("boba", "ice cream"))
+        val isRocketGift = matchesGift(normalizedGift, settings.rocketGiftName, listOf("donut", "donat", "doughnut"))
 
         if (isEntryGift) {
-            handleEntryGift(key, cleanName, avatarUrl, settings.entryGiftName)
+            handleEntryGift(key, cleanName, uniqueId, avatarUrl, settings.entryGiftName)
         }
 
         if (_state.value.status == RaceStatus.RUNNING) {
@@ -529,6 +584,7 @@ class RaceGameController(
                 isBoost2Gift -> applyBoost(
                     userKey = key,
                     username = cleanName,
+                    uniqueId = uniqueId,
                     giftLabel = settings.boost2GiftName,
                     durationSeconds = settings.boost2DurationSeconds,
                     multiplier = settings.boost2SpeedMultiplier,
@@ -537,6 +593,7 @@ class RaceGameController(
                 isBoost1Gift -> applyBoost(
                     userKey = key,
                     username = cleanName,
+                    uniqueId = uniqueId,
                     giftLabel = settings.boost1GiftName,
                     durationSeconds = settings.boost1DurationSeconds,
                     multiplier = settings.boost1SpeedMultiplier,
@@ -550,12 +607,17 @@ class RaceGameController(
     private fun handleEntryGift(
         key: String,
         cleanName: String,
+        uniqueId: String,
         avatarUrl: String,
         entryGiftLabel: String
     ) {
         val current = _state.value
         if (current.settings.registrationMode == RaceRegistrationMode.STRICT_FOLLOW_GIFT) {
-            val hasFollowed = current.followedUsers.contains(key)
+            val nameKey = normalizeRaceUserKey(cleanName)
+            val normUid = normalizeRaceUserKey(uniqueId)
+            val hasFollowed = current.followedUsers.contains(key) ||
+                (nameKey.isNotBlank() && current.followedUsers.contains(nameKey)) ||
+                (normUid.isNotBlank() && current.followedUsers.contains(normUid))
             if (!hasFollowed) {
                 showNotice("@$cleanName kirim \"$entryGiftLabel\", silakan FOLLOW dulu untuk masuk!")
                 return
@@ -564,6 +626,7 @@ class RaceGameController(
         registerParticipantIfAbsent(
             key = key,
             cleanName = cleanName,
+            uniqueId = uniqueId,
             avatarUrl = avatarUrl,
             noticeOnJoin = "@$cleanName resmi masuk lintasan lomba!"
         )
@@ -572,14 +635,16 @@ class RaceGameController(
     private fun registerParticipantIfAbsent(
         key: String,
         cleanName: String,
+        uniqueId: String,
         avatarUrl: String,
         noticeOnJoin: String
     ) {
         var noticeToShow: String? = null
         val nowMs = System.currentTimeMillis()
+        val normUid = normalizeRaceUserKey(uniqueId)
         _state.update { state ->
-            val alreadyInRace = state.participants.any { it.userKey == key }
-            val alreadyQueued = state.waitingQueue.any { it.userKey == key }
+            val alreadyInRace = state.participants.any { matchesRunnerIdentity(it, key, cleanName, uniqueId) }
+            val alreadyQueued = state.waitingQueue.any { matchesRunnerIdentity(it, key, cleanName, uniqueId) }
             if (alreadyInRace || alreadyQueued) return@update state
 
             val isRaceLocked = state.status == RaceStatus.RUNNING || state.status == RaceStatus.COUNTDOWN
@@ -590,6 +655,7 @@ class RaceGameController(
             val runner = RaceParticipant(
                 userKey = key,
                 username = cleanName,
+                uniqueId = normUid,
                 avatarUrl = avatarUrl,
                 laneIndex = if (mustQueue) {
                     state.waitingQueue.size
@@ -633,16 +699,21 @@ class RaceGameController(
     private fun applyBoost(
         userKey: String,
         username: String,
+        uniqueId: String,
         giftLabel: String,
         durationSeconds: Int,
         multiplier: Float,
         boostKind: Int
     ) {
-        val targetIndex = _state.value.participants.indexOfFirst { it.userKey == userKey && !it.isFinished }
+        val targetIndex = _state.value.participants.indexOfFirst {
+            !it.isFinished && matchesRunnerIdentity(it, userKey, username, uniqueId)
+        }
         if (targetIndex < 0) return
 
         _state.update { state ->
-            val idx = state.participants.indexOfFirst { it.userKey == userKey && !it.isFinished }
+            val idx = state.participants.indexOfFirst {
+                !it.isFinished && matchesRunnerIdentity(it, userKey, username, uniqueId)
+            }
             if (idx < 0) return@update state
             val runner = state.participants[idx]
             val updated = state.participants.toMutableList()
@@ -1232,9 +1303,11 @@ class RaceGameController(
             showNotice("Mulai lomba dulu untuk mengetes Tap-Tap (Like)!")
             return
         }
-        val target = current.participants[simRunnerIndex % current.participants.size]
+        val activeRunners = current.participants.filter { !it.isFinished }
+        val pool = activeRunners.ifEmpty { current.participants }
+        val target = pool[simRunnerIndex % pool.size]
         simRunnerIndex++
-        onLike(target.username, 10)
+        onLike(target.username, 10, target.avatarUrl, target.uniqueId)
         showNotice("@${target.username} tap-tap +10 likes!")
     }
 
@@ -1308,14 +1381,14 @@ class RaceGameController(
 
     companion object {
         private const val TICK_INTERVAL_MS = 33L
-        private const val LIKE_INSTANT_STEP = 0.0022f
-        private const val TAP_VELOCITY_IMPULSE = 0.0046f
-        private const val MAX_TAP_SPEED = 0.135f
-        private const val BOOST_BASE_SPEED_PER_SEC = 0.025f
+        private const val LIKE_INSTANT_STEP = 0.0042f
+        private const val TAP_VELOCITY_IMPULSE = 0.011f
+        private const val MAX_TAP_SPEED = 0.145f
+        private const val BOOST_BASE_SPEED_PER_SEC = 0.028f
         private const val IDLE_SPEED_THRESHOLD = 0.001f
-        private const val TAP_COAST_HOLD_MS = 500L
+        private const val TAP_COAST_HOLD_MS = 900L
         private const val TAP_STOP_TIMEOUT_MS = 4000L
-        private const val TAP_DECAY_RATE = 0.62f
+        private const val TAP_DECAY_RATE = 0.58f
         private const val JOG_COOLDOWN_SECONDS = 4.0f
         private const val AUTO_TAP_INTERVAL_MS = 190L
         private const val ROCKET_FLIGHT_SECONDS = RACE_ROCKET_FLIGHT_SECONDS

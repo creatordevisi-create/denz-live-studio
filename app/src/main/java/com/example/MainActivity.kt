@@ -233,6 +233,7 @@ class MainActivity : ComponentActivity() {
                     onSimulateRaceFollowOnly = studioViewModel::simulateRaceFollowOnly,
                     onSimulateRaceRunnerJoin = studioViewModel::simulateRaceRunnerJoin,
                     onSimulateRaceTapLike = studioViewModel::simulateRaceTapLike,
+                    onTapRaceTrackLeader = studioViewModel::tapRaceTrackLeader,
                     onSimulateRaceBoost1 = studioViewModel::simulateRaceBoost1,
                     onSimulateRaceBoost2 = studioViewModel::simulateRaceBoost2,
                     onSimulateRaceRocket = studioViewModel::simulateRaceRocket,

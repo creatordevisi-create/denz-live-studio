@@ -93,8 +93,8 @@ fun RaceLeaderboardTicker(
     }
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = TickerBgDark.copy(alpha = 0.80f),
+        shape = RoundedCornerShape(10.dp),
+        color = TickerBgDark.copy(alpha = 0.68f),
         border = BorderStroke(1.dp, GiftGold.copy(alpha = 0.50f)),
         modifier = modifier.testTag("race_leaderboard_ticker")
     ) {
@@ -102,23 +102,23 @@ fun RaceLeaderboardTicker(
             // Header mini "KLASEMEN LIVE"
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.42f))
-                    .padding(horizontal = 7.dp, vertical = 4.dp)
+                    .background(Color.Black.copy(alpha = 0.36f))
+                    .padding(horizontal = 5.dp, vertical = 3.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Leaderboard,
                     contentDescription = null,
                     tint = GiftGold,
-                    modifier = Modifier.size(12.dp)
+                    modifier = Modifier.size(10.dp)
                 )
                 Text(
                     text = stringResource(R.string.race_ticker_title),
-                    fontSize = 9.sp,
+                    fontSize = 8.5.sp,
                     fontWeight = FontWeight.Black,
-                    letterSpacing = 0.6.sp,
+                    letterSpacing = 0.4.sp,
                     color = GiftGold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -132,11 +132,11 @@ fun RaceLeaderboardTicker(
             // Bagian ATAS (FIXED / DIAM): #1, #2, #3 disorot Emas, Perak, Perunggu
             if (topThree.isNotEmpty()) {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.5.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.28f))
-                        .padding(horizontal = 5.dp, vertical = 4.dp)
+                        .background(Color.Black.copy(alpha = 0.24f))
+                        .padding(horizontal = 4.dp, vertical = 2.5.dp)
                         .testTag("race_ticker_fixed_top3")
                 ) {
                     topThree.forEach { entry ->
@@ -146,7 +146,7 @@ fun RaceLeaderboardTicker(
                             else -> BronzeRankText
                         }
                         Surface(
-                            shape = RoundedCornerShape(5.dp),
+                            shape = RoundedCornerShape(4.dp),
                             color = accentColor.copy(alpha = 0.16f),
                             border = BorderStroke(0.7.dp, accentColor.copy(alpha = 0.55f)),
                             modifier = Modifier.fillMaxWidth()
@@ -158,13 +158,13 @@ fun RaceLeaderboardTicker(
                                     entry.username.removePrefix("@"),
                                     entry.meters
                                 ),
-                                fontSize = 9.2.sp,
+                                fontSize = 9.5.sp,
                                 lineHeight = 11.sp,
                                 fontWeight = if (entry.rank == 1) FontWeight.Black else FontWeight.ExtraBold,
                                 color = accentColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 3.5.dp, vertical = 1.5.dp)
                             )
                         }
                     }
@@ -183,13 +183,13 @@ fun RaceLeaderboardTicker(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
                         .testTag("race_ticker_scroll_rest")
                 ) {
                     LazyColumn(
                         state = listState,
                         userScrollEnabled = false,
-                        verticalArrangement = Arrangement.spacedBy(2.5.dp),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(count = virtualCount) { idx ->
@@ -203,15 +203,15 @@ fun RaceLeaderboardTicker(
                                         entry.username.removePrefix("@"),
                                         entry.meters
                                     ),
-                                    fontSize = 8.8.sp,
-                                    lineHeight = 11.sp,
+                                    fontSize = 9.sp,
+                                    lineHeight = 10.5.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = Color.White.copy(alpha = 0.88f),
+                                    color = Color.White.copy(alpha = 0.90f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 1.dp)
+                                        .padding(vertical = 0.5.dp)
                                 )
                             }
                         }
