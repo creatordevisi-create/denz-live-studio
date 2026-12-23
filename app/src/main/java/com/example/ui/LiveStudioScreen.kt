@@ -316,7 +316,7 @@ fun LiveStudioScreen(
                 // 2. Layer Mode Game, Video Gift & HUD Overlay memenuhi layar penuh
                 Box(modifier = Modifier.fillMaxSize()) {
 
-                    if (uiState.streamMode == StreamMode.GAME_SCREEN) {
+                    if (uiState.streamMode == StreamMode.GAME_SCREEN && !raceGameState.isGameModeVisible) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()

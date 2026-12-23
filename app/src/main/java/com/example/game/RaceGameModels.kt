@@ -1,6 +1,9 @@
 package com.example.game
 
 import java.util.UUID
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 enum class RaceStatus {
     LOBBY,
@@ -17,16 +20,17 @@ enum class RaceRegistrationMode {
 data class RaceGameSettings(
     val registrationMode: RaceRegistrationMode = RaceRegistrationMode.AUTO_JOIN,
     val entryGiftName: String = "Love Oren",
-    val boost1GiftName: String = "Rose",
+    val boost1GiftName: String = "Mawar",
     val boost1DurationSeconds: Int = 8,
     val boost1SpeedMultiplier: Float = 2.0f,
-    val boost2GiftName: String = "Boba",
+    val boost2GiftName: String = "Rosa",
     val boost2DurationSeconds: Int = 15,
     val boost2SpeedMultiplier: Float = 3.2f,
     val rocketGiftName: String = "Donat",
     val rocketStunDurationSeconds: Int = 4,
     val rocketKnockbackPercent: Int = 12, // 8%-15% default = 12%
     val raceDurationMinutes: Int = 5,
+    val totalLaps: Int = RACE_TOTAL_LAPS,
     val maxParticipantsPerRound: Int = 0, // 0 = Tak Terbatas
     val showLeaderboardTicker: Boolean = true,
     val bgmVolume: Float = 0.35f,
@@ -54,7 +58,9 @@ data class RaceLeaderboardEntry(
     val rank: Int,
     val userKey: String,
     val username: String,
-    val meters: Int
+    val meters: Int,
+    val lap: Int = 1,
+    val totalLaps: Int = RACE_TOTAL_LAPS
 )
 
 data class RaceParticipant(
@@ -67,7 +73,7 @@ data class RaceParticipant(
     val colorHex: Long,
     val boostRemainingSeconds: Float = 0f,
     val boostMultiplier: Float = 1f,
-    val boostKind: Int = 0, // 0 = none, 1 = Rose, 2 = Doughnut
+    val boostKind: Int = 0, // 0 = none, 1 = Mawar, 2 = Rosa
     val stunRemainingSeconds: Float = 0f,
     val totalLikes: Int = 0,
     val currentSpeed: Float = 0f,
@@ -146,9 +152,64 @@ data class RaceGameUiState(
 
 const val RACE_TOP_RENDER_LIMIT: Int = 10
 const val RACE_MAX_TRAILING_DOTS: Int = 50
-const val RACE_TRACK_METERS: Int = 500
+const val RACE_TOTAL_LAPS: Int = 5
+const val RACE_TRACK_METERS: Int = 2000 // 5 Lap x 400m lintasan stadion oval
 const val RACE_ROCKET_FLIGHT_SECONDS: Float = 10.0f
 val raceMaxParticipantOptions: List<Int> = listOf(10, 20, 50, 100, 0)
+
+/**
+ * Menghitung nomor putaran (lap) aktif berdasarkan progres total 0f..1f.
+ * Contoh untuk 5 lap: 0.00..0.199 -> LAP 1, 0.20..0.399 -> LAP 2, ..., 0.80..1.00 -> LAP 5.
+ */
+fun computeCurrentLap(progress: Float, totalLaps: Int = RACE_TOTAL_LAPS): Int {
+    val safeLaps = totalLaps.coerceAtLeast(1)
+    val clamped = progress.coerceIn(0f, 1f)
+    if (clamped >= 1f) return safeLaps
+    return ((clamped * safeLaps).toInt() + 1).coerceIn(1, safeLaps)
+}
+
+/**
+ * Menghitung progres sudut dalam 1 putaran (0f..1f).
+ * Saat finish (progress >= 1f), tetap di posisi garis Start/Finish (0f).
+ */
+fun computeLapFraction(progress: Float, totalLaps: Int = RACE_TOTAL_LAPS): Float {
+    val safeLaps = totalLaps.coerceAtLeast(1)
+    val clamped = progress.coerceIn(0f, 1f)
+    if (clamped >= 1f) return 0f
+    return (clamped * safeLaps) % 1f
+}
+
+/**
+ * Titik koordinat di lintasan oval melingkar (berlawanan arah jarum jam):
+ * - Start/Finish di bagian bawah tengah (lapFraction = 0, sudut +90° / PI/2).
+ * - Di bagian bawah/depan (sin(angle) >= 0) pelari bergerak ke KANAN (facingLeft = false).
+ * - Di bagian atas/belakang (sin(angle) < 0) pelari bergerak ke KIRI (facingLeft = true).
+ */
+data class OvalTrackPoint(
+    val x: Float,
+    val y: Float,
+    val angleRad: Float,
+    val facingLeft: Boolean
+)
+
+fun computeOvalTrackPoint(
+    lapFraction: Float,
+    cx: Float,
+    cy: Float,
+    rx: Float,
+    ry: Float
+): OvalTrackPoint {
+    val u = ((lapFraction % 1f) + 1f) % 1f
+    val angleRad = (PI / 2.0) - u * (2.0 * PI)
+    val cosA = cos(angleRad).toFloat()
+    val sinA = sin(angleRad).toFloat()
+    return OvalTrackPoint(
+        x = cx + rx * cosA,
+        y = cy + ry * sinA,
+        angleRad = angleRad.toFloat(),
+        facingLeft = sinA < 0f
+    )
+}
 
 fun normalizeRaceUserKey(username: String): String =
     username.trim().removePrefix("@").lowercase()

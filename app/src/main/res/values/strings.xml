@@ -137,7 +137,7 @@
     <string name="race_banner_live">LIVE</string>
     <string name="race_info_entry_prefix">Kirim </string>
     <string name="race_info_entry_suffix"> Untuk Ikut Balap!</string>
-    <string name="race_info_boost">Tap-tap Layar / Gift %1$s &amp; %2$s untuk Boost!</string>
+    <string name="race_info_boost">Tap-tap Layar / Gift %1$s &amp; %2$s = Boost • %3$s = Roket</string>
     <string name="race_speed_boost_badge">+SPEED BOOST! %1$ds</string>
     <string name="race_btn_settings_full">Pengaturan Game</string>
     <string name="race_finish_arch">FINISH</string>
@@ -147,8 +147,8 @@
     <string name="race_test_follow_only">Follow Saja</string>
     <string name="race_test_follow_entry">Follow + Love Oren</string>
     <string name="race_test_tap_like">Tap-Tap (+10 Like)</string>
-    <string name="race_test_boost_rose">Boost Mawar (Rose)</string>
-    <string name="race_test_boost_donut">Boost Donat</string>
+    <string name="race_test_boost_rose">Boost Mawar</string>
+    <string name="race_test_boost_donut">Boost Rosa</string>
     <string name="race_test_rocket">Tes Roket (Donat)</string>
     <string name="race_test_finish">Selesai / Finis</string>
     <string name="btn_clean_screen">Mode Bersih</string>
@@ -177,7 +177,8 @@
     <string name="race_label_show_ticker_desc">Teks urutan peserta bergulir otomatis di samping lintasan (tanpa avatar agar ringan)</string>
     <string name="race_test_auto_tap_off">Auto-Tap Tes: OFF</string>
     <string name="race_test_auto_tap_on">Auto-Tap Tes: ON</string>
-    <string name="race_start_marker">START</string>
+    <string name="race_start_marker">START / FINISH</string>
+    <string name="race_lap_badge">LAP %1$d/%2$d</string>
     <string name="cd_toggle_race_sound">Matikan atau nyalakan suara game</string>
     <string name="race_slot_audio_title">Pengaturan Audio Game</string>
     <string name="race_label_mute_audio">Matikan Suara Game (Mute)</string>

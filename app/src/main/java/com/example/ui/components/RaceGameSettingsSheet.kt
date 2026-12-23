@@ -527,6 +527,7 @@ fun RaceGameSettingsSheet(
                             rocketStunDurationSeconds = rocketStun.toIntOrNull() ?: 4,
                             rocketKnockbackPercent = rocketKnockback.toIntOrNull() ?: 12,
                             raceDurationMinutes = raceMinutes.toIntOrNull() ?: 5,
+                            totalLaps = settings.totalLaps,
                             maxParticipantsPerRound = maxPerRound,
                             showLeaderboardTicker = showLeaderboardTicker,
                             bgmVolume = bgmVolume,

@@ -151,21 +151,32 @@ fun RaceLeaderboardTicker(
                             border = BorderStroke(0.7.dp, accentColor.copy(alpha = 0.55f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = stringResource(
-                                    R.string.race_ticker_row,
-                                    entry.rank,
-                                    entry.username.removePrefix("@"),
-                                    entry.meters
-                                ),
-                                fontSize = 9.5.sp,
-                                lineHeight = 11.sp,
-                                fontWeight = if (entry.rank == 1) FontWeight.Black else FontWeight.ExtraBold,
-                                color = accentColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 3.5.dp, vertical = 1.5.dp)
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 3.5.dp, vertical = 1.5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "#${entry.rank} @${entry.username.removePrefix("@")}",
+                                    fontSize = 9.sp,
+                                    lineHeight = 10.5.sp,
+                                    fontWeight = if (entry.rank == 1) FontWeight.Black else FontWeight.ExtraBold,
+                                    color = accentColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "L${entry.lap}/${entry.totalLaps}",
+                                    fontSize = 7.5.sp,
+                                    lineHeight = 9.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color(0xFFFFF8DC),
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
@@ -196,23 +207,32 @@ fun RaceLeaderboardTicker(
                             val activeEntries = currentRestEntries
                             if (activeEntries.isNotEmpty()) {
                                 val entry = activeEntries[idx % activeEntries.size]
-                                Text(
-                                    text = stringResource(
-                                        R.string.race_ticker_row,
-                                        entry.rank,
-                                        entry.username.removePrefix("@"),
-                                        entry.meters
-                                    ),
-                                    fontSize = 9.sp,
-                                    lineHeight = 10.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color.White.copy(alpha = 0.90f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 0.5.dp)
-                                )
+                                        .padding(vertical = 0.5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "#${entry.rank} @${entry.username.removePrefix("@")}",
+                                        fontSize = 8.8.sp,
+                                        lineHeight = 10.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.White.copy(alpha = 0.90f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "L${entry.lap}/${entry.totalLaps}",
+                                        fontSize = 7.3.sp,
+                                        lineHeight = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = GiftGold.copy(alpha = 0.90f),
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }

@@ -61,6 +61,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.game.RaceParticipant
+import com.example.game.computeCurrentLap
 import com.example.ui.theme.ConnectedGreen
 import com.example.ui.theme.GiftAmber
 import com.example.ui.theme.GiftGold
@@ -207,8 +208,9 @@ fun RaceWinnerOverlay(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            val runnerLap = computeCurrentLap(runner.progress)
                             Text(
-                                text = "${(runner.progress * 100).toInt()}% • ${runner.totalLikes} like",
+                                text = "LAP $runnerLap/5 • ${(runner.progress * 100).toInt()}% • ${runner.totalLikes} like",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary,
                                 fontSize = 10.sp
@@ -380,9 +382,10 @@ private fun PodiumCard(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
+                val pLap = computeCurrentLap(participant.progress)
                 Text(
-                    text = "${(participant.progress * 100).toInt()}%",
-                    fontSize = if (isChampion) 12.sp else 10.sp,
+                    text = "LAP $pLap/5 • ${(participant.progress * 100).toInt()}%",
+                    fontSize = if (isChampion) 11.5.sp else 9.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = accent
                 )

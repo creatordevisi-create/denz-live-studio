@@ -111,16 +111,17 @@ class RaceGameController(
     fun saveSettings(rawSettings: RaceGameSettings) {
         val sanitized = rawSettings.copy(
             entryGiftName = rawSettings.entryGiftName.trim().ifBlank { "Love Oren" },
-            boost1GiftName = rawSettings.boost1GiftName.trim().ifBlank { "Rose" },
+            boost1GiftName = rawSettings.boost1GiftName.trim().ifBlank { "Mawar" },
             boost1DurationSeconds = rawSettings.boost1DurationSeconds.coerceIn(1, 60),
             boost1SpeedMultiplier = rawSettings.boost1SpeedMultiplier.coerceIn(1.1f, 8.0f),
-            boost2GiftName = rawSettings.boost2GiftName.trim().ifBlank { "Boba" },
+            boost2GiftName = rawSettings.boost2GiftName.trim().ifBlank { "Rosa" },
             boost2DurationSeconds = rawSettings.boost2DurationSeconds.coerceIn(1, 60),
             boost2SpeedMultiplier = rawSettings.boost2SpeedMultiplier.coerceIn(1.1f, 10.0f),
             rocketGiftName = rawSettings.rocketGiftName.trim().ifBlank { "Donat" },
             rocketStunDurationSeconds = rawSettings.rocketStunDurationSeconds.coerceIn(1, 15),
             rocketKnockbackPercent = rawSettings.rocketKnockbackPercent.coerceIn(5, 30),
             raceDurationMinutes = rawSettings.raceDurationMinutes.coerceIn(1, 30),
+            totalLaps = rawSettings.totalLaps.coerceIn(1, 20),
             maxParticipantsPerRound = if (rawSettings.maxParticipantsPerRound <= 0) {
                 0
             } else {
@@ -136,7 +137,7 @@ class RaceGameController(
                 current.remainingSeconds
             }
             val nextLeaderboard = if (sanitized.showLeaderboardTicker && current.participants.isNotEmpty()) {
-                buildLeaderboardSnapshot(current.participants, current.status)
+                buildLeaderboardSnapshot(current.participants, current.status, sanitized.totalLaps)
             } else {
                 current.leaderboardSnapshot
             }
@@ -253,7 +254,7 @@ class RaceGameController(
                     remainingSeconds = state.settings.raceDurationMinutes * 60
                 )
             }
-            showNotice("Lomba Ronde #${_state.value.roundNumber} DIMULAI! Tap-tap layar untuk lari!")
+            showNotice("Lomba Ronde #${_state.value.roundNumber} (${_state.value.settings.totalLaps} LAP) DIMULAI! Tap-tap layar untuk lari!")
             startTickLoop()
             if (_state.value.isAutoTapTestEnabled) {
                 startAutoTapLoop()
@@ -572,7 +573,7 @@ class RaceGameController(
 
         val isEntryGift = matchesGift(normalizedGift, settings.entryGiftName, listOf("love orange"))
         val isBoost1Gift = matchesGift(normalizedGift, settings.boost1GiftName, listOf("rose", "mawar"))
-        val isBoost2Gift = matchesGift(normalizedGift, settings.boost2GiftName, listOf("boba", "ice cream"))
+        val isBoost2Gift = matchesGift(normalizedGift, settings.boost2GiftName, listOf("rosa", "boba", "ice cream"))
         val isRocketGift = matchesGift(normalizedGift, settings.rocketGiftName, listOf("donut", "donat", "doughnut"))
 
         if (isEntryGift) {
@@ -757,13 +758,21 @@ class RaceGameController(
         val primaryTarget = selectedTargets.first()
         val avgProgress = selectedTargets.map { it.progress }.average().toFloat().coerceIn(0f, 1f)
 
-        // Roket meluncur diagonal dari pojok kiri bawah atau kiri atas ke area kerumunan pelari
+        // Roket meluncur dari sudut layar langsung menuju posisi pelari target di lintasan oval
         val fromBottom = !rocketLaunchToggle
         rocketLaunchToggle = !rocketLaunchToggle
-        val startNormX = 0.03f
+        val startNormX = 0.04f
         val startNormY = if (fromBottom) 0.88f else 0.14f
-        val targetNormX = (0.50f + (Math.random().toFloat() * 0.24f)).coerceIn(0.45f, 0.78f)
-        val targetNormY = (0.34f + (Math.random().toFloat() * 0.30f)).coerceIn(0.28f, 0.72f)
+        val targetLapFrac = computeLapFraction(primaryTarget.progress, current.settings.totalLaps)
+        val targetOvalPt = computeOvalTrackPoint(
+            lapFraction = targetLapFrac,
+            cx = 0.50f,
+            cy = 0.50f,
+            rx = 0.36f,
+            ry = 0.30f
+        )
+        val targetNormX = targetOvalPt.x.coerceIn(0.14f, 0.86f)
+        val targetNormY = targetOvalPt.y.coerceIn(0.16f, 0.84f)
 
         val projectile = ActiveRocketProjectile(
             senderName = senderName,
@@ -1052,12 +1061,15 @@ class RaceGameController(
         _state.update { current ->
             val ranked = current.participants.sortedWith(raceRankingComparator)
             val snapshot = computeRenderSnapshot(ranked, RaceStatus.FINISHED)
+            val totalLaps = current.settings.totalLaps.coerceAtLeast(1)
             val leaderboard = ranked.mapIndexed { idx, runner ->
                 RaceLeaderboardEntry(
                     rank = idx + 1,
                     userKey = runner.userKey,
                     username = runner.username,
-                    meters = (runner.progress.coerceIn(0f, 1f) * RACE_TRACK_METERS).roundToInt()
+                    meters = (runner.progress.coerceIn(0f, 1f) * RACE_TRACK_METERS).roundToInt(),
+                    lap = computeCurrentLap(runner.progress, totalLaps),
+                    totalLaps = totalLaps
                 )
             }
             current.copy(
@@ -1089,9 +1101,11 @@ class RaceGameController(
 
     private fun buildLeaderboardSnapshot(
         participants: List<RaceParticipant>,
-        status: RaceStatus
+        status: RaceStatus,
+        totalLaps: Int = _state.value.settings.totalLaps
     ): List<RaceLeaderboardEntry> {
         if (participants.isEmpty()) return emptyList()
+        val safeLaps = totalLaps.coerceAtLeast(1)
         val ordered = if (status == RaceStatus.RUNNING || status == RaceStatus.FINISHED) {
             participants.sortedWith(raceRankingComparator)
         } else {
@@ -1102,7 +1116,9 @@ class RaceGameController(
                 rank = idx + 1,
                 userKey = runner.userKey,
                 username = runner.username,
-                meters = (runner.progress.coerceIn(0f, 1f) * RACE_TRACK_METERS).roundToInt()
+                meters = (runner.progress.coerceIn(0f, 1f) * RACE_TRACK_METERS).roundToInt(),
+                lap = computeCurrentLap(runner.progress, safeLaps),
+                totalLaps = safeLaps
             )
         }
     }
@@ -1381,15 +1397,16 @@ class RaceGameController(
 
     companion object {
         private const val TICK_INTERVAL_MS = 33L
-        private const val LIKE_INSTANT_STEP = 0.0042f
-        private const val TAP_VELOCITY_IMPULSE = 0.011f
-        private const val MAX_TAP_SPEED = 0.145f
-        private const val BOOST_BASE_SPEED_PER_SEC = 0.028f
-        private const val IDLE_SPEED_THRESHOLD = 0.001f
-        private const val TAP_COAST_HOLD_MS = 900L
-        private const val TAP_STOP_TIMEOUT_MS = 4000L
-        private const val TAP_DECAY_RATE = 0.58f
-        private const val JOG_COOLDOWN_SECONDS = 4.0f
+        // Kalibrasi maraton 5 lap (~3–5 menit) agar penonton punya banyak waktu tap-tap & lempar Roket Donat
+        private const val LIKE_INSTANT_STEP = 0.00028f
+        private const val TAP_VELOCITY_IMPULSE = 0.00085f
+        private const val MAX_TAP_SPEED = 0.0072f
+        private const val BOOST_BASE_SPEED_PER_SEC = 0.0048f
+        private const val IDLE_SPEED_THRESHOLD = 0.00025f
+        private const val TAP_COAST_HOLD_MS = 1000L
+        private const val TAP_STOP_TIMEOUT_MS = 4500L
+        private const val TAP_DECAY_RATE = 0.48f
+        private const val JOG_COOLDOWN_SECONDS = 4.2f
         private const val AUTO_TAP_INTERVAL_MS = 190L
         private const val ROCKET_FLIGHT_SECONDS = RACE_ROCKET_FLIGHT_SECONDS
         private const val ROCKET_MIN_TARGETS = 3

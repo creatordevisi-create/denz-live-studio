@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -80,6 +81,7 @@ internal fun RaceCartoonRunner(
     isStunned: Boolean,
     boostKind: Int = 0,
     strideIntensity: Float = if (isBoosted) 1.35f else if (isMoving) 0.85f else 0f,
+    facingLeft: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val scratch = remember { RunnerScratchPaths() }
@@ -125,6 +127,7 @@ internal fun RaceCartoonRunner(
             strideIntensity = strideIntensity,
             compactMode = false,
             showHeadDot = false,
+            facingLeft = facingLeft,
             scratch = scratch
         )
     }
@@ -151,6 +154,7 @@ internal fun DrawScope.drawCartoonRunnerSprite(
     strideIntensity: Float,
     compactMode: Boolean = false,
     showHeadDot: Boolean = false,
+    facingLeft: Boolean = false,
     scratch: RunnerScratchPaths = RunnerScratchPaths()
 ) {
     val skinColor = runnerSkinTones[laneIndex.mod(runnerSkinTones.size)]
@@ -174,49 +178,70 @@ internal fun DrawScope.drawCartoonRunnerSprite(
 
     val activePower = when {
         isStunned -> 0f
-        isBoosted -> 1.28f
-        isMoving -> strideIntensity.coerceIn(0.28f, 1.15f)
+        isBoosted -> 1.35f
+        isMoving -> strideIntensity.coerceIn(0.32f, 1.22f)
         else -> 0f
     }
-    val amp = activePower.coerceIn(0f, 1.18f)
+    val amp = activePower.coerceIn(0f, 1.26f)
     val isVisiblyRunning = activePower > 0.05f
 
-    val bob = if (isVisiblyRunning) -abs(sin(effectivePhase)) * (h * 0.11f * amp) else 0f
-    val swing = if (isVisiblyRunning) sin(effectivePhase) * amp.coerceAtLeast(0.45f) else 0.08f
+    val strideSin = sin(effectivePhase)
+    val strideCos = cos(effectivePhase)
+    // Gerakan naik-turun halus (vertical bobbing) + sedikit dorongan maju setiap langkah kaki
+    val bob = if (isVisiblyRunning) -abs(strideSin) * (h * 0.145f * amp) else 0f
+    val lungeX = if (isVisiblyRunning) cos(effectivePhase * 2f) * (w * 0.022f * amp) else 0f
+    val swing = if (isVisiblyRunning) strideSin * amp.coerceAtLeast(0.55f) else 0.08f
 
-    val cx = left + w * 0.54f
+    val spriteCenterX = left + w * 0.50f
+    val cx = left + w * 0.54f + lungeX
     val baseFootY = top + h * 0.93f
     val hipY = top + h * 0.67f + bob
-    val shoulderY = top + h * 0.485f + bob
-    val headCenterY = top + h * 0.27f + bob
+    val shoulderY = top + h * 0.48f + bob
+    val headCenterY = top + h * 0.265f + bob
     val headRadius = h * 0.21f // Proporsi kepala chibi besar-ekspresif
 
-    // Bayangan oval di lintasan
-    val shadowScale = (1f + bob / (h * 0.5f)).coerceIn(0.66f, 1f)
+    withTransform({
+        if (facingLeft) {
+            scale(scaleX = -1f, scaleY = 1f, pivot = Offset(spriteCenterX, top + h * 0.5f))
+        }
+    }) {
+
+    // Bayangan oval di lintasan (mengecil sedikit saat pelari melayang di puncak langkah)
+    val shadowScale = (1f + bob / (h * 0.42f)).coerceIn(0.58f, 1f)
     drawOval(
         color = Color.Black.copy(alpha = 0.28f * shadowScale),
-        topLeft = Offset(cx - w * 0.26f * shadowScale, baseFootY - h * 0.045f),
-        size = Size(w * 0.52f * shadowScale, h * 0.095f)
+        topLeft = Offset(cx - w * 0.27f * shadowScale, baseFootY - h * 0.045f),
+        size = Size(w * 0.54f * shadowScale, h * 0.095f)
     )
 
-    // Mode padat (120+ pelari non-Top-10): super ringan 60fps tanpa alokasi berlebih
+    // Mode padat (120+ pelari non-Top-10): super ringan 60fps dengan ayunan kaki/lengan besar & debu
     if (compactMode && !isBoosted && !isStunned) {
-        val leanDeg = if (activePower >= 0.45f) 12f else if (isVisiblyRunning) 5f else 0f
+        if (isVisiblyRunning && activePower >= 0.30f) {
+            val dustCycle = ((effectivePhase / PI.toFloat()) % 1f + 1f) % 1f
+            drawCircle(
+                color = Color(0xFFFFF3E0).copy(alpha = (1f - dustCycle) * 0.45f),
+                radius = h * (0.045f + dustCycle * 0.055f),
+                center = Offset(cx - w * (0.18f + dustCycle * 0.34f), baseFootY - h * (0.04f + dustCycle * 0.08f))
+            )
+        }
+        val leanDeg = if (activePower >= 0.45f) 16f else if (isVisiblyRunning) 8f else 0f
         rotate(degrees = leanDeg, pivot = Offset(cx, hipY)) {
-            val armSw = swing * (w * 0.27f)
-            val legSw = swing * (w * 0.28f)
-            val limbW = (strokeW * 1.9f).coerceAtLeast(1.9f)
+            val armSw = swing * (w * 0.34f)
+            val legSw = swing * (w * 0.35f)
+            val limbW = (strokeW * 1.95f).coerceAtLeast(1.9f)
+            val backLift = if (strideSin < 0f) -strideSin * h * 0.06f else 0f
+            val frontLift = if (strideSin > 0f) strideSin * h * 0.06f else 0f
 
-            drawLine(outline, Offset(cx - w * 0.04f, shoulderY), Offset(cx - armSw, shoulderY + h * 0.12f), strokeWidth = limbW + 1.5f, cap = StrokeCap.Round)
-            drawLine(skinColor, Offset(cx - w * 0.04f, shoulderY), Offset(cx - armSw, shoulderY + h * 0.12f), strokeWidth = limbW, cap = StrokeCap.Round)
+            drawLine(outline, Offset(cx - w * 0.04f, shoulderY), Offset(cx - armSw, shoulderY + h * 0.11f - abs(swing) * h * 0.04f), strokeWidth = limbW + 1.5f, cap = StrokeCap.Round)
+            drawLine(skinColor, Offset(cx - w * 0.04f, shoulderY), Offset(cx - armSw, shoulderY + h * 0.11f - abs(swing) * h * 0.04f), strokeWidth = limbW, cap = StrokeCap.Round)
 
-            drawLine(outline, Offset(cx - w * 0.04f, hipY), Offset(cx - legSw, baseFootY - h * 0.02f), strokeWidth = limbW + 1.5f, cap = StrokeCap.Round)
-            drawLine(skinColor, Offset(cx - w * 0.04f, hipY), Offset(cx - legSw, baseFootY - h * 0.02f), strokeWidth = limbW, cap = StrokeCap.Round)
-            drawCircle(Color.White, radius = strokeW * 1.35f, center = Offset(cx - legSw, baseFootY - h * 0.02f))
+            drawLine(outline, Offset(cx - w * 0.04f, hipY), Offset(cx - legSw, baseFootY - h * 0.02f - backLift), strokeWidth = limbW + 1.5f, cap = StrokeCap.Round)
+            drawLine(skinColor, Offset(cx - w * 0.04f, hipY), Offset(cx - legSw, baseFootY - h * 0.02f - backLift), strokeWidth = limbW, cap = StrokeCap.Round)
+            drawCircle(Color.White, radius = strokeW * 1.35f, center = Offset(cx - legSw, baseFootY - h * 0.02f - backLift))
 
-            drawLine(outline, Offset(cx + w * 0.04f, hipY), Offset(cx + legSw, baseFootY - h * 0.02f), strokeWidth = limbW + 1.5f, cap = StrokeCap.Round)
-            drawLine(skinColor, Offset(cx + w * 0.04f, hipY), Offset(cx + legSw, baseFootY - h * 0.02f), strokeWidth = limbW, cap = StrokeCap.Round)
-            drawCircle(Color(0xFFFFD54F), radius = strokeW * 1.4f, center = Offset(cx + legSw, baseFootY - h * 0.02f))
+            drawLine(outline, Offset(cx + w * 0.04f, hipY), Offset(cx + legSw, baseFootY - h * 0.02f - frontLift), strokeWidth = limbW + 1.5f, cap = StrokeCap.Round)
+            drawLine(skinColor, Offset(cx + w * 0.04f, hipY), Offset(cx + legSw, baseFootY - h * 0.02f - frontLift), strokeWidth = limbW, cap = StrokeCap.Round)
+            drawCircle(Color(0xFFFFD54F), radius = strokeW * 1.4f, center = Offset(cx + legSw, baseFootY - h * 0.02f - frontLift))
 
             drawRoundRect(
                 color = shortsColor,
@@ -238,8 +263,8 @@ internal fun DrawScope.drawCartoonRunnerSprite(
                 style = scratch.outlineStrokeThin
             )
 
-            drawLine(outline, Offset(cx + w * 0.05f, shoulderY), Offset(cx + armSw + w * 0.05f, shoulderY + h * 0.11f), strokeWidth = limbW + 1.5f, cap = StrokeCap.Round)
-            drawLine(skinColor, Offset(cx + w * 0.05f, shoulderY), Offset(cx + armSw + w * 0.05f, shoulderY + h * 0.11f), strokeWidth = limbW, cap = StrokeCap.Round)
+            drawLine(outline, Offset(cx + w * 0.05f, shoulderY), Offset(cx + armSw + w * 0.05f, shoulderY + h * 0.10f - abs(swing) * h * 0.04f), strokeWidth = limbW + 1.5f, cap = StrokeCap.Round)
+            drawLine(skinColor, Offset(cx + w * 0.05f, shoulderY), Offset(cx + armSw + w * 0.05f, shoulderY + h * 0.10f - abs(swing) * h * 0.04f), strokeWidth = limbW, cap = StrokeCap.Round)
 
             drawCircle(skinColor, radius = headRadius, center = Offset(cx + w * 0.01f, headCenterY))
             drawCircle(outline, radius = headRadius, center = Offset(cx + w * 0.01f, headCenterY), style = scratch.outlineStrokeThin)
@@ -252,11 +277,11 @@ internal fun DrawScope.drawCartoonRunnerSprite(
             drawCircle(Color.White, radius = dotR + 1.1f, center = Offset(cx, dotY))
             drawCircle(jerseyColor, radius = dotR, center = Offset(cx, dotY))
         }
-        return
+        return@withTransform
     }
 
-    // Debu lari & garis kecepatan untuk pelari aktif normal
-    if (isVisiblyRunning && !isBoosted) {
+    // Kepulan debu sepatu & garis kecepatan dinamis untuk pelari aktif
+    if (isVisiblyRunning) {
         drawRunningDustAndSpeedLines(
             cx = cx,
             baseFootY = baseFootY,
@@ -264,7 +289,7 @@ internal fun DrawScope.drawCartoonRunnerSprite(
             w = w,
             h = h,
             phase = effectivePhase,
-            intensity = activePower
+            intensity = if (isBoosted) 1.35f else activePower
         )
     }
 
@@ -281,67 +306,98 @@ internal fun DrawScope.drawCartoonRunnerSprite(
     }
 
     val stunnedShakeX = if (isStunned) sin(effectivePhase * 4.5f) * (w * 0.045f) else 0f
+    // Kemiringan badan ke depan (forward lean) meningkat otomatis saat ngebut / boost
     val tiltAngle = when {
         isStunned -> -72f + sin(effectivePhase * 2.4f) * 6f
-        isBoosted -> 21f
-        activePower >= 0.45f -> 13f + (activePower * 3.5f)
-        isVisiblyRunning -> 6f
+        isBoosted -> 25f + sin(effectivePhase * 2f) * 2.5f
+        activePower >= 0.45f -> 15f + (activePower * 5.0f)
+        isVisiblyRunning -> 8f
         else -> 0f
     }
     val pivot = if (isStunned) Offset(cx - w * 0.06f + stunnedShakeX, hipY + h * 0.12f) else Offset(cx, hipY)
 
+    // Sudut ayunan trigonometri lengan & kaki (berlawanan fase agar terlihat atletik & hidup)
+    val maxHipRad = if (isVisiblyRunning) (0.94f * amp).coerceIn(0.32f, 1.08f) else 0.10f
+    val maxArmRad = if (isVisiblyRunning) (1.06f * amp).coerceIn(0.36f, 1.22f) else 0.14f
+    val thighLen = h * 0.175f
+    val shinLen = h * 0.165f
+    val upperArmLen = h * 0.125f
+    val forearmLen = h * 0.115f
+    val elbowBendRad = if (isVisiblyRunning) 1.08f else 0.35f
+
     rotate(degrees = tiltAngle, pivot = pivot) {
-        // Lengan belakang (ayunan lebar atau terangkat kaget saat terjatuh)
-        val backArmEnd = if (isStunned) {
-            Offset(cx - w * 0.28f, shoulderY - h * 0.14f)
+        // Lengan belakang (bahu -> siku -> tangan menggunakan sin/cos)
+        val backShoulder = Offset(cx - w * 0.04f, shoulderY)
+        val backArmAngle = strideSin * maxArmRad
+        val backElbow = if (isStunned) {
+            Offset(cx - w * 0.18f, shoulderY - h * 0.08f)
         } else {
             Offset(
-                x = cx - swing * (w * 0.31f) - w * 0.04f,
-                y = shoulderY + h * 0.11f - abs(swing) * (h * 0.075f)
+                x = backShoulder.x + sin(backArmAngle) * upperArmLen,
+                y = backShoulder.y + cos(backArmAngle) * upperArmLen
             )
         }
-        drawLine(outline, Offset(cx - w * 0.04f, shoulderY), backArmEnd, strokeWidth = strokeW * 2.55f, cap = StrokeCap.Round)
-        drawLine(skinColor, Offset(cx - w * 0.04f, shoulderY), backArmEnd, strokeWidth = strokeW * 1.48f, cap = StrokeCap.Round)
+        val backArmEnd = if (isStunned) {
+            Offset(cx - w * 0.28f, shoulderY - h * 0.16f)
+        } else {
+            val foreA = backArmAngle + elbowBendRad
+            Offset(
+                x = backElbow.x + sin(foreA) * forearmLen,
+                y = backElbow.y + cos(foreA) * forearmLen
+            )
+        }
+        drawLine(outline, backShoulder, backElbow, strokeWidth = strokeW * 2.5f, cap = StrokeCap.Round)
+        drawLine(outline, backElbow, backArmEnd, strokeWidth = strokeW * 2.35f, cap = StrokeCap.Round)
+        drawLine(skinColor, backShoulder, backElbow, strokeWidth = strokeW * 1.48f, cap = StrokeCap.Round)
+        drawLine(skinColor, backElbow, backArmEnd, strokeWidth = strokeW * 1.40f, cap = StrokeCap.Round)
         drawCircle(outline, radius = strokeW * 1.15f, center = backArmEnd)
         drawCircle(headbandColor, radius = strokeW * 0.85f, center = backArmEnd)
 
-        // Kaki belakang + sepatu atletik
+        // Kaki belakang + sepatu atletik (paha -> lutut -> kaki menggunakan sin/cos)
+        val backHip = Offset(cx - w * 0.04f, hipY)
+        val backHipAngle = -strideSin * maxHipRad
+        val backKneeBend = if (isVisiblyRunning) maxOf(0f, -strideCos) * (0.96f * amp.coerceIn(0.45f, 1.15f)) else 0.08f
         val backKnee = if (isStunned) {
             Offset(cx + w * 0.16f, hipY + h * 0.06f)
         } else {
             Offset(
-                x = cx - swing * (w * 0.29f),
-                y = hipY + h * 0.12f - (if (swing < 0) -swing * h * 0.095f else 0f)
+                x = backHip.x + sin(backHipAngle) * thighLen,
+                y = backHip.y + cos(backHipAngle) * thighLen
             )
         }
         val backFoot = if (isStunned) {
             Offset(cx + w * 0.30f, hipY - h * 0.06f)
         } else {
+            val shinAngle = backHipAngle - backKneeBend
             Offset(
-                x = backKnee.x - w * 0.08f - swing * (w * 0.135f),
-                y = (backKnee.y + h * 0.14f - (if (swing > 0) swing * h * 0.06f else 0f)).coerceAtMost(baseFootY)
+                x = backKnee.x + sin(shinAngle) * shinLen,
+                y = (backKnee.y + cos(shinAngle) * shinLen).coerceAtMost(baseFootY)
             )
         }
-        drawRunnerLeg(outline, skinColor, Color.White, jerseyColor, Offset(cx - w * 0.04f, hipY), backKnee, backFoot, strokeW)
+        drawRunnerLeg(outline, skinColor, Color.White, jerseyColor, backHip, backKnee, backFoot, strokeW)
 
         // Kaki depan + sepatu atletik
+        val frontHip = Offset(cx + w * 0.04f, hipY)
+        val frontHipAngle = strideSin * maxHipRad
+        val frontKneeBend = if (isVisiblyRunning) maxOf(0f, strideCos) * (0.96f * amp.coerceIn(0.45f, 1.15f)) else 0.08f
         val frontKnee = if (isStunned) {
             Offset(cx + w * 0.20f, hipY + h * 0.15f)
         } else {
             Offset(
-                x = cx + swing * (w * 0.30f),
-                y = hipY + h * 0.12f - (if (swing > 0) swing * h * 0.095f else 0f)
+                x = frontHip.x + sin(frontHipAngle) * thighLen,
+                y = frontHip.y + cos(frontHipAngle) * thighLen
             )
         }
         val frontFoot = if (isStunned) {
             Offset(cx + w * 0.36f, hipY + h * 0.10f)
         } else {
+            val shinAngle = frontHipAngle - frontKneeBend
             Offset(
-                x = frontKnee.x + w * 0.06f + swing * (w * 0.125f),
-                y = (frontKnee.y + h * 0.14f - (if (swing < 0) -swing * h * 0.06f else 0f)).coerceAtMost(baseFootY)
+                x = frontKnee.x + sin(shinAngle) * shinLen,
+                y = (frontKnee.y + cos(shinAngle) * shinLen).coerceAtMost(baseFootY)
             )
         }
-        drawRunnerLeg(outline, skinColor, Color(0xFFFFD54F), jerseyColor, Offset(cx + w * 0.04f, hipY), frontKnee, frontFoot, strokeW)
+        drawRunnerLeg(outline, skinColor, Color(0xFFFFD54F), jerseyColor, frontHip, frontKnee, frontFoot, strokeW)
 
         // Celana pendek atletik dengan garis pinggir putih & outline hitam tebal
         drawRoundRect(
@@ -398,17 +454,30 @@ internal fun DrawScope.drawCartoonRunnerSprite(
             style = scratch.outlineStrokeThin
         )
 
-        // Lengan depan + wristband
-        val frontArmEnd = if (isStunned) {
-            Offset(cx + w * 0.24f, shoulderY - h * 0.18f)
+        // Lengan depan + wristband (bahu -> siku -> tangan menggunakan sin/cos)
+        val frontShoulder = Offset(cx + w * 0.05f, shoulderY)
+        val frontArmAngle = -strideSin * maxArmRad
+        val frontElbow = if (isStunned) {
+            Offset(cx + w * 0.15f, shoulderY - h * 0.10f)
         } else {
             Offset(
-                x = cx + swing * (w * 0.30f) + w * 0.075f,
-                y = shoulderY + h * 0.10f - abs(swing) * (h * 0.065f)
+                x = frontShoulder.x + sin(frontArmAngle) * upperArmLen,
+                y = frontShoulder.y + cos(frontArmAngle) * upperArmLen
             )
         }
-        drawLine(outline, Offset(cx + w * 0.05f, shoulderY), frontArmEnd, strokeWidth = strokeW * 2.6f, cap = StrokeCap.Round)
-        drawLine(skinColor, Offset(cx + w * 0.05f, shoulderY), frontArmEnd, strokeWidth = strokeW * 1.52f, cap = StrokeCap.Round)
+        val frontArmEnd = if (isStunned) {
+            Offset(cx + w * 0.24f, shoulderY - h * 0.19f)
+        } else {
+            val foreA = frontArmAngle + elbowBendRad
+            Offset(
+                x = frontElbow.x + sin(foreA) * forearmLen,
+                y = frontElbow.y + cos(foreA) * forearmLen
+            )
+        }
+        drawLine(outline, frontShoulder, frontElbow, strokeWidth = strokeW * 2.6f, cap = StrokeCap.Round)
+        drawLine(outline, frontElbow, frontArmEnd, strokeWidth = strokeW * 2.4f, cap = StrokeCap.Round)
+        drawLine(skinColor, frontShoulder, frontElbow, strokeWidth = strokeW * 1.52f, cap = StrokeCap.Round)
+        drawLine(skinColor, frontElbow, frontArmEnd, strokeWidth = strokeW * 1.44f, cap = StrokeCap.Round)
         drawCircle(outline, radius = strokeW * 1.15f, center = frontArmEnd)
         drawCircle(headbandColor, radius = strokeW * 0.85f, center = frontArmEnd)
 
@@ -633,6 +702,7 @@ internal fun DrawScope.drawCartoonRunnerSprite(
             )
         }
     }
+    } // end withTransform facingLeft
 }
 
 private fun DrawScope.drawBoostGiftIcon(
@@ -643,14 +713,24 @@ private fun DrawScope.drawBoostGiftIcon(
     outline: Color
 ) {
     if (boostKind == 2) {
-        // Ikon Donat (Doughnut) merah muda dengan taburan meses warna-warni
-        drawCircle(Color(0xFFD99A5B), radius = radius, center = Offset(cx, cy))
-        drawCircle(outline, radius = radius, center = Offset(cx, cy), style = Stroke(1.3f))
-        drawCircle(Color(0xFFFF7EB6), radius = radius * 0.78f, center = Offset(cx, cy))
-        drawCircle(Color(0xFFE97954), radius = radius * 0.28f, center = Offset(cx, cy))
-        drawCircle(Color.White, radius = radius * 0.12f, center = Offset(cx - radius * 0.45f, cy - radius * 0.28f))
-        drawCircle(Color(0xFFFFEA00), radius = radius * 0.12f, center = Offset(cx + radius * 0.42f, cy - radius * 0.25f))
-        drawCircle(Color(0xFF00E5FF), radius = radius * 0.12f, center = Offset(cx + radius * 0.12f, cy + radius * 0.48f))
+        // Ikon Rosa Emas-Pink berkilau (boost super, karena Donat = Peluncur Roket)
+        drawCircle(Color(0xFFFFE082).copy(alpha = 0.55f), radius = radius * 1.18f, center = Offset(cx, cy))
+        drawLine(
+            color = Color(0xFF2E7D32),
+            start = Offset(cx, cy + radius * 0.2f),
+            end = Offset(cx - radius * 0.14f, cy + radius * 1.15f),
+            strokeWidth = (radius * 0.26f).coerceAtLeast(1.8f),
+            cap = StrokeCap.Round
+        )
+        drawOval(
+            color = Color(0xFF66BB6A),
+            topLeft = Offset(cx, cy + radius * 0.44f),
+            size = Size(radius * 0.65f, radius * 0.34f)
+        )
+        drawCircle(Color(0xFFFF4081), radius = radius * 0.78f, center = Offset(cx, cy - radius * 0.08f))
+        drawCircle(outline, radius = radius * 0.78f, center = Offset(cx, cy - radius * 0.08f), style = Stroke(1.2f))
+        drawCircle(Color(0xFFFF80AB), radius = radius * 0.44f, center = Offset(cx + radius * 0.10f, cy - radius * 0.16f))
+        drawCircle(Color(0xFFFFF59D), radius = radius * 0.18f, center = Offset(cx - radius * 0.12f, cy - radius * 0.22f))
     } else {
         // Ikon Mawar Merah (Rose) dengan daun & tangkai hijau
         drawLine(
@@ -681,35 +761,41 @@ private fun DrawScope.drawRunningDustAndSpeedLines(
     phase: Float,
     intensity: Float
 ) {
-    val norm = ((intensity - 0.15f) / 0.9f).coerceIn(0.2f, 1f)
-    for (p in 0..1) {
-        val cycle = ((phase / PI.toFloat()) + p * 0.5f) % 1f
-        val alpha = ((1f - cycle) * 0.65f * norm).coerceIn(0f, 0.7f)
-        val dx = cx - w * (0.18f + cycle * 0.42f)
-        val dy = baseFootY - h * (0.04f + cycle * 0.12f)
-        val radius = h * (0.05f + cycle * 0.06f) * norm
+    val norm = ((intensity - 0.10f) / 1.0f).coerceIn(0.28f, 1.15f)
+    // 4 kepulan debu halus mengembang di belakang sepatu mengikuti ritme langkah
+    val puffCount = if (intensity >= 0.65f) 4 else 3
+    for (p in 0 until puffCount) {
+        val cycle = (((phase / PI.toFloat()) + p * (1f / puffCount)) % 1f + 1f) % 1f
+        val alpha = ((1f - cycle) * 0.78f * norm).coerceIn(0f, 0.78f)
+        val dx = cx - w * (0.20f + cycle * 0.56f)
+        val dy = baseFootY - h * (0.04f + cycle * 0.15f) + sin(phase + p * 1.4f) * (h * 0.02f)
+        val radius = h * (0.048f + cycle * 0.075f) * norm.coerceAtMost(1.05f)
         drawCircle(
-            color = Color(0xFFFFF3E0).copy(alpha = alpha),
+            color = if (p % 2 == 0) {
+                Color(0xFFFFF8E1).copy(alpha = alpha)
+            } else {
+                Color(0xFFEFEBE9).copy(alpha = alpha * 0.85f)
+            },
             radius = radius,
             center = Offset(dx, dy)
         )
     }
 
-    if (intensity >= 0.4f) {
-        val lineAlpha = (norm * 0.72f).coerceIn(0.25f, 0.75f)
-        val jitter = sin(phase * 2.2f) * (w * 0.05f)
+    if (intensity >= 0.35f) {
+        val lineAlpha = (norm * 0.78f).coerceIn(0.28f, 0.82f)
+        val jitter = sin(phase * 2.4f) * (w * 0.06f)
         drawLine(
             color = Color.White.copy(alpha = lineAlpha),
-            start = Offset(cx - w * 0.58f + jitter, shoulderY + h * 0.02f),
-            end = Offset(cx - w * 0.28f + jitter, shoulderY + h * 0.02f),
-            strokeWidth = 1.6f,
+            start = Offset(cx - w * 0.66f + jitter, shoulderY + h * 0.02f),
+            end = Offset(cx - w * 0.30f + jitter, shoulderY + h * 0.02f),
+            strokeWidth = 1.8f,
             cap = StrokeCap.Round
         )
         drawLine(
-            color = Color(0xFFFFE082).copy(alpha = lineAlpha * 0.85f),
-            start = Offset(cx - w * 0.52f - jitter, shoulderY + h * 0.20f),
-            end = Offset(cx - w * 0.24f - jitter, shoulderY + h * 0.20f),
-            strokeWidth = 1.4f,
+            color = Color(0xFFFFE082).copy(alpha = lineAlpha * 0.88f),
+            start = Offset(cx - w * 0.58f - jitter, shoulderY + h * 0.22f),
+            end = Offset(cx - w * 0.26f - jitter, shoulderY + h * 0.22f),
+            strokeWidth = 1.5f,
             cap = StrokeCap.Round
         )
     }
