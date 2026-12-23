@@ -32,6 +32,7 @@ data class RaceGameSettings(
     val raceDurationMinutes: Int = 5,
     val totalLaps: Int = RACE_TOTAL_LAPS,
     val maxParticipantsPerRound: Int = 0, // 0 = Tak Terbatas
+    val includeHostRunner: Boolean = true,
     val showLeaderboardTicker: Boolean = true,
     val bgmVolume: Float = 0.35f,
     val sfxVolume: Float = 0.65f,
@@ -56,7 +57,10 @@ sealed class RaceCommentaryEvent {
     data class Rocket(val senderName: String) : RaceCommentaryEvent()
     data class PeriodicHype(val leaderName: String) : RaceCommentaryEvent()
     data object FinalStretch : RaceCommentaryEvent()
-    data class RaceFinished(val winnerName: String) : RaceCommentaryEvent()
+    data class RaceFinished(val winnerName: String, val eliminatedCount: Int = 0) : RaceCommentaryEvent()
+    data class TribuneReEntry(val runnerName: String, val viaGift: String? = null) : RaceCommentaryEvent()
+    data object HostLeading : RaceCommentaryEvent()
+    data class HostOvertaken(val runnerName: String) : RaceCommentaryEvent()
 }
 
 data class TrailingDotSample(
@@ -70,7 +74,8 @@ data class RaceLeaderboardEntry(
     val username: String,
     val meters: Int,
     val lap: Int = 1,
-    val totalLaps: Int = RACE_TOTAL_LAPS
+    val totalLaps: Int = RACE_TOTAL_LAPS,
+    val isHost: Boolean = false
 )
 
 data class RaceParticipant(
@@ -92,6 +97,8 @@ data class RaceParticipant(
     val tapIntensity: Float = 0f,
     val jogCooldownSeconds: Float = 0f,
     val runPhase: Float = 0f,
+    val tribuneTapCount: Int = 0,
+    val isHost: Boolean = false,
     val finishOrder: Int? = null,
     val finishTimeMs: Long? = null
 ) {
@@ -153,6 +160,8 @@ data class RaceGameUiState(
     val trailingRunnerCount: Int = 0,
     val leaderboardSnapshot: List<RaceLeaderboardEntry> = emptyList(),
     val waitingQueue: List<RaceParticipant> = emptyList(),
+    val tribuneSpectators: List<RaceParticipant> = emptyList(),
+    val everJoinedUsers: Set<String> = emptySet(),
     val results: List<RaceParticipant> = emptyList(),
     val activeRockets: List<ActiveRocketProjectile> = emptyList(),
     val activeExplosions: List<ActiveExplosionEffect> = emptyList(),
@@ -163,6 +172,11 @@ data class RaceGameUiState(
 )
 
 const val RACE_TOP_RENDER_LIMIT: Int = 10
+const val RACE_TOP_ADVANCE_LIMIT: Int = 10
+const val TRIBUNE_REENTRY_TAP_TARGET: Int = 300
+const val RACE_HOST_USERNAME: String = "@deni.ginanjar"
+const val RACE_HOST_UNIQUE_ID: String = "deni.ginanjar"
+const val RACE_HOST_USER_KEY: String = "host_deni.ginanjar"
 const val RACE_MAX_TRAILING_DOTS: Int = 50
 const val RACE_TOTAL_LAPS: Int = 5
 const val RACE_TRACK_METERS: Int = 2000 // Lintasan lurus panjang 2000m (penanda tiap 50m)

@@ -216,7 +216,7 @@ internal fun DrawScope.drawCartoonRunnerSprite(
     )
 
     // Efek bayangan gerak (motion trail / afterimages) saat lari kencang atau Boost
-    if (!isStunned && (isBoosted || activePower >= 0.62f)) {
+    if (!isStunned && (isBoosted || activePower >= 0.45f)) {
         val trailCount = if (isBoosted) 3 else 2
         val trailColor = when {
             isBoosted && boostKind == 2 -> Color(0xFFFF4081)
@@ -240,25 +240,30 @@ internal fun DrawScope.drawCartoonRunnerSprite(
         }
     }
 
-    // Mode padat (120+ pelari non-Top-10): super ringan 60fps dengan ayunan kaki/lengan besar & debu
+    // Mode padat (120+ pelari non-Top-10): ringan 60fps tetapi tetap punya ayunan kaki/lengan lebar, lean, debu & garis angin yang sama!
     if (compactMode && !isBoosted && !isStunned) {
-        if (isVisiblyRunning && activePower >= 0.22f) {
-            for (p in 0..1) {
-                val dustCycle = (((effectivePhase / PI.toFloat()) + p * 0.5f) % 1f + 1f) % 1f
-                drawCircle(
-                    color = Color(0xFFFFFBE6).copy(alpha = (1f - dustCycle) * 0.65f),
-                    radius = h * (0.052f + dustCycle * 0.062f),
-                    center = Offset(cx - w * (0.18f + dustCycle * 0.40f), baseFootY - h * (0.04f + dustCycle * 0.09f))
-                )
-            }
+        if (isVisiblyRunning) {
+            drawRunningDustAndSpeedLines(
+                cx = cx,
+                baseFootY = baseFootY,
+                shoulderY = shoulderY,
+                w = w,
+                h = h,
+                phase = effectivePhase,
+                intensity = activePower.coerceAtLeast(0.55f)
+            )
         }
-        val leanDeg = if (activePower >= 0.45f) 16f else if (isVisiblyRunning) 8f else 0f
+        val leanDeg = when {
+            activePower >= 0.42f -> 22f + (activePower * 6.0f).coerceAtMost(8.5f)
+            isVisiblyRunning -> 18f
+            else -> 0f
+        }
         rotate(degrees = leanDeg, pivot = Offset(cx, hipY)) {
-            val armSw = swing * (w * 0.34f)
-            val legSw = swing * (w * 0.35f)
+            val armSw = swing * (w * 0.40f)
+            val legSw = swing * (w * 0.42f)
             val limbW = (strokeW * 1.95f).coerceAtLeast(1.9f)
-            val backLift = if (strideSin < 0f) -strideSin * h * 0.06f else 0f
-            val frontLift = if (strideSin > 0f) strideSin * h * 0.06f else 0f
+            val backLift = if (strideSin < 0f) -strideSin * h * 0.08f else 0f
+            val frontLift = if (strideSin > 0f) strideSin * h * 0.08f else 0f
 
             drawLine(outline, Offset(cx - w * 0.04f, shoulderY), Offset(cx - armSw, shoulderY + h * 0.11f - abs(swing) * h * 0.04f), strokeWidth = limbW + 1.5f, cap = StrokeCap.Round)
             drawLine(skinColor, Offset(cx - w * 0.04f, shoulderY), Offset(cx - armSw, shoulderY + h * 0.11f - abs(swing) * h * 0.04f), strokeWidth = limbW, cap = StrokeCap.Round)
@@ -308,7 +313,7 @@ internal fun DrawScope.drawCartoonRunnerSprite(
         return@withTransform
     }
 
-    // Kepulan debu sepatu & garis kecepatan dinamis untuk pelari aktif
+    // Kepulan debu sepatu & garis kecepatan dinamis untuk setiap pelari aktif
     if (isVisiblyRunning) {
         drawRunningDustAndSpeedLines(
             cx = cx,
@@ -317,7 +322,7 @@ internal fun DrawScope.drawCartoonRunnerSprite(
             w = w,
             h = h,
             phase = effectivePhase,
-            intensity = if (isBoosted) 1.35f else activePower
+            intensity = if (isBoosted) 1.35f else activePower.coerceAtLeast(0.55f)
         )
     }
 
@@ -807,9 +812,9 @@ private fun DrawScope.drawRunningDustAndSpeedLines(
     phase: Float,
     intensity: Float
 ) {
-    val norm = ((intensity + 0.18f) / 1.0f).coerceIn(0.50f, 1.35f)
+    val norm = ((intensity + 0.22f) / 1.0f).coerceIn(0.62f, 1.38f)
     // 5-6 kepulan debu tebal mengembang di belakang sepatu mengikuti ritme langkah
-    val puffCount = if (intensity >= 0.50f) 6 else 5
+    val puffCount = if (intensity >= 0.45f) 6 else 5
     for (p in 0 until puffCount) {
         val cycle = (((phase / PI.toFloat()) + p * (1f / puffCount)) % 1f + 1f) % 1f
         val alpha = ((1f - cycle) * 0.96f * norm).coerceIn(0f, 0.96f)
@@ -827,34 +832,31 @@ private fun DrawScope.drawRunningDustAndSpeedLines(
         )
     }
 
-    if (intensity >= 0.20f) {
-        val isHighSpeed = intensity >= 0.52f
-        val lineAlpha = (norm * (if (isHighSpeed) 0.96f else 0.84f)).coerceIn(0.40f, 0.96f)
-        val jitter = sin(phase * 3.0f) * (w * 0.08f)
-        drawLine(
-            color = Color.White.copy(alpha = lineAlpha),
-            start = Offset(cx - w * (if (isHighSpeed) 1.06f else 0.76f) + jitter, shoulderY - h * 0.06f),
-            end = Offset(cx - w * 0.26f + jitter, shoulderY - h * 0.06f),
-            strokeWidth = if (isHighSpeed) 2.8f else 2.0f,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = Color(0xFFFFE082).copy(alpha = lineAlpha * 0.95f),
-            start = Offset(cx - w * (if (isHighSpeed) 0.98f else 0.68f) - jitter, shoulderY + h * 0.15f),
-            end = Offset(cx - w * 0.22f - jitter, shoulderY + h * 0.15f),
-            strokeWidth = if (isHighSpeed) 2.4f else 1.7f,
-            cap = StrokeCap.Round
-        )
-        if (isHighSpeed) {
-            drawLine(
-                color = Color(0xFF80D8FF).copy(alpha = lineAlpha * 0.90f),
-                start = Offset(cx - w * 0.94f + jitter * 0.6f, shoulderY + h * 0.34f),
-                end = Offset(cx - w * 0.28f + jitter * 0.6f, shoulderY + h * 0.34f),
-                strokeWidth = 2.2f,
-                cap = StrokeCap.Round
-            )
-        }
-    }
+    // Garis angin (speed lines) di belakang setiap pelari yang sedang berlari
+    val isHighSpeed = intensity >= 0.45f
+    val lineAlpha = (norm * (if (isHighSpeed) 0.96f else 0.84f)).coerceIn(0.45f, 0.96f)
+    val jitter = sin(phase * 3.0f) * (w * 0.08f)
+    drawLine(
+        color = Color.White.copy(alpha = lineAlpha),
+        start = Offset(cx - w * (if (isHighSpeed) 1.06f else 0.82f) + jitter, shoulderY - h * 0.06f),
+        end = Offset(cx - w * 0.26f + jitter, shoulderY - h * 0.06f),
+        strokeWidth = if (isHighSpeed) 2.8f else 2.2f,
+        cap = StrokeCap.Round
+    )
+    drawLine(
+        color = Color(0xFFFFE082).copy(alpha = lineAlpha * 0.95f),
+        start = Offset(cx - w * (if (isHighSpeed) 0.98f else 0.74f) - jitter, shoulderY + h * 0.15f),
+        end = Offset(cx - w * 0.22f - jitter, shoulderY + h * 0.15f),
+        strokeWidth = if (isHighSpeed) 2.4f else 1.9f,
+        cap = StrokeCap.Round
+    )
+    drawLine(
+        color = Color(0xFF80D8FF).copy(alpha = lineAlpha * 0.90f),
+        start = Offset(cx - w * (if (isHighSpeed) 0.94f else 0.70f) + jitter * 0.6f, shoulderY + h * 0.34f),
+        end = Offset(cx - w * 0.28f + jitter * 0.6f, shoulderY + h * 0.34f),
+        strokeWidth = if (isHighSpeed) 2.2f else 1.7f,
+        cap = StrokeCap.Round
+    )
 }
 
 private fun DrawScope.drawRunnerLeg(

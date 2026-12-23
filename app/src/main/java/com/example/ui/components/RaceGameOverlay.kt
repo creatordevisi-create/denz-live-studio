@@ -147,6 +147,7 @@ import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.random.Random
 
 private val ScoreboardFrameDark = Color(0xFF283742)
 private val ScoreboardFrameBorder = Color(0xFF172128)
@@ -226,8 +227,8 @@ fun RaceGameOverlay(
         val leaderProgressForHeader = if (state.status == RaceStatus.LOBBY) {
             0f
         } else {
-            state.top10Participants.firstOrNull()?.progress
-                ?: state.participants.maxOfOrNull { it.progress }
+            state.participants.maxOfOrNull { it.progress }
+                ?: state.top10Participants.firstOrNull()?.progress
                 ?: 0f
         }
         val leaderMetersForHeader = (leaderProgressForHeader.coerceIn(0f, 1f) * RACE_TRACK_METERS).roundToInt()
@@ -311,6 +312,8 @@ fun RaceGameOverlay(
                         RaceTrackStadiumBoard(
                             allParticipants = state.participants,
                             top10Participants = state.top10Participants,
+                            waitingQueue = state.waitingQueue,
+                            tribuneSpectators = state.tribuneSpectators,
                             totalParticipantCount = state.participants.size,
                             trailingDotSamples = state.trailingDotSamples,
                             trailingRunnerCount = state.trailingRunnerCount,
@@ -1054,6 +1057,8 @@ private data class CrowdRenderSlot(
 private fun RaceTrackStadiumBoard(
     allParticipants: List<RaceParticipant>,
     top10Participants: List<RaceParticipant>,
+    waitingQueue: List<RaceParticipant>,
+    tribuneSpectators: List<RaceParticipant> = emptyList(),
     totalParticipantCount: Int,
     trailingDotSamples: List<TrailingDotSample>,
     trailingRunnerCount: Int,
@@ -1158,37 +1163,58 @@ private fun RaceTrackStadiumBoard(
         map
     }
 
-    val leaderKey = top10Runners.firstOrNull()?.userKey
-    val leaderProgress = if (isRunning) (top10Runners.firstOrNull()?.progress ?: 0f) else 0f
+    val leaderProgress = if (isRunning) {
+        allParticipants.maxOfOrNull { it.progress } ?: 0f
+    } else {
+        0f
+    }
     val hasHighSpeedLeader = isRunning && (
-        rockets.isNotEmpty() || top10Runners.any {
-            !it.isStunned && !it.isFinished && (it.isBoosted || it.strideIntensity >= 0.72f)
+        rockets.isNotEmpty() || allParticipants.any {
+            !it.isStunned && !it.isFinished && (it.isBoosted || it.strideIntensity >= 0.45f)
         }
     )
 
-    // Cache interpolasi posisi total (0f..1f) & fase ayunan lari 60fps untuk semua pelari
+    val remainingMetersToFinish = ((1f - leaderProgress.coerceIn(0f, 1f)) * RACE_TRACK_METERS).roundToInt()
+    val isFinal200mHype = isRunning && remainingMetersToFinish <= 200
+    val hasActiveBoostHype = isRunning && allParticipants.any { it.isBoosted && !it.isStunned && !it.isFinished }
+    val hasRocketHype = isRunning && (rockets.isNotEmpty() || explosions.isNotEmpty())
+    val isTribuneHyped = isRunning && (hasActiveBoostHype || hasRocketHype || isFinal200mHype)
+    val tribuneHypeLabel = when {
+        hasRocketHype -> "🚀 ROKET!"
+        isFinal200mHype -> "🏁 FINAL 200M!"
+        hasActiveBoostHype -> "🔥 BOOST HEBOH!"
+        else -> null
+    }
+
+    // Cache interpolasi posisi total (0f..1f), fase ayunan lari independen 60fps & phaseOffset acak per runner
     val smoothedProgressByKey = remember { HashMap<String, Float>(64) }
     val stridePhaseByKey = remember { HashMap<String, Float>(64) }
+    val phaseOffsetByKey = remember { HashMap<String, Float>(64) }
     val runnerScratchPaths = remember { RunnerScratchPaths() }
     val latestAllParticipants by rememberUpdatedState(allParticipants)
-    val latestLeaderKey by rememberUpdatedState(leaderKey)
+    val latestStatus by rememberUpdatedState(status)
     val latestRockets by rememberUpdatedState(rockets)
     val latestExplosions by rememberUpdatedState(explosions)
     val latestHoldSeconds by rememberUpdatedState(rocketCameraHoldSeconds)
     val latestIsRunning by rememberUpdatedState(isRunning)
+    val latestWaitingQueueSize by rememberUpdatedState(waitingQueue.size + tribuneSpectators.size)
+    val latestIsTribuneHyped by rememberUpdatedState(isTribuneHyped)
 
     var camScrollProgress by remember { mutableFloatStateOf(0f) }
     var camZoom by remember { mutableFloatStateOf(1f) }
     var camFocusX by remember { mutableFloatStateOf(0.5f) }
     var camFocusY by remember { mutableFloatStateOf(0.5f) }
     var animClockSec by remember { mutableFloatStateOf(0f) }
+    var spectatorPhaseSec by remember { mutableFloatStateOf(0f) }
     var frameTick by remember { mutableLongStateOf(0L) }
 
     val shouldAnimateFrameLoop = isRunning ||
         rockets.isNotEmpty() ||
         explosions.isNotEmpty() ||
         rocketCameraHoldSeconds > 0f ||
-        totalParticipantCount > 0
+        totalParticipantCount > 0 ||
+        waitingQueue.isNotEmpty() ||
+        tribuneSpectators.isNotEmpty()
 
     LaunchedEffect(shouldAnimateFrameLoop) {
         var lastFrameNs = 0L
@@ -1202,16 +1228,34 @@ private fun RaceTrackStadiumBoard(
                 }
                 lastFrameNs = frameNs
                 animClockSec += dtSec
+                val cheerSpeedMult = if (latestIsTribuneHyped) 2.15f else 1.0f
+                spectatorPhaseSec += dtSec * cheerSpeedMult
 
                 val runners = latestAllParticipants
+                val statusNow = latestStatus
                 val runningNow = latestIsRunning
                 val alphaFwd = 1f - exp(-10f * dtSec)
                 val alphaBack = 1f - exp(-14f * dtSec)
                 var anyMoved = false
                 var anyAnimating = false
 
+                if (runners.isEmpty() || statusNow == RaceStatus.LOBBY) {
+                    smoothedProgressByKey.clear()
+                    stridePhaseByKey.clear()
+                    if (runners.isEmpty()) phaseOffsetByKey.clear()
+                }
+
                 for (i in runners.indices) {
                     val r = runners[i]
+                    // Berikan fase awal acak (phaseOffset) unik untuk setiap runner agar langkah tidak kembar/robotik
+                    if (!phaseOffsetByKey.containsKey(r.userKey)) {
+                        phaseOffsetByKey[r.userKey] = if (r.runPhase > 0.001f) {
+                            r.runPhase
+                        } else {
+                            Random.nextFloat() * (2f * PI.toFloat())
+                        }
+                    }
+
                     val target = r.progress.coerceIn(0f, 1f)
                     val prev = smoothedProgressByKey[r.userKey]
                     val currentP: Float
@@ -1231,14 +1275,19 @@ private fun RaceTrackStadiumBoard(
                         }
                     }
 
-                    // Kecepatan fase ayunan kaki & lengan jauh lebih responsif selaras dengan kecepatan lari pelari
-                    var phase = stridePhaseByKey[r.userKey] ?: r.runPhase
-                    val activeRunner = runningNow && (r.isMoving || r.isBoosted || r.isStunned || r.strideIntensity > 0.05f)
+                    // Setiap objek runner dihitung animasi ayunan kaki & tangannya secara independen sesuai kecepatan masing-masing
+                    var phase = stridePhaseByKey[r.userKey] ?: 0f
+                    val activeRunner = runningNow && !r.isFinished
                     if (activeRunner) {
+                        val effectiveIntensity = if (r.isStunned) {
+                            0f
+                        } else {
+                            maxOf(r.strideIntensity, 0.58f).coerceIn(0.58f, 1.85f)
+                        }
                         val angularSpeed = when {
                             r.isStunned -> 9.0f
                             r.isBoosted -> 48f + (r.boostMultiplier.coerceAtMost(4f) * 5.0f)
-                            else -> 22f + r.strideIntensity.coerceIn(0f, 1.85f) * 32f
+                            else -> 22f + effectiveIntensity * 28f
                         }
                         phase += angularSpeed * dtSec
                         anyAnimating = true
@@ -1246,26 +1295,19 @@ private fun RaceTrackStadiumBoard(
                     stridePhaseByKey[r.userKey] = phase
                 }
 
-                // Kamera side-scrolling mengikuti pelari terdepan dengan mulus
-                val targetScrollP = if (runningNow) {
-                    val keyLead = latestLeaderKey
-                    val leadVal = if (keyLead != null) {
-                        smoothedProgressByKey[keyLead]
-                    } else {
-                        null
-                    }
-                    (leadVal ?: runners.maxOfOrNull { smoothedProgressByKey[it.userKey] ?: it.progress } ?: 0f)
-                        .coerceIn(0f, 1f)
+                // Kamera side-scrolling wajib selalu mengikuti pelari terdepan (jarak terjauh saat ini) dengan lerp halus
+                val leaderDistance = if (runningNow || statusNow == RaceStatus.FINISHED) {
+                    runners.maxOfOrNull { it.progress }?.coerceIn(0f, 1f) ?: 0f
                 } else {
                     0f
                 }
-                val scrollDiff = targetScrollP - camScrollProgress
-                if (abs(scrollDiff) > 0.0001f) {
-                    val scrollAlpha = 1f - exp(-8.5f * dtSec)
+                val scrollDiff = leaderDistance - camScrollProgress
+                if (abs(scrollDiff) > 0.00001f) {
+                    val scrollAlpha = (1f - exp(-6.8f * dtSec)).coerceIn(0f, 1f)
                     camScrollProgress += scrollDiff * scrollAlpha
                     anyMoved = true
                 } else {
-                    camScrollProgress = targetScrollP
+                    camScrollProgress = leaderDistance
                 }
 
                 if (smoothedProgressByKey.size > runners.size + 24) {
@@ -1273,6 +1315,7 @@ private fun RaceTrackStadiumBoard(
                     for (i in runners.indices) activeKeys.add(runners[i].userKey)
                     smoothedProgressByKey.keys.retainAll(activeKeys)
                     stridePhaseByKey.keys.retainAll(activeKeys)
+                    phaseOffsetByKey.keys.retainAll(activeKeys)
                 }
 
                 // Rocket Camera: zoom & pan halus ke roket / ledakan lalu kembali ke lintasan lurus
@@ -1318,7 +1361,8 @@ private fun RaceTrackStadiumBoard(
                     camFocusY = targetFocusY
                 }
 
-                if (anyMoved || anyAnimating || curRockets.isNotEmpty() || curExplosions.isNotEmpty()) {
+                val hasSpectators = latestWaitingQueueSize > 0
+                if (anyMoved || anyAnimating || curRockets.isNotEmpty() || curExplosions.isNotEmpty() || hasSpectators) {
                     frameTick++
                 }
                 keepGoing = runningNow ||
@@ -1327,6 +1371,7 @@ private fun RaceTrackStadiumBoard(
                     holdNow > 0f ||
                     anyMoved ||
                     anyAnimating ||
+                    hasSpectators ||
                     abs(camZoom - 1f) > 0.003f
             }
             if (!keepGoing) break
@@ -1367,10 +1412,10 @@ private fun RaceTrackStadiumBoard(
             val totalWidthPx = with(density) { maxWidth.toPx() }
             val trackHeightPx = with(density) { maxHeight.toPx() }
 
-            // Geometri lintasan lari LURUS horizontal 6 jalur (side-scrolling panjang 500m)
-            val trackTopY = trackHeightPx * 0.21f
-            val trackBottomY = trackHeightPx * 0.81f
-            val trackH = (trackBottomY - trackTopY).coerceAtLeast(with(density) { 120.dp.toPx() })
+            // Geometri lintasan lari LURUS horizontal 6 jalur (beri ruang lega di atas untuk Tribun Penonton Antrean)
+            val trackTopY = trackHeightPx * 0.27f
+            val trackBottomY = trackHeightPx * 0.86f
+            val trackH = (trackBottomY - trackTopY).coerceAtLeast(with(density) { 116.dp.toPx() })
             val laneH = trackH / visibleLaneCount.toFloat()
             val baseSpriteHeightDp = (with(density) { laneH.toDp() } * 1.48f).coerceIn(30.dp, 50.dp)
 
@@ -1431,18 +1476,25 @@ private fun RaceTrackStadiumBoard(
                     )
                 )
 
-                // Garis tepi putih tipis di area rumput atas & bawah (penegas lapangan stadion)
-                drawLine(
-                    color = Color.White.copy(alpha = 0.28f),
-                    start = Offset(0f, trackTopY - 8.dp.toPx()),
-                    end = Offset(canvasW, trackTopY - 8.dp.toPx()),
-                    strokeWidth = 1.6.dp.toPx()
+                // Garis tepi putih tipis + bangku tribun stadion di rumput atas & bawah lintasan
+                drawTribuneBleacherBackdrop(
+                    trackTopY = trackTopY,
+                    trackBottomY = trackBottomY,
+                    camX = camX,
+                    spectatorPhaseSec = spectatorPhaseSec,
+                    isHyped = isTribuneHyped
                 )
                 drawLine(
                     color = Color.White.copy(alpha = 0.28f),
-                    start = Offset(0f, trackBottomY + 8.dp.toPx()),
-                    end = Offset(canvasW, trackBottomY + 8.dp.toPx()),
-                    strokeWidth = 1.6.dp.toPx()
+                    start = Offset(0f, trackTopY - 5.dp.toPx()),
+                    end = Offset(canvasW, trackTopY - 5.dp.toPx()),
+                    strokeWidth = 1.4.dp.toPx()
+                )
+                drawLine(
+                    color = Color.White.copy(alpha = 0.28f),
+                    start = Offset(0f, trackBottomY + 6.dp.toPx()),
+                    end = Offset(canvasW, trackBottomY + 6.dp.toPx()),
+                    strokeWidth = 1.4.dp.toPx()
                 )
 
                 // Bayangan lembut di atas & bawah bibir lintasan lurus
@@ -1587,11 +1639,11 @@ private fun RaceTrackStadiumBoard(
                 @Suppress("UNUSED_EXPRESSION")
                 frameTick
                 val camX = cameraWorldX()
-                val pillTop = (trackTopY - 24.dp.toPx()).coerceAtLeast(3f)
-                val pillH = 16.dp.toPx()
-                val pillW = 46.dp.toPx()
+                val pillTop = (trackTopY - 19.dp.toPx()).coerceAtLeast(3f)
+                val pillH = 14.dp.toPx()
+                val pillW = 44.dp.toPx()
                 val cornerR = CornerRadius(pillH * 0.5f, pillH * 0.5f)
-                val textBaselineY = pillTop + pillH * 0.71f
+                val textBaselineY = pillTop + pillH * 0.72f
 
                 // Label START
                 val startScreenX = startWorldX - camX
@@ -1648,6 +1700,20 @@ private fun RaceTrackStadiumBoard(
                     m += step
                 }
             }
+
+            // Tribun Penonton / Antrean Suporter di area rumput hijau ATAS lintasan (maks 14 terdepan)
+            val standHeightDp = with(density) { (trackTopY - 20.dp.toPx()).coerceAtLeast(24.dp.toPx()).toDp() }
+            RaceTopSpectatorStand(
+                waitingQueue = waitingQueue,
+                tribuneSpectators = tribuneSpectators,
+                spectatorPhaseSecProvider = { spectatorPhaseSec },
+                frameTickProvider = { frameTick },
+                isHyped = isTribuneHyped,
+                hypeLabel = tribuneHypeLabel,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .height(standHeightDp)
+            )
 
             // Gerbang & label FINISH 2000m di ujung kanan lintasan
             FinishArchBadge(
@@ -1767,9 +1833,15 @@ private fun RaceTrackStadiumBoard(
                         val topY = (py - spriteH * 0.80f).coerceAtLeast(2f)
                         val leftX = px - spriteW * 0.50f
 
-                        val phase = stridePhaseByKey[slot.userKey] ?: r.runPhase
-                        val movingNow = isRunning && r.isMoving
-                        val stridePow = if (isRunning) r.strideIntensity else 0f
+                        val basePhase = stridePhaseByKey[slot.userKey] ?: 0f
+                        val phaseOffset = phaseOffsetByKey[slot.userKey] ?: r.runPhase
+                        val effectiveRunnerPhase = basePhase + phaseOffset
+                        val movingNow = isRunning && !r.isFinished && !r.isStunned
+                        val stridePow = if (movingNow) {
+                            maxOf(r.strideIntensity, 0.58f)
+                        } else {
+                            0f
+                        }
                         val isCompact = useCompactForCrowd && !slot.isTop10 && !r.isBoosted && !r.isStunned
 
                         drawCartoonRunnerSprite(
@@ -1779,7 +1851,7 @@ private fun RaceTrackStadiumBoard(
                             h = spriteH,
                             jerseyColor = slot.color,
                             laneIndex = slot.lane + (i % 5),
-                            effectivePhase = phase,
+                            effectivePhase = effectiveRunnerPhase,
                             isMoving = movingNow,
                             isBoosted = r.isBoosted,
                             isStunned = r.isStunned,
@@ -1806,6 +1878,7 @@ private fun RaceTrackStadiumBoard(
                     val runnerMeters = (runner.progress.coerceIn(0f, 1f) * RACE_TRACK_METERS).roundToInt()
                     val badgeBorderColor = when {
                         runner.isStunned -> LiveRed
+                        runner.isHost -> GiftGold
                         runner.isShielded -> Color(0xFF00E5FF)
                         runner.isBoosted -> LoveOrangeColor
                         isRunning && rankNumber == 1 -> GiftGold
@@ -1815,6 +1888,7 @@ private fun RaceTrackStadiumBoard(
                     }
                     // Stagger vertikal halus supaya label tidak menumpuk di dekat garis Start
                     val staggerY = if (!isRunning && rankIdx >= 3) (-((rankIdx % 2) * 14)).dp else 0.dp
+                    val hasTopPill = isBoostBadgeShown || runner.isHost
 
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1832,7 +1906,7 @@ private fun RaceTrackStadiumBoard(
                                 val py = runnerScreenY(slot.yFraction)
                                 val spriteH = (baseSpriteHeightDp.toPx() * 1.08f).coerceIn(22.dp.toPx(), baseSpriteHeightDp.toPx() * 1.18f)
                                 val spriteTopY = (py - spriteH * 0.80f).coerceAtLeast(2f)
-                                val estBadgeH = if (isBoostBadgeShown) 30.dp.toPx() else 17.dp.toPx()
+                                val estBadgeH = if (hasTopPill) 30.dp.toPx() else 17.dp.toPx()
                                 val badgeX = if (px < -100f || px > totalWidthPx + 100f) {
                                     (-400.dp.toPx())
                                 } else {
@@ -1844,9 +1918,25 @@ private fun RaceTrackStadiumBoard(
                             }
                             .width(132.dp)
                     ) {
-                        if (isBoostBadgeShown) {
+                        if (hasTopPill) {
                             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                if (runner.isBoosted) {
+                                if (runner.isHost) {
+                                    Surface(
+                                        shape = RoundedCornerShape(5.dp),
+                                        color = Color(0xFFD50000),
+                                        border = BorderStroke(1.dp, GiftGold)
+                                    ) {
+                                        Text(
+                                            text = "👑 HOST",
+                                            fontSize = 6.2.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = GiftGold,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
+                                        )
+                                    }
+                                }
+                                if (runner.isBoosted && !runner.isStunned) {
                                     val boostIcon = if (runner.boostKind == 2) "🌸" else "🌹"
                                     val secsLeft = ceil(runner.boostRemainingSeconds.toDouble()).toInt().coerceAtLeast(1)
                                     Surface(
@@ -1864,7 +1954,7 @@ private fun RaceTrackStadiumBoard(
                                         )
                                     }
                                 }
-                                if (runner.isShielded) {
+                                if (runner.isShielded && !runner.isStunned) {
                                     val shieldSecs = ceil(runner.shieldRemainingSeconds.toDouble()).toInt().coerceAtLeast(1)
                                     Surface(
                                         shape = RoundedCornerShape(5.dp),
@@ -1891,18 +1981,18 @@ private fun RaceTrackStadiumBoard(
                             RunnerAvatarBadge(
                                 avatarUrl = runner.avatarUrl,
                                 username = runner.username,
-                                fallbackColor = runnerColor,
+                                fallbackColor = if (runner.isHost) Color(0xFFD50000) else runnerColor,
                                 sizeDp = avatarSizeDp
                             )
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = if (isRunning && rankNumber == 1) {
-                                    Color(0xFFFFF8E1)
-                                } else {
-                                    Color.White.copy(alpha = 0.94f)
+                                color = when {
+                                    runner.isHost -> Color(0xFFFFF3E0)
+                                    isRunning && rankNumber == 1 -> Color(0xFFFFF8E1)
+                                    else -> Color.White.copy(alpha = 0.94f)
                                 },
                                 border = BorderStroke(
-                                    width = if (isRunning && rankNumber <= 3) 1.4.dp else 1.dp,
+                                    width = if (runner.isHost || (isRunning && rankNumber <= 3)) 1.4.dp else 1.dp,
                                     color = badgeBorderColor
                                 )
                             ) {
@@ -1910,7 +2000,7 @@ private fun RaceTrackStadiumBoard(
                                     text = "#$rankNumber @${runner.username.removePrefix("@")} • ${runnerMeters}m",
                                     fontSize = 6.8.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFF1A2228),
+                                    color = if (runner.isHost) Color(0xFFB71C1C) else Color(0xFF1A2228),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
@@ -2766,14 +2856,11 @@ private fun RaceGuideMarqueeBar(
 
     val guideText = remember(registrationMode, entryGiftName, boost1Display, boost2Display, rocketDisplay) {
         if (registrationMode == RaceRegistrationMode.AUTO_JOIN) {
-            "🟢 LIVE GRATIS: Masuk / Komen / Tap-Tap langsung ikut balap! • " +
-                "🌹 Gift $boost1Display/$boost2Display = Boost • " +
-                "🚀 $rocketDisplay = Peluncur Roket        "
+            "Baru masuk: 1x GRATIS! • Top 10 lanjut • Eliminasi ke Tribun: Mawar / 300 Tap untuk main lagi! • " +
+                "🌹 $boost1Display/$boost2Display = Boost • 🚀 $rocketDisplay = Peluncur Roket        "
         } else {
-            "🧡 Follow + Kirim [$entryGiftName] untuk ikut balap! • " +
-                "👆 Tap-Tap = Lari • " +
-                "🌹 Gift $boost1Display/$boost2Display = Boost • " +
-                "🚀 $rocketDisplay = Peluncur Roket        "
+            "Baru masuk: 1x GRATIS! (Follow + [$entryGiftName]) • Top 10 lanjut • Eliminasi ke Tribun: Mawar / 300 Tap untuk main lagi! • " +
+                "🌹 $boost1Display/$boost2Display = Boost • 🚀 $rocketDisplay = Peluncur Roket        "
         }
     }
 

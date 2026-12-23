@@ -60,10 +60,12 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
+import com.example.game.RACE_TOP_ADVANCE_LIMIT
 import com.example.game.RACE_TRACK_METERS
 import com.example.game.RaceParticipant
 import kotlin.math.roundToInt
 import com.example.ui.theme.ConnectedGreen
+import com.example.ui.theme.ConnectingAmber
 import com.example.ui.theme.GiftAmber
 import com.example.ui.theme.GiftGold
 import com.example.ui.theme.StudioCharcoal
@@ -210,12 +212,47 @@ fun RaceWinnerOverlay(
                                 )
                             }
                             val runnerMeters = (runner.progress.coerceIn(0f, 1f) * RACE_TRACK_METERS).roundToInt()
-                            Text(
-                                text = "${runnerMeters}m • ${(runner.progress * 100).toInt()}% • ${runner.totalLikes} like",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary,
-                                fontSize = 10.sp
-                            )
+                            val viewerRank = results.take(rankNumber).count { !it.isHost }
+                            val advances = !runner.isHost && viewerRank <= RACE_TOP_ADVANCE_LIMIT
+                            val pillLabel = when {
+                                runner.isHost -> "👑 HOST"
+                                advances -> "LOLOS"
+                                else -> "TRIBUN"
+                            }
+                            val pillColor = when {
+                                runner.isHost -> GiftGold
+                                advances -> ConnectedGreen
+                                else -> ConnectingAmber
+                            }
+                            val pillBg = when {
+                                runner.isHost -> Color(0xFFD50000).copy(alpha = 0.85f)
+                                advances -> ConnectedGreen.copy(alpha = 0.22f)
+                                else -> ConnectingAmber.copy(alpha = 0.22f)
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "${runnerMeters}m • ${runner.totalLikes} like",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                    fontSize = 10.sp
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = pillBg,
+                                    border = BorderStroke(0.8.dp, pillColor)
+                                ) {
+                                    Text(
+                                        text = pillLabel,
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = pillColor,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -248,6 +285,22 @@ fun RaceWinnerOverlay(
                 }
             }
 
+            val eliminatedCount = (results.count { !it.isHost } - RACE_TOP_ADVANCE_LIMIT).coerceAtLeast(0)
+            if (eliminatedCount > 0) {
+                Text(
+                    text = "Top 10 otomatis lanjut • $eliminatedCount peserta masuk Tribun (kirim Mawar atau 300 Tap untuk kembali)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ConnectingAmber,
+                    textAlign = TextAlign.Center
+                )
+            } else {
+                Text(
+                    text = "Semua Top 10 otomatis lanjut ke babak berikutnya!",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ConnectedGreen,
+                    textAlign = TextAlign.Center
+                )
+            }
             if (waitingQueueCount > 0) {
                 Text(
                     text = stringResource(R.string.race_winner_queue_hint, waitingQueueCount),
@@ -339,6 +392,21 @@ private fun PodiumCard(
                 fontWeight = FontWeight.ExtraBold,
                 color = accent
             )
+            if (participant?.isHost == true) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xFFD50000),
+                    border = BorderStroke(0.9.dp, GiftGold)
+                ) {
+                    Text(
+                        text = "👑 HOST",
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Black,
+                        color = GiftGold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+            }
 
             if (participant != null) {
                 val context = LocalContext.current

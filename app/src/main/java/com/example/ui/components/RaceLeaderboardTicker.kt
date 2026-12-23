@@ -158,16 +158,37 @@ fun RaceLeaderboardTicker(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
+                                val displayName = if (entry.isHost) {
+                                    "#${entry.rank} 👑 ${entry.username}"
+                                } else {
+                                    "#${entry.rank} @${entry.username.removePrefix("@")}"
+                                }
                                 Text(
-                                    text = "#${entry.rank} @${entry.username.removePrefix("@")}",
+                                    text = displayName,
                                     fontSize = 9.sp,
                                     lineHeight = 10.5.sp,
-                                    fontWeight = if (entry.rank == 1) FontWeight.Black else FontWeight.ExtraBold,
-                                    color = accentColor,
+                                    fontWeight = if (entry.rank == 1 || entry.isHost) FontWeight.Black else FontWeight.ExtraBold,
+                                    color = if (entry.isHost) Color(0xFFFFD54F) else accentColor,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
+                                if (entry.isHost) {
+                                    Surface(
+                                        shape = RoundedCornerShape(3.dp),
+                                        color = Color(0xFFD50000),
+                                        border = BorderStroke(0.6.dp, GiftGold)
+                                    ) {
+                                        Text(
+                                            text = "HOST",
+                                            fontSize = 6.2.sp,
+                                            lineHeight = 7.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = GiftGold,
+                                            modifier = Modifier.padding(horizontal = 2.5.dp, vertical = 0.5.dp)
+                                        )
+                                    }
+                                }
                                 Text(
                                     text = "${entry.meters}m",
                                     fontSize = 8.sp,
@@ -215,15 +236,35 @@ fun RaceLeaderboardTicker(
                                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     Text(
-                                        text = "#${entry.rank} @${entry.username.removePrefix("@")}",
+                                        text = if (entry.isHost) {
+                                            "#${entry.rank} 👑 ${entry.username}"
+                                        } else {
+                                            "#${entry.rank} @${entry.username.removePrefix("@")}"
+                                        },
                                         fontSize = 8.8.sp,
                                         lineHeight = 10.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = Color.White.copy(alpha = 0.90f),
+                                        fontWeight = if (entry.isHost) FontWeight.ExtraBold else FontWeight.Medium,
+                                        color = if (entry.isHost) GiftGold else Color.White.copy(alpha = 0.90f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    if (entry.isHost) {
+                                        Surface(
+                                            shape = RoundedCornerShape(3.dp),
+                                            color = Color(0xFFD50000),
+                                            border = BorderStroke(0.5.dp, GiftGold)
+                                        ) {
+                                            Text(
+                                                text = "HOST",
+                                                fontSize = 6.sp,
+                                                lineHeight = 7.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = GiftGold,
+                                                modifier = Modifier.padding(horizontal = 2.dp, vertical = 0.5.dp)
+                                            )
+                                        }
+                                    }
                                     Text(
                                         text = "${entry.meters}m",
                                         fontSize = 7.6.sp,

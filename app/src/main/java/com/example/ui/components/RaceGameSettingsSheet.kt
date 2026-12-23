@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.HowToReg
 import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Stars
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
@@ -106,6 +107,7 @@ fun RaceGameSettingsSheet(
     var rocketKnockback by rememberSaveable(settings) { mutableStateOf(settings.rocketKnockbackPercent.toString()) }
     var raceMinutes by rememberSaveable(settings) { mutableStateOf(settings.raceDurationMinutes.toString()) }
     var maxPerRound by rememberSaveable(settings) { mutableStateOf(settings.maxParticipantsPerRound) }
+    var includeHostRunner by rememberSaveable(settings) { mutableStateOf(settings.includeHostRunner) }
     var showLeaderboardTicker by rememberSaveable(settings) { mutableStateOf(settings.showLeaderboardTicker) }
     var isSoundMuted by rememberSaveable(settings) { mutableStateOf(settings.isSoundMuted) }
     var bgmVolume by rememberSaveable(settings) { mutableFloatStateOf(settings.bgmVolume) }
@@ -394,6 +396,42 @@ fun RaceGameSettingsSheet(
                 )
             }
 
+            // Opsi Pelari Boss / Host Streamer
+            SlotSectionCard(
+                icon = Icons.Rounded.Stars,
+                title = "Pelari Boss / Host",
+                accent = LiveRed
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Ikutkan Host (@deni.ginanjar)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Otomatis ikut setiap ronde dengan kecepatan stabil, kebal eliminasi Tribun, dan tanpa memakai slot Top 10 penonton.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = includeHostRunner,
+                        onCheckedChange = { includeHostRunner = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = StudioCharcoal,
+                            checkedTrackColor = GiftGold
+                        ),
+                        modifier = Modifier.testTag("race_switch_include_host")
+                    )
+                }
+            }
+
             // Opsi Klasemen Live Berjalan (Ticker)
             SlotSectionCard(
                 icon = Icons.Rounded.Leaderboard,
@@ -529,6 +567,7 @@ fun RaceGameSettingsSheet(
                             raceDurationMinutes = raceMinutes.toIntOrNull() ?: 5,
                             totalLaps = settings.totalLaps,
                             maxParticipantsPerRound = maxPerRound,
+                            includeHostRunner = includeHostRunner,
                             showLeaderboardTicker = showLeaderboardTicker,
                             bgmVolume = bgmVolume,
                             sfxVolume = sfxVolume,

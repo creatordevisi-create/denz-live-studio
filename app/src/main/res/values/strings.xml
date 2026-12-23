@@ -103,7 +103,7 @@
     <string name="race_waiting_label">Antrean:</string>
     <string name="race_btn_start">Mulai Lomba</string>
     <string name="race_btn_new_round">Ronde Baru</string>
-    <string name="race_btn_reset">Reset</string>
+    <string name="race_btn_reset">Reset Sesi</string>
     <string name="race_btn_settings">Pengaturan</string>
     <string name="race_empty_title">Follow + kirim \"%1$s\" untuk ikut lomba!</string>
     <string name="race_empty_subtitle">Sudah follow sesi ini: %1$d penonton</string>

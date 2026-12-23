@@ -12,8 +12,11 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
 
 class RaceGameController(
     private val scope: CoroutineScope
@@ -45,8 +48,34 @@ class RaceGameController(
     private var simRunnerIndex: Int = 0
     private var rocketLaunchToggle: Boolean = false
     private var lastLeaderKey: String? = null
+    private var lastLeaderIsHost: Boolean = false
     private var hasPlayedFinalStretchCheer: Boolean = false
     private var hasAnnouncedFinalStretchCommentary: Boolean = false
+
+    // Anti-cheat level sesi: ID penonton yang sudah memakai 1x tiket gratis & progres tap Tribun (di-reset HANYA saat Reset Sesi)
+    private val usedFreeTicketIds: MutableSet<String> = mutableSetOf()
+    private val tribuneProgress: MutableMap<String, Int> = mutableMapOf()
+
+    init {
+        if (_state.value.settings.includeHostRunner) {
+            _state.update { current ->
+                val withHost = listOf(createHostParticipant(0))
+                val snapshot = computeRenderSnapshot(withHost, current.status)
+                val leaderboard = if (current.settings.showLeaderboardTicker) {
+                    buildLeaderboardSnapshot(withHost, current.status, current.settings.totalLaps)
+                } else {
+                    current.leaderboardSnapshot
+                }
+                current.copy(
+                    participants = withHost,
+                    top10Participants = snapshot.top10,
+                    trailingDotSamples = snapshot.trailingDots,
+                    trailingRunnerCount = snapshot.trailingCount,
+                    leaderboardSnapshot = leaderboard
+                )
+            }
+        }
+    }
 
     fun toggleGameVisibility() {
         _state.update { current ->
@@ -144,13 +173,35 @@ class RaceGameController(
             } else {
                 current.remainingSeconds
             }
-            val nextLeaderboard = if (sanitized.showLeaderboardTicker && current.participants.isNotEmpty()) {
-                buildLeaderboardSnapshot(current.participants, current.status, sanitized.totalLaps)
+            val updatedParticipants = when {
+                !sanitized.includeHostRunner -> current.participants.filter { !it.isHost }
+                sanitized.includeHostRunner &&
+                    current.participants.none { it.isHost } &&
+                    (current.status == RaceStatus.LOBBY || current.status == RaceStatus.COUNTDOWN) -> {
+                    listOf(createHostParticipant(0)) + current.participants.mapIndexed { idx, p ->
+                        p.copy(laneIndex = idx + 1)
+                    }
+                }
+                else -> current.participants
+            }
+            val updatedQueue = if (!sanitized.includeHostRunner) {
+                current.waitingQueue.filter { !it.isHost }
+            } else {
+                current.waitingQueue
+            }
+            val snapshot = computeRenderSnapshot(updatedParticipants, current.status)
+            val nextLeaderboard = if (sanitized.showLeaderboardTicker) {
+                buildLeaderboardSnapshot(updatedParticipants, current.status, sanitized.totalLaps)
             } else {
                 current.leaderboardSnapshot
             }
             current.copy(
                 settings = sanitized,
+                participants = updatedParticipants,
+                top10Participants = snapshot.top10,
+                trailingDotSamples = snapshot.trailingDots,
+                trailingRunnerCount = snapshot.trailingCount,
+                waitingQueue = updatedQueue,
                 remainingSeconds = updatedRemaining,
                 leaderboardSnapshot = nextLeaderboard,
                 isSettingsSheetOpen = false
@@ -165,21 +216,25 @@ class RaceGameController(
 
         val quota = current.settings.maxParticipantsPerRound
         val usedQueueDirectly = current.participants.isEmpty() && current.waitingQueue.isNotEmpty()
-        val runnersToStart: List<RaceParticipant>
+        val baseRunners: List<RaceParticipant>
         val remainingQueue: List<RaceParticipant>
         when {
             current.participants.isNotEmpty() -> {
-                runnersToStart = current.participants
+                baseRunners = current.participants
                 remainingQueue = current.waitingQueue
             }
             current.waitingQueue.isNotEmpty() -> {
                 if (quota > 0 && current.waitingQueue.size > quota) {
-                    runnersToStart = current.waitingQueue.take(quota)
+                    baseRunners = current.waitingQueue.take(quota)
                     remainingQueue = current.waitingQueue.drop(quota)
                 } else {
-                    runnersToStart = current.waitingQueue
+                    baseRunners = current.waitingQueue
                     remainingQueue = emptyList()
                 }
+            }
+            current.settings.includeHostRunner -> {
+                baseRunners = emptyList()
+                remainingQueue = emptyList()
             }
             else -> {
                 val emptyMsg = if (current.settings.registrationMode == RaceRegistrationMode.AUTO_JOIN) {
@@ -190,6 +245,16 @@ class RaceGameController(
                 showNotice(emptyMsg)
                 return
             }
+        }
+
+        val runnersToStart = when {
+            current.settings.includeHostRunner && baseRunners.none { it.isHost } -> {
+                listOf(createHostParticipant(0)) + baseRunners
+            }
+            !current.settings.includeHostRunner -> {
+                baseRunners.filter { !it.isHost }
+            }
+            else -> baseRunners
         }
 
         stopTickLoop()
@@ -209,7 +274,7 @@ class RaceGameController(
                 lastTapTimeMs = 0L,
                 tapIntensity = 0f,
                 jogCooldownSeconds = 0f,
-                runPhase = (idx % RACE_TOP_RENDER_LIMIT) * 0.6f,
+                runPhase = randomPhaseOffset(),
                 finishOrder = null,
                 finishTimeMs = null
             )
@@ -218,6 +283,7 @@ class RaceGameController(
         val totalSeconds = current.settings.raceDurationMinutes * 60
         nextFinishOrder = 1
         lastLeaderKey = preparedRunners.firstOrNull()?.userKey
+        lastLeaderIsHost = preparedRunners.firstOrNull()?.isHost == true
         hasPlayedFinalStretchCheer = false
         hasAnnouncedFinalStretchCommentary = false
         lastCommentaryEventMs = 0L
@@ -259,9 +325,22 @@ class RaceGameController(
             if (_state.value.status != RaceStatus.COUNTDOWN) return@launch
             raceStartElapsedMs = System.currentTimeMillis()
             _state.update { state ->
+                val startedRunners = state.participants.map { runner ->
+                    runner.copy(
+                        currentSpeed = BASE_RUN_SPEED_PER_SEC,
+                        tapIntensity = BASE_STRIDE_INTENSITY,
+                        jogCooldownSeconds = 0.5f,
+                        runPhase = if (runner.runPhase > 0.001f) runner.runPhase else randomPhaseOffset()
+                    )
+                }
+                val startedSnapshot = computeRenderSnapshot(startedRunners, RaceStatus.RUNNING)
                 state.copy(
                     status = RaceStatus.RUNNING,
                     countdownLabel = null,
+                    participants = startedRunners,
+                    top10Participants = startedSnapshot.top10,
+                    trailingDotSamples = startedSnapshot.trailingDots,
+                    trailingRunnerCount = startedSnapshot.trailingCount,
                     remainingSeconds = state.settings.raceDurationMinutes * 60
                 )
             }
@@ -279,16 +358,29 @@ class RaceGameController(
         stopCountdown()
         stopTickLoop()
         _state.update { current ->
+            val initialParticipants = if (current.settings.includeHostRunner) {
+                listOf(createHostParticipant(0))
+            } else {
+                emptyList()
+            }
+            val snapshot = computeRenderSnapshot(initialParticipants, RaceStatus.LOBBY)
+            val leaderboard = if (current.settings.showLeaderboardTicker && initialParticipants.isNotEmpty()) {
+                buildLeaderboardSnapshot(initialParticipants, RaceStatus.LOBBY, current.settings.totalLaps)
+            } else {
+                emptyList()
+            }
             current.copy(
                 status = RaceStatus.LOBBY,
                 countdownLabel = null,
                 isAutoTapTestEnabled = false,
-                participants = emptyList(),
-                top10Participants = emptyList(),
-                trailingDotSamples = emptyList(),
-                trailingRunnerCount = 0,
-                leaderboardSnapshot = emptyList(),
+                participants = initialParticipants,
+                top10Participants = snapshot.top10,
+                trailingDotSamples = snapshot.trailingDots,
+                trailingRunnerCount = snapshot.trailingCount,
+                leaderboardSnapshot = leaderboard,
                 waitingQueue = emptyList(),
+                tribuneSpectators = emptyList(),
+                everJoinedUsers = emptySet(),
                 results = emptyList(),
                 activeRockets = emptyList(),
                 activeExplosions = emptyList(),
@@ -297,8 +389,12 @@ class RaceGameController(
                 remainingSeconds = current.settings.raceDurationMinutes * 60
             )
         }
+        usedFreeTicketIds.clear()
+        tribuneProgress.clear()
+        lastLeaderKey = null
+        lastLeaderIsHost = false
         boomBannerJob?.cancel()
-        showNotice("Lintasan di-reset. Siap untuk lomba baru!")
+        showNotice("Sesi & lintasan di-reset! Semua tiket gratis & tribun dikosongkan.")
     }
 
     fun startNewRound() {
@@ -307,23 +403,36 @@ class RaceGameController(
         stopTickLoop()
         val current = _state.value
         val quota = current.settings.maxParticipantsPerRound
-        val toPromote = if (quota > 0 && current.waitingQueue.size > quota) {
-            current.waitingQueue.take(quota)
-        } else {
-            current.waitingQueue
-        }
-        val remainingQueue = if (quota > 0 && current.waitingQueue.size > quota) {
-            current.waitingQueue.drop(quota)
+
+        // Top 10 penonton (non-Host) dari ronde sebelumnya otomatis lanjut ke babak berikutnya
+        val advancingSource = if (current.results.isNotEmpty()) {
+            current.results.filter { !it.isHost }.take(RACE_TOP_ADVANCE_LIMIT)
         } else {
             emptyList()
         }
+        val advancingKeys = advancingSource.mapTo(HashSet()) { it.userKey }
+        val filteredQueue = current.waitingQueue.filter { !it.isHost && it.userKey !in advancingKeys }
+        val remainingSlots = if (quota > 0) {
+            (quota - advancingSource.size).coerceAtLeast(0)
+        } else {
+            filteredQueue.size
+        }
+        val toPromote = filteredQueue.take(remainingSlots)
+        val remainingQueue = filteredQueue.drop(remainingSlots)
+        val hostRunnerList = if (current.settings.includeHostRunner) {
+            listOf(createHostParticipant(0))
+        } else {
+            emptyList()
+        }
+        val combinedRunners = hostRunnerList + advancingSource + toPromote
 
-        val promoted = toPromote.mapIndexed { idx, p ->
+        val promoted = combinedRunners.mapIndexed { idx, p ->
             p.copy(
                 laneIndex = idx,
                 progress = 0f,
                 boostRemainingSeconds = 0f,
                 boostMultiplier = 1f,
+                boostKind = 0,
                 shieldRemainingSeconds = 0f,
                 stunRemainingSeconds = 0f,
                 totalLikes = 0,
@@ -331,7 +440,8 @@ class RaceGameController(
                 lastTapTimeMs = 0L,
                 tapIntensity = 0f,
                 jogCooldownSeconds = 0f,
-                runPhase = (idx % RACE_TOP_RENDER_LIMIT) * 0.6f,
+                runPhase = randomPhaseOffset(),
+                tribuneTapCount = 0,
                 finishOrder = null,
                 finishTimeMs = null
             )
@@ -360,14 +470,19 @@ class RaceGameController(
             )
         }
         boomBannerJob?.cancel()
+        val tribuneCount = current.tribuneSpectators.size
         val msg = when {
+            advancingSource.isNotEmpty() && toPromote.isNotEmpty() ->
+                "Ronde #$nextRound siap! ${advancingSource.size} Top 10 lanjut, ${toPromote.size} naik dari antrean, $tribuneCount di Tribun"
+            advancingSource.isNotEmpty() ->
+                "Ronde #$nextRound siap! ${advancingSource.size} Top 10 lanjut • $tribuneCount di Tribun (Mawar / 300 tap untuk masuk lagi)"
             promoted.isNotEmpty() && remainingQueue.isNotEmpty() ->
                 "Ronde #$nextRound siap! ${promoted.size} turun, ${remainingQueue.size} masih di antrean"
             promoted.isNotEmpty() ->
                 "Ronde #$nextRound siap! ${promoted.size} peserta antrean masuk lintasan"
             else -> {
                 if (current.settings.registrationMode == RaceRegistrationMode.AUTO_JOIN) {
-                    "Ronde #$nextRound siap! Mode Auto-Join aktif (Masuk/Komen/Tap ikut)"
+                    "Ronde #$nextRound siap! Penonton baru dapat 1x tiket GRATIS!"
                 } else {
                     "Ronde #$nextRound siap! Follow + kirim \"${current.settings.entryGiftName}\""
                 }
@@ -379,6 +494,73 @@ class RaceGameController(
     private fun resolveUserKey(cleanName: String, uniqueId: String): String {
         val raw = uniqueId.trim().ifBlank { cleanName }
         return normalizeRaceUserKey(raw)
+    }
+
+    private fun resolveIdentityKeys(cleanName: String, uniqueId: String): Set<String> = buildSet {
+        val key = resolveUserKey(cleanName, uniqueId)
+        if (key.isNotBlank()) add(key)
+        val normUid = normalizeRaceUserKey(uniqueId)
+        if (normUid.isNotBlank()) add(normUid)
+        val normName = normalizeRaceUserKey(cleanName)
+        if (normName.isNotBlank()) add(normName)
+    }
+
+    private fun createHostParticipant(laneIndex: Int): RaceParticipant = RaceParticipant(
+        userKey = RACE_HOST_USER_KEY,
+        username = RACE_HOST_USERNAME,
+        uniqueId = RACE_HOST_UNIQUE_ID,
+        avatarUrl = "",
+        laneIndex = laneIndex,
+        colorHex = 0xFFFF1744L,
+        runPhase = randomPhaseOffset(),
+        isHost = true
+    )
+
+    private fun isHostIdentity(key: String, cleanName: String, uniqueId: String): Boolean {
+        val hostNorm = normalizeRaceUserKey(RACE_HOST_UNIQUE_ID)
+        return key == RACE_HOST_USER_KEY ||
+            key == hostNorm ||
+            normalizeRaceUserKey(uniqueId) == hostNorm ||
+            normalizeRaceUserKey(cleanName) == hostNorm
+    }
+
+    private fun hasUsedFreeTicket(key: String, cleanName: String, uniqueId: String): Boolean {
+        if (isHostIdentity(key, cleanName, uniqueId)) return false
+        val ids = resolveIdentityKeys(cleanName, uniqueId)
+        if (ids.any { usedFreeTicketIds.contains(it) }) return true
+        val stateEver = _state.value.everJoinedUsers
+        return ids.any { stateEver.contains(it) } || stateEver.contains(key)
+    }
+
+    private fun markFreeTicketUsed(cleanName: String, uniqueId: String) {
+        if (isHostIdentity(resolveUserKey(cleanName, uniqueId), cleanName, uniqueId)) return
+        usedFreeTicketIds.addAll(resolveIdentityKeys(cleanName, uniqueId))
+    }
+
+    private fun readTribuneProgress(cleanName: String, uniqueId: String, userKey: String): Int {
+        val direct = tribuneProgress[userKey]
+        if (direct != null) return direct
+        for (id in resolveIdentityKeys(cleanName, uniqueId)) {
+            val saved = tribuneProgress[id]
+            if (saved != null) return saved
+        }
+        return 0
+    }
+
+    private fun writeTribuneProgress(cleanName: String, uniqueId: String, userKey: String, taps: Int) {
+        val clamped = taps.coerceIn(0, TRIBUNE_REENTRY_TAP_TARGET)
+        tribuneProgress[userKey] = clamped
+        for (id in resolveIdentityKeys(cleanName, uniqueId)) {
+            tribuneProgress[id] = clamped
+        }
+    }
+
+    fun isUserInTribune(username: String, uniqueId: String = ""): Boolean {
+        val cleanName = username.trim().ifBlank { "Penonton" }
+        val key = resolveUserKey(cleanName, uniqueId)
+        return _state.value.tribuneSpectators.any {
+            matchesRunnerIdentity(it, key, cleanName, uniqueId)
+        }
     }
 
     private fun matchesRunnerIdentity(
@@ -405,9 +587,20 @@ class RaceGameController(
 
     fun onJoin(username: String, avatarUrl: String = "", uniqueId: String = "") {
         val current = _state.value
-        if (current.settings.registrationMode != RaceRegistrationMode.AUTO_JOIN) return
         val cleanName = username.trim().ifBlank { "Penonton" }
         val key = resolveUserKey(cleanName, uniqueId)
+        val existingInTribune = current.tribuneSpectators.firstOrNull {
+            matchesRunnerIdentity(it, key, cleanName, uniqueId)
+        }
+        if (existingInTribune != null) {
+            val savedTaps = maxOf(
+                existingInTribune.tribuneTapCount,
+                readTribuneProgress(cleanName, uniqueId, existingInTribune.userKey)
+            )
+            showNotice("👋 Selamat datang kembali di Tribun, @$cleanName! ($savedTaps/$TRIBUNE_REENTRY_TAP_TARGET tap • Mawar untuk masuk lagi)")
+            return
+        }
+        if (current.settings.registrationMode != RaceRegistrationMode.AUTO_JOIN) return
         val safeAvatar = avatarUrl.ifBlank {
             "https://api.dicebear.com/9.x/avataaars/png?seed=${key}"
         }
@@ -470,7 +663,48 @@ class RaceGameController(
     ) {
         val cleanName = username.trim().ifBlank { "Penonton" }
         val key = resolveUserKey(cleanName, uniqueId)
+        val safeCount = count.coerceIn(1, 50)
         val initial = _state.value
+
+        // Cek apakah akun berada di Tribun (tereliminasi peringkat 11+): akumulasi 300 tap untuk kembali masuk
+        val inTribuneIndex = initial.tribuneSpectators.indexOfFirst {
+            matchesRunnerIdentity(it, key, cleanName, uniqueId)
+        }
+        if (inTribuneIndex >= 0) {
+            var reachedTarget = false
+            var milestoneNotice: String? = null
+            _state.update { state ->
+                val idx = state.tribuneSpectators.indexOfFirst {
+                    matchesRunnerIdentity(it, key, cleanName, uniqueId)
+                }
+                if (idx < 0) return@update state
+                val spec = state.tribuneSpectators[idx]
+                val oldTaps = maxOf(
+                    spec.tribuneTapCount,
+                    readTribuneProgress(cleanName, uniqueId, spec.userKey)
+                )
+                val newTaps = (oldTaps + safeCount).coerceAtMost(TRIBUNE_REENTRY_TAP_TARGET)
+                writeTribuneProgress(cleanName, uniqueId, spec.userKey, newTaps)
+                if (newTaps >= TRIBUNE_REENTRY_TAP_TARGET) {
+                    reachedTarget = true
+                    state
+                } else {
+                    if ((oldTaps / 50) < (newTaps / 50)) {
+                        milestoneNotice = "👏 @$cleanName tap di Tribun: $newTaps/$TRIBUNE_REENTRY_TAP_TARGET untuk masuk lagi!"
+                    }
+                    val updatedSpecs = state.tribuneSpectators.toMutableList()
+                    updatedSpecs[idx] = spec.copy(tribuneTapCount = newTaps)
+                    state.copy(tribuneSpectators = updatedSpecs)
+                }
+            }
+            if (reachedTarget) {
+                grantTribuneReEntry(key = key, cleanName = cleanName, uniqueId = uniqueId, viaGift = null)
+            } else {
+                milestoneNotice?.let { showNotice(it) }
+            }
+            return
+        }
+
         if (initial.settings.registrationMode == RaceRegistrationMode.AUTO_JOIN) {
             val safeAvatar = avatarUrl.ifBlank {
                 "https://api.dicebear.com/9.x/avataaars/png?seed=${key}"
@@ -480,14 +714,13 @@ class RaceGameController(
                 cleanName = cleanName,
                 uniqueId = uniqueId,
                 avatarUrl = safeAvatar,
-                noticeOnJoin = "@$cleanName tap-tap & otomatis ikut balap!"
+                noticeOnJoin = "🎟️ @$cleanName dapat 1x Tiket GRATIS & ikut balap!"
             )
         }
 
         val current = _state.value
         // Selama LOBBY, COUNTDOWN, atau FINISHED, tap-tap tidak menggerakkan karakter
         if (current.status != RaceStatus.RUNNING) return
-        val safeCount = count.coerceIn(1, 50)
         val targetIndex = current.participants.indexOfFirst {
             !it.isFinished && matchesRunnerIdentity(it, key, cleanName, uniqueId)
         }
@@ -594,6 +827,18 @@ class RaceGameController(
 
         if (isEntryGift) {
             handleEntryGift(key, cleanName, uniqueId, avatarUrl, settings.entryGiftName)
+        }
+
+        // Penonton di Tribun (peringkat 11+) dapat langsung masuk lagi lewat gift Mawar/Rosa kapan pun (prioritas!)
+        if (isBoost1Gift || isBoost2Gift) {
+            val isInTribune = _state.value.tribuneSpectators.any {
+                matchesRunnerIdentity(it, key, cleanName, uniqueId)
+            }
+            if (isInTribune) {
+                val label = if (isBoost2Gift) settings.boost2GiftName else settings.boost1GiftName
+                grantTribuneReEntry(key = key, cleanName = cleanName, uniqueId = uniqueId, viaGift = label)
+                return
+            }
         }
 
         if (_state.value.status != RaceStatus.RUNNING) {
@@ -765,6 +1010,82 @@ class RaceGameController(
         )
     }
 
+    private fun grantTribuneReEntry(
+        key: String,
+        cleanName: String,
+        uniqueId: String,
+        viaGift: String?
+    ) {
+        var enteredTrackDirectly = false
+        var actuallyMoved = false
+        _state.update { state ->
+            val idx = state.tribuneSpectators.indexOfFirst {
+                matchesRunnerIdentity(it, key, cleanName, uniqueId)
+            }
+            if (idx < 0) return@update state
+            actuallyMoved = true
+            val spec = state.tribuneSpectators[idx]
+            val remainingTribune = state.tribuneSpectators.toMutableList().apply { removeAt(idx) }
+            val resetRunner = spec.copy(
+                progress = 0f,
+                boostRemainingSeconds = 0f,
+                boostMultiplier = 1f,
+                boostKind = 0,
+                shieldRemainingSeconds = 0f,
+                stunRemainingSeconds = 0f,
+                totalLikes = 0,
+                currentSpeed = 0f,
+                lastTapTimeMs = 0L,
+                tapIntensity = 0f,
+                jogCooldownSeconds = 0f,
+                runPhase = randomPhaseOffset(),
+                tribuneTapCount = 0,
+                finishOrder = null,
+                finishTimeMs = null
+            )
+            val maxPerRound = state.settings.maxParticipantsPerRound
+            val canJoinTrackNow = state.status == RaceStatus.LOBBY &&
+                (maxPerRound <= 0 || state.participants.size < maxPerRound)
+            if (canJoinTrackNow) {
+                enteredTrackDirectly = true
+                val updated = state.participants + resetRunner.copy(laneIndex = state.participants.size)
+                val snapshot = computeRenderSnapshot(updated, state.status)
+                val nextLeaderboard = if (state.settings.showLeaderboardTicker) {
+                    buildLeaderboardSnapshot(updated, state.status)
+                } else {
+                    state.leaderboardSnapshot
+                }
+                state.copy(
+                    participants = updated,
+                    top10Participants = snapshot.top10,
+                    trailingDotSamples = snapshot.trailingDots,
+                    trailingRunnerCount = snapshot.trailingCount,
+                    leaderboardSnapshot = nextLeaderboard,
+                    tribuneSpectators = remainingTribune
+                )
+            } else {
+                // Antrean prioritas di urutan paling depan!
+                val priorityQueue = listOf(resetRunner.copy(laneIndex = 0)) + state.waitingQueue
+                state.copy(
+                    waitingQueue = priorityQueue,
+                    tribuneSpectators = remainingTribune
+                )
+            }
+        }
+        if (!actuallyMoved) return
+        // Reset hitungan tap Tribun ke 0 setelah berhasil re-entry, namun JANGAN hapus dari usedFreeTicketIds!
+        writeTribuneProgress(cleanName, uniqueId, key, 0)
+        markFreeTicketUsed(cleanName, uniqueId)
+        emitCommentary(RaceCommentaryEvent.TribuneReEntry(runnerName = cleanName, viaGift = viaGift))
+        val targetDest = if (enteredTrackDirectly) "lintasan" else "antrean prioritas"
+        val msg = if (!viaGift.isNullOrBlank()) {
+            "🎟️ @$cleanName lolos dari Tribun via $viaGift → masuk $targetDest!"
+        } else {
+            "🎉 @$cleanName tembus $TRIBUNE_REENTRY_TAP_TARGET Tap di Tribun → masuk $targetDest!"
+        }
+        showNotice(msg)
+    }
+
     private fun registerParticipantIfAbsent(
         key: String,
         cleanName: String,
@@ -775,14 +1096,52 @@ class RaceGameController(
         var noticeToShow: String? = null
         val nowMs = System.currentTimeMillis()
         val normUid = normalizeRaceUserKey(uniqueId)
+        val identityKeys = resolveIdentityKeys(cleanName, uniqueId)
         _state.update { state ->
             val alreadyInRace = state.participants.any { matchesRunnerIdentity(it, key, cleanName, uniqueId) }
             val alreadyQueued = state.waitingQueue.any { matchesRunnerIdentity(it, key, cleanName, uniqueId) }
-            if (alreadyInRace || alreadyQueued) return@update state
+            val alreadyInTribune = state.tribuneSpectators.any { matchesRunnerIdentity(it, key, cleanName, uniqueId) }
+            if (alreadyInRace || alreadyQueued || alreadyInTribune) return@update state
+
+            // Host / Streamer tidak pernah memakai kuota tiket gratis penonton & tidak masuk usedFreeTicketIds
+            if (isHostIdentity(key, cleanName, uniqueId)) {
+                return@update state
+            }
+
+            // Anti-cheat level sesi: cek usedFreeTicketIds sebelum memberi tiket 1x GRATIS
+            val alreadyUsedFree = hasUsedFreeTicket(key, cleanName, uniqueId)
+            val isNewViewer = !alreadyUsedFree
+            val updatedEverJoined = buildSet {
+                addAll(state.everJoinedUsers)
+                addAll(identityKeys)
+            }
+            markFreeTicketUsed(cleanName, uniqueId)
+
+            // Jika sudah pernah pakai tiket gratis pada sesi ini, kembalikan ke Tribun dengan progres tap tersimpan!
+            if (!isNewViewer && state.settings.registrationMode == RaceRegistrationMode.AUTO_JOIN) {
+                val restoredTaps = readTribuneProgress(cleanName, uniqueId, key)
+                val colorIndex = (state.participants.size + state.waitingQueue.size + state.tribuneSpectators.size) % runnerPaletteColors.size
+                val spectator = RaceParticipant(
+                    userKey = key,
+                    username = cleanName,
+                    uniqueId = normUid,
+                    avatarUrl = avatarUrl,
+                    laneIndex = state.tribuneSpectators.size,
+                    colorHex = runnerPaletteColors[colorIndex],
+                    runPhase = randomPhaseOffset(),
+                    tribuneTapCount = restoredTaps
+                )
+                noticeToShow = "👋 @$cleanName kembali di Tribun ($restoredTaps/$TRIBUNE_REENTRY_TAP_TARGET tap • Mawar untuk masuk lagi)!"
+                return@update state.copy(
+                    tribuneSpectators = state.tribuneSpectators + spectator,
+                    everJoinedUsers = updatedEverJoined
+                )
+            }
 
             val isRaceLocked = state.status == RaceStatus.RUNNING || state.status == RaceStatus.COUNTDOWN
             val maxPerRound = state.settings.maxParticipantsPerRound
-            val isQuotaFull = maxPerRound > 0 && state.participants.size >= maxPerRound
+            val nonHostCount = state.participants.count { !it.isHost }
+            val isQuotaFull = maxPerRound > 0 && nonHostCount >= maxPerRound
             val mustQueue = isRaceLocked || isQuotaFull
             val colorIndex = (state.participants.size + state.waitingQueue.size) % runnerPaletteColors.size
             val runner = RaceParticipant(
@@ -795,16 +1154,21 @@ class RaceGameController(
                 } else {
                     state.participants.size
                 },
-                colorHex = runnerPaletteColors[colorIndex]
+                colorHex = runnerPaletteColors[colorIndex],
+                runPhase = randomPhaseOffset(),
+                tribuneTapCount = 0
             )
 
             if (mustQueue) {
                 noticeToShow = if (isQuotaFull && !isRaceLocked) {
-                    "@$cleanName masuk Antrean (kuota ronde $maxPerRound penuh)!"
+                    "🎟️ @$cleanName (1x GRATIS) masuk Antrean (kuota ronde $maxPerRound penuh)!"
                 } else {
-                    "@$cleanName masuk Antrean ronde berikutnya!"
+                    "🎟️ @$cleanName (1x GRATIS) masuk Antrean ronde berikutnya!"
                 }
-                state.copy(waitingQueue = state.waitingQueue + runner)
+                state.copy(
+                    waitingQueue = state.waitingQueue + runner,
+                    everJoinedUsers = updatedEverJoined
+                )
             } else {
                 val updated = state.participants + runner
                 val snapshot = computeRenderSnapshot(updated, state.status)
@@ -816,13 +1180,18 @@ class RaceGameController(
                 } else {
                     state.leaderboardSnapshot
                 }
-                noticeToShow = noticeOnJoin
+                noticeToShow = if (isNewViewer) {
+                    "🎟️ @$cleanName dapat 1x Tiket GRATIS & masuk lintasan!"
+                } else {
+                    noticeOnJoin
+                }
                 state.copy(
                     participants = updated,
                     top10Participants = snapshot.top10,
                     trailingDotSamples = snapshot.trailingDots,
                     trailingRunnerCount = snapshot.trailingCount,
-                    leaderboardSnapshot = nextLeaderboard
+                    leaderboardSnapshot = nextLeaderboard,
+                    everJoinedUsers = updatedEverJoined
                 )
             }
         }
@@ -1012,6 +1381,15 @@ class RaceGameController(
                 var hitRunnerCount = 0
                 var blockedByShieldCount = 0
                 val nowElapsed = nowMs - raceStartElapsedMs
+                val nonHostActiveRunners = current.participants.filter { !it.isHost && !it.isFinished && !it.isStunned }
+                val avgActiveViewerSpeed = if (nonHostActiveRunners.isNotEmpty()) {
+                    nonHostActiveRunners.map { maxOf(BASE_RUN_SPEED_PER_SEC, it.currentSpeed) }.average().toFloat()
+                } else {
+                    HOST_MIN_SPEED_PER_SEC
+                }
+                val hostWave = 0.94f + 0.14f * (0.5f + 0.5f * sin(elapsedSec * 0.65f))
+                val hostBossPace = (maxOf(HOST_MIN_SPEED_PER_SEC, avgActiveViewerSpeed * 1.03f) * hostWave)
+                    .coerceAtMost(MAX_TAP_SPEED * 0.85f)
 
                 val nextParticipants = current.participants.map { runner ->
                     val hitByRocket = impactedTargets.contains(runner.userKey) && !runner.isFinished
@@ -1097,16 +1475,21 @@ class RaceGameController(
                                 jogLeft = 0f
                             }
                             val effectiveSpeed = when {
-                                isBoostingNow -> maxOf(BASE_RUN_SPEED_PER_SEC, decayedTapSpeed, BOOST_BASE_SPEED_PER_SEC * boostMult)
+                                isBoostingNow -> maxOf(
+                                    if (runner.isHost) hostBossPace else BASE_RUN_SPEED_PER_SEC,
+                                    decayedTapSpeed,
+                                    BOOST_BASE_SPEED_PER_SEC * boostMult
+                                )
+                                runner.isHost -> maxOf(hostBossPace, decayedTapSpeed)
                                 else -> maxOf(BASE_RUN_SPEED_PER_SEC, decayedTapSpeed)
                             }
 
                             val nextProgress = (runner.progress + effectiveSpeed * dtSec).coerceAtMost(1f)
-                            val activeStrideIntensity = (effectiveSpeed / MAX_TAP_SPEED).coerceIn(0.45f, 1.85f)
+                            val activeStrideIntensity = (effectiveSpeed / MAX_TAP_SPEED).coerceIn(BASE_STRIDE_INTENSITY, 1.85f)
                             val phaseSpeedRad = when {
                                 isBoostingNow -> 48f + (boostMult * 5.0f)
-                                effectiveSpeed > BASE_RUN_SPEED_PER_SEC * 1.15f -> 24f + (activeStrideIntensity * 32f)
-                                else -> 20f + (activeStrideIntensity * 14f)
+                                effectiveSpeed > BASE_RUN_SPEED_PER_SEC * 1.15f -> 24f + (activeStrideIntensity * 30f)
+                                else -> 22f + (activeStrideIntensity * 26f)
                             }
                             val nextPhase = runner.runPhase + (phaseSpeedRad * dtSec)
 
@@ -1134,7 +1517,7 @@ class RaceGameController(
                                     boostKind = activeBoostKind,
                                     shieldRemainingSeconds = shieldLeft,
                                     stunRemainingSeconds = stunLeft,
-                                    currentSpeed = maxOf(decayedTapSpeed, BASE_RUN_SPEED_PER_SEC),
+                                    currentSpeed = if (runner.isHost) effectiveSpeed else maxOf(decayedTapSpeed, BASE_RUN_SPEED_PER_SEC),
                                     tapIntensity = maxOf(nextIntensity, activeStrideIntensity),
                                     jogCooldownSeconds = maxOf(jogLeft, 0.35f),
                                     runPhase = nextPhase
@@ -1200,14 +1583,23 @@ class RaceGameController(
                     val currentLeader = snapshot?.top10?.firstOrNull()
                     if (currentLeader != null && !someoneFinished) {
                         val prevLeaderKey = lastLeaderKey
+                        val prevLeaderWasHost = lastLeaderIsHost
                         if (prevLeaderKey != null &&
                             currentLeader.userKey != prevLeaderKey &&
                             currentLeader.progress > 0.02f
                         ) {
                             _soundEvents.tryEmit(RaceSoundEvent.LeaderOvertake)
-                            emitCommentary(RaceCommentaryEvent.LeaderOvertake(currentLeader.username))
+                            when {
+                                prevLeaderWasHost && !currentLeader.isHost ->
+                                    emitCommentary(RaceCommentaryEvent.HostOvertaken(currentLeader.username))
+                                currentLeader.isHost ->
+                                    emitCommentary(RaceCommentaryEvent.HostLeading)
+                                else ->
+                                    emitCommentary(RaceCommentaryEvent.LeaderOvertake(currentLeader.username))
+                            }
                         }
                         lastLeaderKey = currentLeader.userKey
+                        lastLeaderIsHost = currentLeader.isHost
                         if (!hasPlayedFinalStretchCheer && currentLeader.progress >= 0.85f) {
                             hasPlayedFinalStretchCheer = true
                             _soundEvents.tryEmit(RaceSoundEvent.FinalStretch)
@@ -1220,7 +1612,11 @@ class RaceGameController(
                         } else if (lastCommentaryEventMs > 0L &&
                             (nowMs - lastCommentaryEventMs) >= PERIODIC_HYPE_INTERVAL_MS
                         ) {
-                            emitCommentary(RaceCommentaryEvent.PeriodicHype(currentLeader.username))
+                            if (currentLeader.isHost) {
+                                emitCommentary(RaceCommentaryEvent.HostLeading)
+                            } else {
+                                emitCommentary(RaceCommentaryEvent.PeriodicHype(currentLeader.username))
+                            }
                         }
                     }
                     val nextLeaderboard = if (shouldRefreshLeaderboard) {
@@ -1257,6 +1653,7 @@ class RaceGameController(
         stopAutoTapLoop()
         stopCountdown()
         stopTickLoop()
+        var eliminatedCount = 0
         _state.update { current ->
             val ranked = current.participants.sortedWith(raceRankingComparator)
             val snapshot = computeRenderSnapshot(ranked, RaceStatus.FINISHED)
@@ -1268,8 +1665,52 @@ class RaceGameController(
                     username = runner.username,
                     meters = (runner.progress.coerceIn(0f, 1f) * RACE_TRACK_METERS).roundToInt(),
                     lap = computeCurrentLap(runner.progress, totalLaps),
-                    totalLaps = totalLaps
+                    totalLaps = totalLaps,
+                    isHost = runner.isHost
                 )
+            }
+            // Host kebal eliminasi & tidak memakan kuota 10 slot penonton Top 10
+            val nonHostRanked = ranked.filter { !it.isHost }
+            val advancingViewers = nonHostRanked.take(RACE_TOP_ADVANCE_LIMIT)
+            val relegated = if (nonHostRanked.size > RACE_TOP_ADVANCE_LIMIT) {
+                nonHostRanked.drop(RACE_TOP_ADVANCE_LIMIT).map { runner ->
+                    runner.copy(
+                        progress = 0f,
+                        boostRemainingSeconds = 0f,
+                        boostMultiplier = 1f,
+                        boostKind = 0,
+                        shieldRemainingSeconds = 0f,
+                        stunRemainingSeconds = 0f,
+                        currentSpeed = 0f,
+                        tapIntensity = 0f,
+                        jogCooldownSeconds = 0f,
+                        tribuneTapCount = 0,
+                        finishOrder = null,
+                        finishTimeMs = null
+                    )
+                }
+            } else {
+                emptyList()
+            }
+            eliminatedCount = relegated.size
+            val existingTribuneKeys = current.tribuneSpectators.mapTo(HashSet()) { it.userKey }
+            val top10ViewerKeys = advancingViewers.mapTo(HashSet()) { it.userKey }
+            val mergedTribune = current.tribuneSpectators.filter { !it.isHost && it.userKey !in top10ViewerKeys } +
+                relegated.filter { it.userKey !in existingTribuneKeys && it.userKey !in top10ViewerKeys }
+            val updatedEverJoined = buildSet {
+                addAll(current.everJoinedUsers)
+                for (r in nonHostRanked) {
+                    val ids = resolveIdentityKeys(r.username, r.uniqueId)
+                    addAll(ids)
+                    add(r.userKey)
+                    usedFreeTicketIds.addAll(ids)
+                    usedFreeTicketIds.add(r.userKey)
+                }
+            }
+            for (r in relegated) {
+                if (r.userKey !in existingTribuneKeys && r.userKey !in top10ViewerKeys) {
+                    writeTribuneProgress(r.username, r.uniqueId, r.userKey, 0)
+                }
             }
             current.copy(
                 status = RaceStatus.FINISHED,
@@ -1280,6 +1721,8 @@ class RaceGameController(
                 trailingDotSamples = snapshot.trailingDots,
                 trailingRunnerCount = snapshot.trailingCount,
                 leaderboardSnapshot = leaderboard,
+                tribuneSpectators = mergedTribune,
+                everJoinedUsers = updatedEverJoined,
                 activeRockets = emptyList(),
                 activeExplosions = emptyList(),
                 rocketBoomBanner = null,
@@ -1294,11 +1737,16 @@ class RaceGameController(
         val winner = _state.value.results.firstOrNull()?.username
         _soundEvents.tryEmit(RaceSoundEvent.RaceFinished)
         if (!winner.isNullOrBlank()) {
-            emitCommentary(RaceCommentaryEvent.RaceFinished(winner))
+            emitCommentary(RaceCommentaryEvent.RaceFinished(winnerName = winner, eliminatedCount = eliminatedCount))
         }
-        showNotice(
-            if (winner != null) "SELESAI! Juara 1: @$winner" else "Waktu habis! Lomba selesai"
-        )
+        val noticeText = when {
+            winner != null && eliminatedCount > 0 ->
+                "SELESAI! Juara 1: @$winner • Top 10 lanjut, $eliminatedCount ke Tribun (Mawar / 300 tap)"
+            winner != null ->
+                "SELESAI! Juara 1: @$winner • Top 10 lanjut ronde berikutnya!"
+            else -> "Waktu habis! Lomba selesai"
+        }
+        showNotice(noticeText)
     }
 
     private fun buildLeaderboardSnapshot(
@@ -1320,7 +1768,8 @@ class RaceGameController(
                 username = runner.username,
                 meters = (runner.progress.coerceIn(0f, 1f) * RACE_TRACK_METERS).roundToInt(),
                 lap = computeCurrentLap(runner.progress, safeLaps),
-                totalLaps = safeLaps
+                totalLaps = safeLaps,
+                isHost = runner.isHost
             )
         }
     }
@@ -1602,10 +2051,14 @@ class RaceGameController(
         _commentaryEvents.tryEmit(event)
     }
 
+    private fun randomPhaseOffset(): Float = Random.nextFloat() * (2f * PI.toFloat())
+
     companion object {
         private const val TICK_INTERVAL_MS = 33L
         // Kalibrasi marathon panjang 2000m: pelari terlihat ngebut, tapi lomba tetap seru (~3–5 menit)
         private const val BASE_RUN_SPEED_PER_SEC = 0.0018f
+        private const val HOST_MIN_SPEED_PER_SEC = BASE_RUN_SPEED_PER_SEC * 1.48f
+        private const val BASE_STRIDE_INTENSITY = 0.58f
         private const val LIKE_INSTANT_STEP = 0.00022f
         private const val TAP_VELOCITY_IMPULSE = 0.00145f
         private const val MAX_TAP_SPEED = 0.0088f

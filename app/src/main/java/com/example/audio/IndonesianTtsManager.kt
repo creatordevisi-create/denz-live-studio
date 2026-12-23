@@ -46,6 +46,15 @@ class IndonesianTtsManager(context: Context) {
         )
     )
 
+    private val tribuneWelcomeBackDeck = NoRepeatDeck(
+        listOf(
+            "Selamat datang kembali di tribun, %s! Kumpulkan tiga ratus tap atau kirim mawar biar balik ke lintasan!",
+            "Hai %s, welcome back di tribun penonton! Progres tap kamu tetap aman, ayo lanjutkan!",
+            "Asyik %s balik lagi ke tribun! Kirim mawar atau gas tap sampai tiga ratus untuk masuk ronde berikutnya!",
+            "Selamat datang kembali %s! Tetap dukung dari tribun dan rebut tiket comeback ke lintasan!"
+        )
+    )
+
     private val startDeck = NoRepeatDeck(
         listOf(
             "Bersedia, siap, mulailah balapan seru kita kali ini! Ayo tap-tap layar!",
@@ -105,11 +114,37 @@ class IndonesianTtsManager(context: Context) {
 
     private val finishDeck = NoRepeatDeck(
         listOf(
-            "Dan pemenangnya adalah %s! Selamat! Ronde berikutnya segera dimulai!",
-            "Luar biasa! %s resmi menyentuh garis finis pertama dan jadi juara!",
-            "Selamat untuk %s! Gelar juara Balap Lari Live berhasil diraih!",
-            "Balapan selesai! Tepuk tangan meriah untuk sang juara, %s!",
-            "Kemenangan gemilang diraih oleh %s! Siapkan dirimu untuk ronde selanjutnya!"
+            "Dan pemenangnya adalah %s! Sepuluh teratas otomatis lolos ke babak berikutnya, sedangkan sisanya harus ke tribun. Kirim mawar atau tiga ratus tap untuk kembali ke lintasan!",
+            "Luar biasa! %s resmi finis pertama! Top sepuluh langsung lanjut ronde berikutnya, dan yang lainnya masuk tribun penonton. Ayo kirim mawar atau tap tiga ratus kali biar bisa main lagi!",
+            "Selamat untuk %s sebagai juara! Sepuluh pelari teratas otomatis bertahan, sisanya ke tribun dulu ya. Kirim mawar atau kumpulkan tiga ratus tap untuk kembali beraksi!",
+            "Balapan selesai! Tepuk tangan meriah untuk sang juara, %s! Top sepuluh lanjut ke babak berikutnya, dan peserta lain pindah ke tribun. Kirim mawar atau tiga ratus tap untuk balik ke lintasan!",
+            "Kemenangan gemilang diraih oleh %s! Sepuluh besar otomatis lolos, yang lain siap-siap di tribun dan kirim mawar atau tiga ratus tap untuk masuk lagi!"
+        )
+    )
+
+    private val reEntryDeck = NoRepeatDeck(
+        listOf(
+            "Mantap! %1\$s berhasil keluar dari tribun lewat %2\$s dan kembali masuk lintasan!",
+            "Wih gokil! %1\$s menebus tiket comeback dari tribun dengan %2\$s!",
+            "Penonton setia beraksi! %1\$s lolos dari tribun berkat %2\$s, siap bertarung lagi!",
+            "Comeback keren! %1\$s resmi kembali ke arena balap setelah %2\$s!"
+        )
+    )
+
+    private val hostLeadingDeck = NoRepeatDeck(
+        listOf(
+            "Wih, Host kita deni ginanjar lagi di posisi pertama! Ada yang berani nyalip? Ayo tap-tap layar!",
+            "Ayo kejar! Host masih memimpin di depan, jangan mau kalah!",
+            "Host kita lagi tancap gas di urutan satu! Yuk kirim mawar atau tap-tap lebih kencang buat nyalip!",
+            "Gawat nih, bos lintasan deni ginanjar masih belum terkalahkan di posisi pertama! Siapa yang berani nantang?"
+        )
+    )
+
+    private val hostOvertakenDeck = NoRepeatDeck(
+        listOf(
+            "Mantap! %s berhasil menyalip Host dan mengambil alih posisi!",
+            "Luar biasa! %s sukses menumbangkan Host dari urutan terdepan!",
+            "Wih gokil! Host kita tersalip oleh %s, balapan makin memanas!"
         )
     )
 
@@ -212,6 +247,41 @@ class IndonesianTtsManager(context: Context) {
         return true
     }
 
+    fun speakTribuneWelcomeBackIfAllowed(username: String): Boolean {
+        val cleanName = sanitizeDisplayName(username)
+        val userKey = "tribune_${cleanName.lowercase(Locale.ROOT)}"
+        val now = System.currentTimeMillis()
+        val sentence: String
+
+        synchronized(lock) {
+            val iterator = recentlyGreetedMs.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (now - entry.value > USER_DEDUPE_WINDOW_MS) {
+                    iterator.remove()
+                }
+            }
+
+            val lastUserTime = recentlyGreetedMs[userKey]
+            if (lastUserTime != null && now - lastUserTime < USER_DEDUPE_WINDOW_MS) {
+                return false
+            }
+            recentlyGreetedMs[userKey] = now
+
+            sentence = String.format(ID_LOCALE, tribuneWelcomeBackDeck.next(), cleanName)
+            enqueueLocked(
+                QueuedUtterance(
+                    text = sentence,
+                    priority = PRIORITY_LOW,
+                    isCommentary = false
+                )
+            )
+        }
+
+        drainNextIfIdle()
+        return true
+    }
+
     fun speakRaceCommentary(event: RaceCommentaryEvent, isMuted: Boolean = false): Boolean {
         val now = System.currentTimeMillis()
         val isCritical: Boolean
@@ -258,6 +328,26 @@ class IndonesianTtsManager(context: Context) {
                     isCritical = true
                     priority = PRIORITY_HIGH
                     sentence = String.format(ID_LOCALE, finishDeck.next(), sanitizeDisplayName(event.winnerName))
+                }
+                is RaceCommentaryEvent.TribuneReEntry -> {
+                    isCritical = false
+                    priority = PRIORITY_HIGH
+                    val reason = if (!event.viaGift.isNullOrBlank()) {
+                        "kiriman ${sanitizeGiftLabel(event.viaGift)}"
+                    } else {
+                        "tiga ratus tap layar"
+                    }
+                    sentence = String.format(ID_LOCALE, reEntryDeck.next(), sanitizeDisplayName(event.runnerName), reason)
+                }
+                RaceCommentaryEvent.HostLeading -> {
+                    isCritical = false
+                    priority = PRIORITY_HIGH
+                    sentence = hostLeadingDeck.next()
+                }
+                is RaceCommentaryEvent.HostOvertaken -> {
+                    isCritical = false
+                    priority = PRIORITY_HIGH
+                    sentence = String.format(ID_LOCALE, hostOvertakenDeck.next(), sanitizeDisplayName(event.runnerName))
                 }
             }
 

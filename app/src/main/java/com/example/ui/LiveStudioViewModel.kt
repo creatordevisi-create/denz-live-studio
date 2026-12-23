@@ -180,7 +180,12 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 )
                 _uiState.update { it.copy(activeJoinGreeting = joinEvent.username) }
                 if (_uiState.value.isTtsGreetingEnabled) {
-                    indonesianTtsManager.speakGreetingIfAllowed(joinEvent.username)
+                    val inTribune = raceGameController.isUserInTribune(joinEvent.username, joinEvent.uniqueId)
+                    if (inTribune) {
+                        indonesianTtsManager.speakTribuneWelcomeBackIfAllowed(joinEvent.username)
+                    } else {
+                        indonesianTtsManager.speakGreetingIfAllowed(joinEvent.username)
+                    }
                 }
                 joinBannerJob = launch {
                     delay(JOIN_BANNER_DURATION_MS)
