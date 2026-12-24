@@ -63,8 +63,10 @@ class NeuralTtsEngine(context: Context) {
 
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(25, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.MINUTES)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -245,10 +247,13 @@ class NeuralTtsEngine(context: Context) {
     }
 
     /**
-     * Unduh bundle model suara Bahasa Indonesia (ZIP berisi .onnx + tokens.txt, atau file .onnx langsung)
-     * satu kali saja ke `filesDir/tts_model/`.
+     * Unduh & ekstrak arsip model suara Bahasa Indonesia (`.zip`) satu kali saja ke `filesDir/tts_model/`.
+     * Mengecek kelengkapan & ukuran file inti terlebih dahulu agar tidak mengunduh ulang bila sudah ada.
      */
-    fun startModelDownload(url: String = DEFAULT_MODEL_DOWNLOAD_URL) {
+    fun startModelDownload(
+        url: String = DEFAULT_MODEL_DOWNLOAD_URL,
+        forceRedownload: Boolean = false
+    ) {
         if (_status.value.modelState == NeuralTtsModelState.DOWNLOADING) return
         val cleanUrl = url.trim()
         if (cleanUrl.isBlank()) {
@@ -261,25 +266,50 @@ class NeuralTtsEngine(context: Context) {
             return
         }
 
+        if (!forceRedownload && findOnnxModelFiles() != null) {
+            isNeuralEnabled = true
+            prefs.edit().putBoolean(KEY_NEURAL_ENABLED, true).apply()
+            _status.update { prev ->
+                prev.copy(
+                    modelState = NeuralTtsModelState.READY,
+                    downloadProgress = 1f
+                )
+            }
+            if (isSherpaLibraryAvailable) {
+                engineScope.launch {
+                    initializeSherpaEngineIfPossible()
+                    refreshModelState()
+                }
+            } else {
+                refreshModelState()
+            }
+            return
+        }
+
         downloadJob?.cancel()
         downloadJob = engineScope.launch {
             _status.update {
                 it.copy(
                     modelState = NeuralTtsModelState.DOWNLOADING,
                     downloadProgress = 0f,
-                    statusDetail = "Menghubungkan ke server model…"
+                    statusDetail = "Memeriksa & menghubungkan ke GitHub Releases…"
                 )
             }
             val tempFile = File(appContext.cacheDir, "sherpa_tts_download.tmp")
             try {
                 if (!modelDir.exists()) modelDir.mkdirs()
 
-                val request = Request.Builder().url(cleanUrl).build()
-                httpClient.newCall(request).execute().use { response ->
+                val request = Request.Builder()
+                    .url(cleanUrl)
+                    .header("User-Agent", "DenzLiveStudio-Android")
+                    .header("Accept", "application/octet-stream, application/zip, */*")
+                    .build()
+
+                executeWithRedirects(request).use { response ->
                     if (!response.isSuccessful) {
-                        throw IllegalStateException("HTTP ${response.code}: gagal mengunduh model")
+                        throw IllegalStateException("HTTP ${response.code}: gagal mengunduh model dari server")
                     }
-                    val body = response.body ?: throw IllegalStateException("Respons kosong dari server")
+                    val body = response.body ?: throw IllegalStateException("Respons server kosong")
                     val contentLength = body.contentLength()
 
                     BufferedInputStream(body.byteStream()).use { input ->
@@ -296,7 +326,7 @@ class NeuralTtsEngine(context: Context) {
                                 if (now - lastEmitMs >= 150L) {
                                     lastEmitMs = now
                                     val progress = if (contentLength > 0L) {
-                                        (totalRead.toFloat() / contentLength.toFloat()).coerceIn(0f, 0.99f)
+                                        (totalRead.toFloat() / contentLength.toFloat()).coerceIn(0f, 0.95f)
                                     } else {
                                         0f
                                     }
@@ -319,20 +349,34 @@ class NeuralTtsEngine(context: Context) {
                     }
                 }
 
+                if (!tempFile.exists() || tempFile.length() <= 1024L) {
+                    throw IllegalStateException("File unduhan kosong atau terpotong")
+                }
+
+                _status.update { prev ->
+                    prev.copy(
+                        downloadProgress = 0.97f,
+                        statusDetail = "Mengekstrak model ke penyimpanan internal…"
+                    )
+                }
+
                 // Ekstrak ZIP bila URL berupa arsip, atau salin sebagai .onnx bila unduhan langsung
                 if (cleanUrl.substringBefore('?').endsWith(".zip", ignoreCase = true) || isZipMagic(tempFile)) {
                     clearDirectoryContents(modelDir)
                     unzipSafely(tempFile, modelDir)
                 } else {
                     clearDirectoryContents(modelDir)
-                    val targetOnnx = File(modelDir, "model.onnx")
+                    val targetOnnx = File(modelDir, EXPECTED_ONNX_FILE_NAME)
                     tempFile.copyTo(targetOnnx, overwrite = true)
                 }
                 tempFile.delete()
 
                 val found = findOnnxModelFiles()
                 if (found == null) {
-                    throw IllegalStateException("File .onnx tidak ditemukan di dalam unduhan")
+                    clearDirectoryContents(modelDir)
+                    throw IllegalStateException(
+                        "File inti model (.onnx, tokens.txt, atau espeak-ng-data) tidak lengkap atau kosong setelah ekstraksi"
+                    )
                 }
 
                 isNeuralEnabled = true
@@ -346,13 +390,19 @@ class NeuralTtsEngine(context: Context) {
                 }
                 refreshModelState()
             } catch (t: Throwable) {
-                Log.w(TAG, "Model download failed", t)
+                Log.w(TAG, "Model download/extract failed", t)
                 tempFile.delete()
+                val friendlyError = when (t) {
+                    is java.net.UnknownHostException -> "Tidak ada koneksi internet atau host tidak ditemukan"
+                    is java.net.SocketTimeoutException -> "Koneksi timeout saat mengunduh model (~56 MB)"
+                    is java.io.IOException -> "Gangguan jaringan/penyimpanan: ${t.message ?: "gagal I/O"}"
+                    else -> t.message ?: "Terjadi kesalahan saat memproses model"
+                }
                 _status.update { prev ->
                     prev.copy(
                         modelState = NeuralTtsModelState.ERROR,
                         downloadProgress = 0f,
-                        statusDetail = "Gagal unduh model: ${t.message ?: "periksa URL/koneksi"} (pakai TTS bawaan HP)"
+                        statusDetail = "Gagal: $friendlyError (tetap pakai TTS bawaan HP)"
                     )
                 }
             }
@@ -732,15 +782,66 @@ class NeuralTtsEngine(context: Context) {
         }
     }
 
+    private fun executeWithRedirects(initialRequest: Request): okhttp3.Response {
+        var currentRequest = initialRequest
+        var redirects = 0
+        while (true) {
+            val response = httpClient.newCall(currentRequest).execute()
+            val code = response.code
+            val isRedirect = code == 301 || code == 302 || code == 303 || code == 307 || code == 308
+            if (!isRedirect) {
+                return response
+            }
+            val location = response.header("Location")
+            response.close()
+            if (location.isNullOrBlank()) {
+                throw IllegalStateException("HTTP $code tanpa header Location saat redirect")
+            }
+            redirects++
+            if (redirects > MAX_HTTP_REDIRECTS) {
+                throw IllegalStateException("Terlalu banyak pengalihan URL (>$MAX_HTTP_REDIRECTS)")
+            }
+            val nextUrl = currentRequest.url.resolve(location)
+                ?: throw IllegalStateException("URL redirect tidak valid: $location")
+            currentRequest = Request.Builder()
+                .url(nextUrl)
+                .header("User-Agent", "DenzLiveStudio-Android")
+                .header("Accept", "application/octet-stream, application/zip, */*")
+                .build()
+        }
+    }
+
     private fun findOnnxModelFiles(): LocalModelFiles? {
         if (!modelDir.exists()) return null
         val allFiles = modelDir.walkTopDown().filter { it.isFile }.toList()
-        val onnxFile = allFiles.firstOrNull { it.extension.equals("onnx", ignoreCase = true) && it.length() > 1024L }
-            ?: return null
-        val tokensFile = allFiles.firstOrNull { it.name.equals("tokens.txt", ignoreCase = true) }
-        val lexiconFile = allFiles.firstOrNull { it.name.equals("lexicon.txt", ignoreCase = true) }
+        val onnxFile = allFiles.firstOrNull {
+            it.name.equals(EXPECTED_ONNX_FILE_NAME, ignoreCase = true) && it.length() > 1024L
+        } ?: allFiles.firstOrNull {
+            it.extension.equals("onnx", ignoreCase = true) && it.length() > 1024L
+        } ?: return null
+
+        val tokensFile = allFiles.firstOrNull {
+            it.name.equals("tokens.txt", ignoreCase = true) && it.length() > 0L
+        } ?: return null
+
+        if (onnxFile.name.equals(EXPECTED_ONNX_FILE_NAME, ignoreCase = true)) {
+            val jsonFile = allFiles.firstOrNull {
+                it.name.equals(EXPECTED_ONNX_JSON_NAME, ignoreCase = true) && it.length() > 0L
+            } ?: return null
+        }
+
         val dataDir = modelDir.walkTopDown().firstOrNull {
             it.isDirectory && it.name.equals("espeak-ng-data", ignoreCase = true)
+        } ?: return null
+
+        val hasAllEspeakFiles = REQUIRED_ESPEAK_FILES.all { reqName ->
+            val f = File(dataDir, reqName)
+            f.isFile && f.length() > 0L
+        }
+        if (!hasAllEspeakFiles) return null
+
+        val lexiconFile = allFiles.firstOrNull {
+            it.name.equals("lexicon.txt", ignoreCase = true) && it.length() > 0L
         }
         return LocalModelFiles(
             modelFile = onnxFile,
@@ -763,25 +864,65 @@ class NeuralTtsEngine(context: Context) {
         }
     }
 
+    private fun detectCommonRootPrefix(zipFile: File): String? {
+        val topSegments = mutableSetOf<String>()
+        var hasRootLevelFile = false
+        ZipInputStream(BufferedInputStream(zipFile.inputStream())).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                val normalized = entry.name.replace('\\', '/').trimStart('/')
+                if (normalized.isNotBlank() && !normalized.startsWith("__MACOSX/")) {
+                    val slashIdx = normalized.indexOf('/')
+                    if (slashIdx > 0) {
+                        topSegments.add(normalized.substring(0, slashIdx))
+                    } else if (!entry.isDirectory) {
+                        hasRootLevelFile = true
+                    }
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        if (hasRootLevelFile || topSegments.size != 1) return null
+        val singleRoot = topSegments.first()
+        // Jangan kupas jika folder tunggal di root zip adalah espeak-ng-data itu sendiri
+        return if (singleRoot.equals("espeak-ng-data", ignoreCase = true)) {
+            null
+        } else {
+            "$singleRoot/"
+        }
+    }
+
     private fun unzipSafely(zipFile: File, targetDir: File) {
         val canonicalTarget = targetDir.canonicalFile
+        val rootPrefixToStrip = detectCommonRootPrefix(zipFile)
         ZipInputStream(BufferedInputStream(zipFile.inputStream())).use { zis ->
             var entry = zis.nextEntry
             val buffer = ByteArray(16 * 1024)
             while (entry != null) {
-                val outFile = File(targetDir, entry.name).canonicalFile
-                if (!outFile.path.startsWith(canonicalTarget.path)) {
-                    throw SecurityException("Entri zip tidak valid: ${entry.name}")
-                }
-                if (entry.isDirectory) {
-                    outFile.mkdirs()
+                val rawName = entry.name.replace('\\', '/').trimStart('/')
+                val strippedName = if (rootPrefixToStrip != null && rawName.startsWith(rootPrefixToStrip)) {
+                    rawName.removePrefix(rootPrefixToStrip)
                 } else {
-                    outFile.parentFile?.mkdirs()
-                    FileOutputStream(outFile).use { fos ->
-                        while (true) {
-                            val count = zis.read(buffer)
-                            if (count < 0) break
-                            fos.write(buffer, 0, count)
+                    rawName
+                }
+                if (strippedName.isNotBlank() && !strippedName.startsWith("__MACOSX/")) {
+                    val outFile = File(targetDir, strippedName).canonicalFile
+                    if (!outFile.path.startsWith(canonicalTarget.path + File.separator) &&
+                        outFile.path != canonicalTarget.path
+                    ) {
+                        throw SecurityException("Entri zip tidak valid: ${entry.name}")
+                    }
+                    if (entry.isDirectory) {
+                        outFile.mkdirs()
+                    } else {
+                        outFile.parentFile?.mkdirs()
+                        FileOutputStream(outFile).use { fos ->
+                            while (true) {
+                                val count = zis.read(buffer)
+                                if (count < 0) break
+                                fos.write(buffer, 0, count)
+                            }
                         }
                     }
                 }
@@ -830,11 +971,19 @@ class NeuralTtsEngine(context: Context) {
         private const val PREFS_NAME = "denz_neural_tts_prefs"
         private const val KEY_NEURAL_ENABLED = "neural_tts_enabled"
         const val MODEL_DIR_NAME = "tts_model"
+        const val EXPECTED_ONNX_FILE_NAME = "id_ID-news_tts-medium.onnx"
+        const val EXPECTED_ONNX_JSON_NAME = "id_ID-news_tts-medium.onnx.json"
+        private val REQUIRED_ESPEAK_FILES = listOf(
+            "id_dict",
+            "intonations",
+            "phondata",
+            "phonindex",
+            "phontab"
+        )
+        private const val MAX_HTTP_REDIRECTS = 8
 
-        // Ganti URL placeholder ini dengan link GitHub Releases model Bahasa Indonesia (Piper VITS / Supertonic 3)
-        // Format yang didukung: arsip .zip (berisi *.onnx, tokens.txt, opsional espeak-ng-data/) atau file .onnx langsung.
         const val DEFAULT_MODEL_DOWNLOAD_URL =
-            "https://github.com/creatordevisi-create/denz-live-studio/releases/latest/download/sherpa-onnx-tts-id.zip"
+            "https://github.com/creatordevisi-create/denz-live-studio/releases/download/tts-model-v1/id_ID-news_tts-medium.zip"
 
         private const val SHERPA_OFFLINE_TTS_CLASS = "com.k2fsa.sherpa.onnx.OfflineTts"
         private const val SHERPA_TTS_CONFIG_CLASS = "com.k2fsa.sherpa.onnx.OfflineTtsConfig"
