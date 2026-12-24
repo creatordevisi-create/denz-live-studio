@@ -119,6 +119,7 @@ dependencies {
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
+  implementation(libs.commons.compress)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   implementation(libs.rootencoder)

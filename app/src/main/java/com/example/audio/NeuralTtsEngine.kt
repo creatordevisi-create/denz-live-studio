@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -371,7 +373,7 @@ class NeuralTtsEngine(context: Context) {
             nextModelState == NeuralTtsModelState.ERROR ->
                 _status.value.statusDetail
             usingNeuralNow && !isEspeakComplete ->
-                "Aktif (Neural) • Peringatan: espeak-ng-data hanya ${countFilesInDir(modelFiles?.dataDir)} file (disarankan Unduh Ulang)"
+                "Aktif (Neural) • espeak-ng-data hanya ${countFilesInDir(modelFiles?.dataDir)} file (akan diunduh otomatis)"
             usingNeuralNow ->
                 "Aktif (Neural) • ${formatSizeMb(totalBytes)} tersimpan di perangkat"
             !isSherpaLibraryAvailable ->
@@ -383,7 +385,7 @@ class NeuralTtsEngine(context: Context) {
             sherpaLastRuntimeError != null && isNeuralEnabled ->
                 "Fallback TTS HP! Error: $sherpaLastRuntimeError"
             modelFiles != null && !isEspeakComplete ->
-                "espeak-ng-data tidak lengkap (${countFilesInDir(modelFiles.dataDir)} file) • Tekan Unduh Ulang Model"
+                "espeak-ng-data belum lengkap (${countFilesInDir(modelFiles.dataDir)} file) • Tekan Tes Suara untuk unduh otomatis"
             isNeuralEnabled ->
                 "Model siap (${formatSizeMb(totalBytes)}) • Menyiapkan mesin neural…"
             else ->
@@ -541,7 +543,10 @@ class NeuralTtsEngine(context: Context) {
                     )
                 }
 
-                found.dataDir?.let { ensureIndonesianEspeakLangFiles(it) }
+                val espeakDir = found.dataDir ?: File(found.modelFile.parentFile ?: modelDir, "espeak-ng-data")
+                if (!isEspeakDataComplete(espeakDir)) {
+                    downloadAndExtractOfficialEspeakData(espeakDir, reportProgressToStatusDetail = true)
+                }
 
                 isNeuralEnabled = true
                 prefs.edit().putBoolean(KEY_NEURAL_ENABLED, true).apply()
@@ -991,12 +996,19 @@ class NeuralTtsEngine(context: Context) {
                 ?: throw IllegalStateException("File model .onnx tidak valid atau kosong di ${modelDir.absolutePath}")
             val tokensFile = files.tokensFile?.takeIf { it.isFile && it.length() > 0L }
                 ?: throw IllegalStateException("File tokens.txt tidak ditemukan atau kosong di ${modelDir.absolutePath}")
-            val dataDirFile = files.dataDir?.takeIf { it.isDirectory && countFilesInDir(it) > 0 }
-                ?: throw IllegalStateException("Folder espeak-ng-data tidak ditemukan atau kosong di ${modelDir.absolutePath}")
+            val dataDirFile = files.dataDir?.takeIf { it.isDirectory }
+                ?: File(modelFile.parentFile ?: modelDir, "espeak-ng-data")
 
-            // Pastikan definisi bahasa Indonesia espeak-ng (lang/id & lang/poz/id) selalu ada
-            // sebelum membuat OfflineTts agar user tidak perlu download ulang model 60 MB.
-            ensureIndonesianEspeakLangFiles(dataDirFile)
+            // Jika isi espeak-ng-data masih belum lengkap (<50 file), unduh & ekstrak paket resmi
+            // Sherpa-ONNX (espeak-ng-data.tar.bz2) tanpa menghapus .onnx dan tokens.txt.
+            if (!isEspeakDataComplete(dataDirFile)) {
+                downloadAndExtractOfficialEspeakData(dataDirFile, reportProgressToStatusDetail = true)
+            }
+            if (!isEspeakDataComplete(dataDirFile)) {
+                throw IllegalStateException(
+                    "Paket resmi espeak-ng-data belum lengkap (${countFilesInDir(dataDirFile)} file)"
+                )
+            }
 
             val modelAbsPath = cleanAbsolutePath(modelFile)
             val tokensAbsPath = cleanAbsolutePath(tokensFile)
@@ -1508,37 +1520,222 @@ class NeuralTtsEngine(context: Context) {
         return dir.walkTopDown().any { it.isDirectory && it.name.equals("lang", ignoreCase = true) }
     }
 
-    private fun hasIndonesianLangFile(dir: File?): Boolean {
+    private fun isEspeakDataComplete(dir: File?): Boolean {
         if (dir == null || !dir.exists() || !dir.isDirectory) return false
-        val langDir = File(dir, "lang")
-        val directId = File(langDir, "id")
-        val pozId = File(File(langDir, "poz"), "id")
-        return (directId.isFile && directId.length() > 0L) || (pozId.isFile && pozId.length() > 0L)
+        return countFilesInDir(dir) > MIN_OFFICIAL_ESPEAK_FILES &&
+            hasEspeakLangDir(dir) &&
+            CORE_ESPEAK_FILES.all { req -> hasEspeakFile(dir, req) }
     }
 
-    private fun ensureIndonesianEspeakLangFiles(espeakDir: File) {
-        if (!espeakDir.exists() || !espeakDir.isDirectory) return
-        val langTargets = listOf(
-            File(File(espeakDir, "lang"), "id"),
-            File(File(File(espeakDir, "lang"), "poz"), "id")
-        )
-        for (target in langTargets) {
-            if (target.isFile && target.length() > 0L) continue
-            try {
-                target.parentFile?.mkdirs()
-                target.writeText(ESPEAK_INDONESIAN_LANG_DEF, Charsets.UTF_8)
-                Log.i(TAG, "Membuat file bahasa espeak-ng Indonesia otomatis: ${target.absolutePath}")
-            } catch (t: Throwable) {
-                Log.w(TAG, "Gagal menulis file bahasa espeak-ng: ${target.absolutePath}", t)
+    private fun downloadAndExtractOfficialEspeakData(
+        targetEspeakDir: File,
+        reportProgressToStatusDetail: Boolean
+    ) {
+        val tempArchive = File(appContext.cacheDir, "espeak_ng_data_official.tar.bz2.tmp")
+        val stagingDir = File(appContext.cacheDir, "espeak_ng_data_extract_tmp")
+        try {
+            if (reportProgressToStatusDetail) {
+                _status.update { prev ->
+                    prev.copy(
+                        statusDetail = "Mengunduh paket resmi espeak-ng-data (Sherpa-ONNX)…",
+                        testStatusMessage = if (prev.isTestPlaying) {
+                            "Mengunduh paket resmi espeak-ng-data…"
+                        } else {
+                            prev.testStatusMessage
+                        }
+                    )
+                }
             }
+
+            Log.i(TAG, "Mengunduh espeak-ng-data resmi dari $OFFICIAL_ESPEAK_DATA_URL")
+            val request = Request.Builder()
+                .url(OFFICIAL_ESPEAK_DATA_URL)
+                .header("User-Agent", "DenzLiveStudio-Android")
+                .header("Accept", "application/octet-stream, application/x-bzip2, */*")
+                .build()
+
+            executeWithRedirects(request).use { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(
+                        "HTTP ${response.code}: gagal mengunduh espeak-ng-data resmi dari Sherpa-ONNX"
+                    )
+                }
+                val body = response.body
+                    ?: throw IllegalStateException("Respons server espeak-ng-data kosong")
+                val contentLength = body.contentLength()
+                BufferedInputStream(body.byteStream()).use { input ->
+                    FileOutputStream(tempArchive).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var totalRead = 0L
+                        var lastEmitMs = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            totalRead += read
+                            val now = System.currentTimeMillis()
+                            if (reportProgressToStatusDetail && now - lastEmitMs >= 180L) {
+                                lastEmitMs = now
+                                val progressText = if (contentLength > 0L) {
+                                    "Mengunduh espeak-ng-data ${formatSizeMb(totalRead)} / ${formatSizeMb(contentLength)}…"
+                                } else {
+                                    "Mengunduh espeak-ng-data ${formatSizeMb(totalRead)}…"
+                                }
+                                _status.update { prev ->
+                                    prev.copy(
+                                        statusDetail = progressText,
+                                        testStatusMessage = if (prev.isTestPlaying) progressText else prev.testStatusMessage
+                                    )
+                                }
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+            }
+
+            if (!tempArchive.exists() || tempArchive.length() <= 1024L) {
+                throw IllegalStateException("Arsip espeak-ng-data.tar.bz2 kosong atau terpotong")
+            }
+
+            if (reportProgressToStatusDetail) {
+                _status.update { prev ->
+                    prev.copy(
+                        statusDetail = "Mengekstrak espeak-ng-data resmi (lang/, voices/, dll.)…",
+                        testStatusMessage = if (prev.isTestPlaying) {
+                            "Mengekstrak espeak-ng-data resmi…"
+                        } else {
+                            prev.testStatusMessage
+                        }
+                    )
+                }
+            }
+
+            if (stagingDir.exists()) stagingDir.deleteRecursively()
+            stagingDir.mkdirs()
+
+            if (isZipMagic(tempArchive)) {
+                unzipSafely(tempArchive, stagingDir)
+            } else {
+                extractTarBz2Safely(tempArchive, stagingDir)
+            }
+
+            val extractedEspeakRoot = stagingDir.walkTopDown()
+                .filter { it.isDirectory && it.name.equals("espeak-ng-data", ignoreCase = true) }
+                .firstOrNull { countFilesInDir(it) > MIN_OFFICIAL_ESPEAK_FILES }
+                ?: stagingDir
+
+            val extractedCount = countFilesInDir(extractedEspeakRoot)
+            if (extractedCount <= MIN_OFFICIAL_ESPEAK_FILES || !hasEspeakLangDir(extractedEspeakRoot)) {
+                throw IllegalStateException(
+                    "Isi arsip espeak-ng-data resmi tidak lengkap ($extractedCount file)"
+                )
+            }
+
+            // Perbarui HANYA isi folder espeak-ng-data; jangan hapus .onnx dan tokens.txt
+            if (targetEspeakDir.exists()) {
+                clearDirectoryContents(targetEspeakDir)
+            } else {
+                targetEspeakDir.mkdirs()
+            }
+            extractedEspeakRoot.walkTopDown().forEach { src ->
+                if (src == extractedEspeakRoot) return@forEach
+                val relPath = src.relativeTo(extractedEspeakRoot).path
+                val dst = File(targetEspeakDir, relPath)
+                if (src.isDirectory) {
+                    dst.mkdirs()
+                } else {
+                    ensureParentDirectory(dst)
+                    src.inputStream().use { input ->
+                        FileOutputStream(dst).use { output ->
+                            input.copyTo(output, bufferSize = 16 * 1024)
+                            output.flush()
+                        }
+                    }
+                }
+            }
+
+            val finalCount = countFilesInDir(targetEspeakDir)
+            Log.i(
+                TAG,
+                "espeak-ng-data resmi terpasang di ${targetEspeakDir.absolutePath} ($finalCount file)"
+            )
+            if (reportProgressToStatusDetail) {
+                _status.update { prev ->
+                    prev.copy(
+                        statusDetail = "espeak-ng-data resmi terpasang ($finalCount file) • Menyiapkan Sherpa-ONNX…",
+                        testStatusMessage = if (prev.isTestPlaying) {
+                            "espeak-ng-data terpasang ($finalCount file) • Menyiapkan Sherpa-ONNX…"
+                        } else {
+                            prev.testStatusMessage
+                        }
+                    )
+                }
+            }
+        } finally {
+            runCatching { tempArchive.delete() }
+            runCatching { stagingDir.deleteRecursively() }
         }
     }
 
-    private fun isEspeakDataComplete(dir: File?): Boolean {
-        if (dir == null || !dir.exists() || !dir.isDirectory) return false
-        return hasEspeakLangDir(dir) &&
-            hasIndonesianLangFile(dir) &&
-            CORE_ESPEAK_FILES.all { req -> hasEspeakFile(dir, req) }
+    private fun extractTarBz2Safely(tarBz2File: File, targetDir: File) {
+        if (!targetDir.exists()) targetDir.mkdirs()
+        val canonicalTarget = targetDir.canonicalFile
+        val canonicalTargetPrefix = if (canonicalTarget.path.endsWith(File.separator)) {
+            canonicalTarget.path
+        } else {
+            canonicalTarget.path + File.separator
+        }
+        val buffer = ByteArray(16 * 1024)
+        BufferedInputStream(tarBz2File.inputStream()).use { bufferedIn ->
+            BZip2CompressorInputStream(bufferedIn, true).use { bzIn ->
+                TarArchiveInputStream(bzIn).use { tarIn ->
+                    while (true) {
+                        val entry = tarIn.nextEntry ?: break
+                        val normalized = normalizeZipEntryName(entry.name)
+                        if (normalized.isBlank() ||
+                            normalized == "." ||
+                            normalized == "__MACOSX" ||
+                            normalized.startsWith("__MACOSX/")
+                        ) {
+                            continue
+                        }
+                        if (entry.isSymbolicLink || entry.isLink) {
+                            continue
+                        }
+                        val isDir = entry.isDirectory || normalized.endsWith("/")
+                        val cleanRelative = normalized.trimEnd('/')
+                        if (cleanRelative.isBlank()) continue
+
+                        val outFile = resolveSafeZipTarget(
+                            canonicalTarget = canonicalTarget,
+                            canonicalTargetPrefix = canonicalTargetPrefix,
+                            relativePath = cleanRelative,
+                            rawEntryName = entry.name
+                        )
+                        if (isDir) {
+                            if (outFile.exists() && outFile.isFile) {
+                                outFile.delete()
+                            }
+                            outFile.mkdirs()
+                        } else {
+                            ensureParentDirectory(outFile)
+                            if (outFile.exists() && outFile.isDirectory) {
+                                outFile.deleteRecursively()
+                            }
+                            FileOutputStream(outFile).use { fos ->
+                                while (true) {
+                                    val count = tarIn.read(buffer)
+                                    if (count < 0) break
+                                    fos.write(buffer, 0, count)
+                                }
+                                fos.flush()
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun hasPhontabOrPhonindex(dir: File): Boolean {
@@ -1941,8 +2138,7 @@ class NeuralTtsEngine(context: Context) {
         const val MODEL_DIR_NAME = "tts_model"
         const val EXPECTED_ONNX_FILE_NAME = "id_ID-news_tts-medium.onnx"
         const val EXPECTED_ONNX_JSON_NAME = "id_ID-news_tts-medium.onnx.json"
-        private const val ESPEAK_INDONESIAN_LANG_DEF =
-            "name Indonesian\nlanguage id\nphonemes id\ndictionary id\nstressRule 2\n"
+        private const val MIN_OFFICIAL_ESPEAK_FILES = 50
         private val CORE_ESPEAK_FILES = listOf(
             "intonations",
             "phondata",
@@ -1960,6 +2156,8 @@ class NeuralTtsEngine(context: Context) {
 
         const val DEFAULT_MODEL_DOWNLOAD_URL =
             "https://github.com/creatordevisi-create/denz-live-studio/releases/download/tts-model-v1/id_ID-news_tts-medium.zip"
+        const val OFFICIAL_ESPEAK_DATA_URL =
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/espeak-ng-data.tar.bz2"
 
         private const val SHERPA_OFFLINE_TTS_CLASS = "com.k2fsa.sherpa.onnx.OfflineTts"
         private const val SHERPA_TTS_CONFIG_CLASS = "com.k2fsa.sherpa.onnx.OfflineTtsConfig"
