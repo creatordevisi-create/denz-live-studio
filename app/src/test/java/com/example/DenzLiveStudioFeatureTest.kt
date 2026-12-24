@@ -22,6 +22,7 @@ import com.example.ui.StreamSettingsBottomSheet
 import com.example.ui.TopBroadcastBar
 import com.example.ui.theme.DenzLiveStudioTheme
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -289,7 +290,7 @@ class DenzLiveStudioFeatureTest {
             assertTrue(aliAfterValid.isCrowdBoosted)
         } finally {
             controller.clear()
-            kotlinx.coroutines.cancelChildren(testScope.coroutineContext)
+            testScope.coroutineContext.cancelChildren()
         }
     }
 
@@ -367,7 +368,7 @@ class DenzLiveStudioFeatureTest {
             assertEquals("🛡️ KEBAL!", hostAfterMud.effectPopupText)
         } finally {
             controller.clear()
-            kotlinx.coroutines.cancelChildren(testScope.coroutineContext)
+            testScope.coroutineContext.cancelChildren()
         }
     }
 }

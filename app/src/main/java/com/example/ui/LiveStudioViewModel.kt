@@ -831,7 +831,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         indonesianTtsManager.setCommentaryMuted(isMuted)
         neuralTtsEngine.setMuted(isMuted)
     }
-    fun toggleNeuralTts(enabled: Boolean) = neuralTtsEngine.setNeuralEnabled(enabled)
+    fun toggleNeuralTts(enabled: Boolean) = indonesianTtsManager.setNeuralTtsEnabled(enabled)
     fun downloadNeuralTtsModel() = neuralTtsEngine.startModelDownload()
     fun cancelNeuralTtsDownload() = neuralTtsEngine.cancelModelDownload()
     fun deleteNeuralTtsModel() = neuralTtsEngine.deleteDownloadedModel()

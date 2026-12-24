@@ -207,6 +207,22 @@ class IndonesianTtsManager(
         }
     }
 
+    fun setNeuralTtsEnabled(enabled: Boolean) {
+        val hadActiveSpeech: Boolean
+        synchronized(lock) {
+            hadActiveSpeech = isSpeaking
+            if (hadActiveSpeech) {
+                isSpeaking = false
+                currentSpeakingPriority = 0
+                currentSpeakingIsCommentary = false
+            }
+        }
+        neuralTtsEngine.setNeuralEnabled(enabled)
+        if (hadActiveSpeech) {
+            drainNextIfIdle()
+        }
+    }
+
     fun hasQueuedOrSpeaking(): Boolean = synchronized(lock) {
         isSpeaking || pendingQueue.isNotEmpty()
     }

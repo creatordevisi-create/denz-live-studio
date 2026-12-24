@@ -214,4 +214,8 @@
     <string name="race_label_tts_volume">Volume Suara AI (TTS): %1$d%%</string>
     <string name="race_btn_test_voice">Tes Suara</string>
     <string name="race_tts_test_phrase">Halo, ini adalah tes suara AI neural offline di Denz Live Studio.</string>
+    <string name="race_comments_title">KOMENTAR LIVE</string>
+    <string name="race_comments_empty">Menunggu komentar live…</string>
+    <string name="race_comments_support_hint">Ketik angka untuk mendukung!</string>
+    <string name="race_ticker_empty">Menunggu pelari…</string>
 </resources>

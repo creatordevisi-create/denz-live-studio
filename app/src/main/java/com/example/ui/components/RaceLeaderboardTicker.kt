@@ -37,10 +37,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.game.RACE_TRACK_METERS
 import com.example.game.RaceLeaderboardEntry
 import com.example.ui.theme.GiftGold
 
-private val TickerBgDark = Color(0xFF0E171E)
+private val TickerBgDark = Color(0xFF0D2317)
 private val SilverRankText = Color(0xFFD9E2EC)
 private val BronzeRankText = Color(0xFFE09F67)
 
@@ -94,8 +95,8 @@ fun RaceLeaderboardTicker(
 
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = TickerBgDark.copy(alpha = 0.68f),
-        border = BorderStroke(1.dp, GiftGold.copy(alpha = 0.50f)),
+        color = TickerBgDark.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, GiftGold.copy(alpha = 0.55f)),
         modifier = modifier.testTag("race_leaderboard_ticker")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -163,7 +164,11 @@ fun RaceLeaderboardTicker(
                                     color = accentColor,
                                 ) {
                                     Text(
-                                        text = "#${entry.rank}",
+                                        text = if (entry.rank == 1 && entry.meters >= RACE_TRACK_METERS) {
+                                            "🏆#1"
+                                        } else {
+                                            "#${entry.rank}"
+                                        },
                                         fontSize = 7.5.sp,
                                         lineHeight = 8.5.sp,
                                         fontWeight = FontWeight.Black,
@@ -213,6 +218,21 @@ fun RaceLeaderboardTicker(
                             }
                         }
                     }
+                }
+            } else {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = 6.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.race_ticker_empty),
+                        fontSize = 8.2.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.72f)
+                    )
                 }
             }
 

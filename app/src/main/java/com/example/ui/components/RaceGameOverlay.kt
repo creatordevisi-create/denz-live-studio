@@ -136,6 +136,7 @@ import com.example.game.TrailingDotSample
 import com.example.game.computeCurrentLap
 import com.example.game.computeLapFraction
 import com.example.game.computeOvalTrackPoint
+import com.example.model.TikTokComment
 import com.example.ui.theme.ConnectedGreen
 import com.example.ui.theme.ConnectingAmber
 import com.example.ui.theme.GiftGold
@@ -188,6 +189,7 @@ fun RaceGameOverlay(
     onSimulateBoost2: () -> Unit = {},
     onSimulateRocket: () -> Unit = {},
     onSimulateFinish: () -> Unit = {},
+    comments: List<TikTokComment> = emptyList(),
     isCleanScreenMode: Boolean = false,
     onToggleCleanScreenMode: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -296,16 +298,15 @@ fun RaceGameOverlay(
             }
         }
 
-        // 2. Arena utama memenuhi seluruh sisa ruang landscape (panel Klasemen Live di sisi kiri + lintasan, dan Podium Juara melapis di atas lintasan saat selesai)
-        BoxWithConstraints(
+        // 2. Arena utama 3 kolom seimbang (~1 : 2.6 : 1):
+        //    Kolom Kiri = KLASEMEN LIVE (bersih peringkat), Kolom Tengah = Lintasan Balap (fokus penuh), Kolom Kanan = KOMENTAR LIVE
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
             contentAlignment = Alignment.Center
         ) {
-            val showSideTicker = state.settings.showLeaderboardTicker &&
-                state.leaderboardSnapshot.isNotEmpty()
-            val tickerWidthDp = if (maxWidth < 620.dp) 120.dp else 136.dp
+            val showSideTicker = state.settings.showLeaderboardTicker
 
             Row(
                 modifier = Modifier.fillMaxSize(),
@@ -315,14 +316,14 @@ fun RaceGameOverlay(
                     RaceLeaderboardTicker(
                         entries = state.leaderboardSnapshot,
                         modifier = Modifier
-                            .width(tickerWidthDp)
+                            .weight(1f)
                             .fillMaxHeight()
                     )
                 }
 
                 Box(
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(2.6f)
                         .fillMaxHeight(),
                     contentAlignment = Alignment.Center
                 ) {
@@ -419,6 +420,14 @@ fun RaceGameOverlay(
                         )
                     }
                 }
+
+                // Kolom Kanan: Panel Khusus "KOMENTAR LIVE"
+                RaceLiveCommentsPanel(
+                    comments = comments,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
             }
 
             // Overlay Podium Perayaan Pemenang tampil tepat di atas area lintasan setelah jeda momen melintasi garis finis

@@ -660,13 +660,10 @@ fun RaceGameSettingsSheet(
                         text = neuralTtsStatus.activeEngineLabel,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Bold,
-                        color = if (neuralTtsStatus.modelState == NeuralTtsModelState.READY &&
-                            neuralTtsStatus.isNeuralEnabled &&
-                            neuralTtsStatus.isSherpaLibraryAvailable
-                        ) {
-                            ConnectedGreen
-                        } else {
-                            GiftGold
+                        color = when {
+                            neuralTtsStatus.isNeuralActive -> ConnectedGreen
+                            neuralTtsStatus.hasEngineError -> LiveRed
+                            else -> GiftGold
                         }
                     )
                     if (neuralTtsStatus.modelState == NeuralTtsModelState.READY) {

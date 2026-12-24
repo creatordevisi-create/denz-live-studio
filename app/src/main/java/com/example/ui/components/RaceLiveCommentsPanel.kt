@@ -1,0 +1,233 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.model.TikTokComment
+import com.example.ui.theme.GiftGold
+
+private val CommentsPanelBgDarkGreen = Color(0xFF0D2317)
+private val CommentCardBgDarkGreen = Color(0xFF153423)
+private val CommentGiftCardBg = Color(0xFF2B230A)
+private val LightGoldUsername = Color(0xFFFFE082)
+
+private const val MAX_VISIBLE_RACE_COMMENTS = 8
+
+/**
+ * Panel khusus "KOMENTAR LIVE" di kolom kanan area lomba agar komentar penonton TikTok
+ * tampil real-time tanpa menutupi lintasan maupun bergabung dengan panel Klasemen Live.
+ */
+@Composable
+fun RaceLiveCommentsPanel(
+    comments: List<TikTokComment>,
+    modifier: Modifier = Modifier
+) {
+    val recentComments = remember(comments) {
+        if (comments.size > MAX_VISIBLE_RACE_COMMENTS) {
+            comments.takeLast(MAX_VISIBLE_RACE_COMMENTS)
+        } else {
+            comments
+        }
+    }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(recentComments.size, recentComments.lastOrNull()?.id) {
+        if (recentComments.isNotEmpty()) {
+            listState.animateScrollToItem(recentComments.lastIndex)
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = CommentsPanelBgDarkGreen.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, GiftGold.copy(alpha = 0.55f)),
+        modifier = modifier.testTag("race_live_comments_panel")
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Header "KOMENTAR LIVE" serasi dengan header KLASEMEN LIVE
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.34f))
+                    .padding(horizontal = 6.dp, vertical = 3.5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Forum,
+                    contentDescription = null,
+                    tint = GiftGold,
+                    modifier = Modifier.size(10.5.dp)
+                )
+                Text(
+                    text = stringResource(R.string.race_comments_title),
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.4.sp,
+                    color = GiftGold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            HorizontalDivider(
+                thickness = 0.8.dp,
+                color = GiftGold.copy(alpha = 0.30f)
+            )
+
+            // Daftar komentar terbaru (maks 8) otomatis gulir ke komentar paling baru di bawah
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 4.dp, vertical = 3.dp)
+            ) {
+                if (recentComments.isEmpty()) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChatBubbleOutline,
+                            contentDescription = null,
+                            tint = LightGoldUsername.copy(alpha = 0.65f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.race_comments_empty),
+                            fontSize = 8.2.sp,
+                            lineHeight = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White.copy(alpha = 0.72f),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.Bottom),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("race_live_comments_list")
+                    ) {
+                        items(recentComments, key = { it.id }) { item ->
+                            RaceLiveCommentBubble(item = item)
+                        }
+                    }
+                }
+            }
+
+            // Footer ajakan dukungan angka posisi klasemen
+            HorizontalDivider(
+                thickness = 0.8.dp,
+                color = GiftGold.copy(alpha = 0.28f)
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.30f))
+                    .padding(horizontal = 5.dp, vertical = 3.5.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.race_comments_support_hint),
+                    fontSize = 7.8.sp,
+                    lineHeight = 9.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = LightGoldUsername,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("race_comments_support_hint")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RaceLiveCommentBubble(item: TikTokComment) {
+    val cleanUser = item.username.trim().removePrefix("@").ifBlank { "Penonton" }
+    val bubbleBg = if (item.isGift) {
+        CommentGiftCardBg.copy(alpha = 0.86f)
+    } else {
+        CommentCardBgDarkGreen.copy(alpha = 0.82f)
+    }
+    val bubbleBorder = if (item.isGift) {
+        BorderStroke(0.8.dp, GiftGold.copy(alpha = 0.60f))
+    } else {
+        BorderStroke(0.6.dp, Color.White.copy(alpha = 0.14f))
+    }
+
+    Surface(
+        shape = RoundedCornerShape(7.dp),
+        color = bubbleBg,
+        border = bubbleBorder,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = buildAnnotatedString {
+                withStyle(
+                    SpanStyle(
+                        color = LightGoldUsername,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                ) {
+                    append("@")
+                    append(cleanUser)
+                    append(": ")
+                }
+                withStyle(
+                    SpanStyle(
+                        color = if (item.isGift) Color(0xFFFFF8E1) else Color.White,
+                        fontWeight = FontWeight.Medium
+                    )
+                ) {
+                    append(item.comment)
+                }
+            },
+            fontSize = 8.6.sp,
+            lineHeight = 11.sp,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.5.dp)
+        )
+    }
+}

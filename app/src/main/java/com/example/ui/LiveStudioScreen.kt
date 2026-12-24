@@ -425,6 +425,7 @@ fun LiveStudioScreen(
                         ) {
                             RaceGameOverlay(
                                 state = raceGameState,
+                                comments = uiState.comments,
                                 isCleanScreenMode = uiState.isCleanScreenMode,
                                 onToggleCleanScreenMode = onToggleCleanScreenMode,
                                 onStartRace = onStartRaceGame,
