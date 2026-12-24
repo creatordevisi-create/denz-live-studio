@@ -107,6 +107,7 @@ class NeuralTtsEngine(context: Context) {
     private var sherpaOfflineTts: Any? = null
     private var sherpaGenerateMethod: java.lang.reflect.Method? = null
     private var sherpaReleaseMethod: java.lang.reflect.Method? = null
+    private var activeSherpaModelFiles: LocalModelFiles? = null
     @Volatile
     private var sherpaDetectError: String? = null
     @Volatile
@@ -644,7 +645,13 @@ class NeuralTtsEngine(context: Context) {
                 val result = if (canRunSherpa) {
                     synthesizeAndPlayWithSherpa(
                         text = next.text,
-                        speed = if (next.isCommentator) COMMENTATOR_SPEECH_RATE else GREETING_SPEECH_RATE,
+                        speed = if (next.isTestUtterance) {
+                            1.0f
+                        } else if (next.isCommentator) {
+                            COMMENTATOR_SPEECH_RATE
+                        } else {
+                            GREETING_SPEECH_RATE
+                        },
                         isTestUtterance = next.isTestUtterance
                     )
                 } else {
@@ -949,21 +956,26 @@ class NeuralTtsEngine(context: Context) {
             val ttsConfigClass = Class.forName(SHERPA_TTS_CONFIG_CLASS)
             val offlineTtsClass = Class.forName(SHERPA_OFFLINE_TTS_CLASS)
 
+            val modelAbsPath = files.modelFile.takeIf { it.isFile && it.length() > 0L }?.absolutePath
+                ?: throw IllegalStateException("File model .onnx tidak valid atau kosong di ${modelDir.absolutePath}")
+            val tokensAbsPath = files.tokensFile?.takeIf { it.isFile && it.length() > 0L }?.absolutePath
+                ?: throw IllegalStateException("File tokens.txt tidak ditemukan atau kosong di ${modelDir.absolutePath}")
+            val dataDirFile = files.dataDir?.takeIf { it.isDirectory && countFilesInDir(it) > 0 }
+                ?: throw IllegalStateException("Folder espeak-ng-data tidak ditemukan atau kosong di ${modelDir.absolutePath}")
+            val dataDirAbsPath = dataDirFile.absolutePath
+
             Log.i(
                 TAG,
-                "Inisialisasi Sherpa-ONNX OfflineTts -> onnx=${files.modelFile.absolutePath}, " +
-                    "tokens=${files.tokensFile?.absolutePath}, dataDir=${files.dataDir?.absolutePath}"
+                "Inisialisasi Sherpa-ONNX OfflineTts -> onnx=$modelAbsPath, " +
+                    "tokens=$tokensAbsPath, dataDir=$dataDirAbsPath (${countFilesInDir(dataDirFile)} file)"
             )
 
             val vitsConfig = instantiateConfigClass(vitsConfigClass)
-            setRequiredField(vitsConfig, "model", files.modelFile.absolutePath)
-            val tokensPath = files.tokensFile?.absolutePath
-                ?: throw IllegalStateException("File tokens.txt tidak ditemukan di ${modelDir.absolutePath}")
-            setRequiredField(vitsConfig, "tokens", tokensPath)
-            files.lexiconFile?.let { setFieldIfExists(vitsConfig, "lexicon", it.absolutePath) }
-            val dataDirPath = files.dataDir?.absolutePath
-                ?: throw IllegalStateException("Folder espeak-ng-data tidak ditemukan di ${modelDir.absolutePath}")
-            setRequiredField(vitsConfig, "dataDir", dataDirPath)
+            setRequiredField(vitsConfig, "model", modelAbsPath)
+            setRequiredField(vitsConfig, "tokens", tokensAbsPath)
+            setRequiredField(vitsConfig, "dataDir", dataDirAbsPath)
+            setFieldIfExists(vitsConfig, "lexicon", files.lexiconFile?.takeIf { it.isFile }?.absolutePath ?: "")
+            setFieldIfExists(vitsConfig, "dictDir", "")
             setFieldIfExists(vitsConfig, "noiseScale", 0.667f)
             setFieldIfExists(vitsConfig, "noiseScaleW", 0.8f)
             setFieldIfExists(vitsConfig, "lengthScale", 1.0f)
@@ -993,10 +1005,18 @@ class NeuralTtsEngine(context: Context) {
             }
 
             val genMethod = offlineTtsClass.methods.firstOrNull { m ->
-                m.name == "generate" && m.parameterCount == 3 &&
+                m.name == "generate" &&
+                    m.parameterCount == 3 &&
+                    m.parameterTypes[0] == String::class.java &&
+                    m.parameterTypes[1] == Int::class.javaPrimitiveType &&
+                    m.parameterTypes[2] == Float::class.javaPrimitiveType
+            } ?: offlineTtsClass.methods.firstOrNull { m ->
+                m.name == "generate" &&
+                    m.parameterCount == 3 &&
                     m.parameterTypes[0] == String::class.java
             } ?: offlineTtsClass.methods.firstOrNull { m ->
-                m.name == "generate" && m.parameterCount == 1 &&
+                m.name == "generate" &&
+                    m.parameterCount == 1 &&
                     m.parameterTypes[0] == String::class.java
             } ?: throw NoSuchMethodException("Method OfflineTts.generate tidak ditemukan")
 
@@ -1008,8 +1028,9 @@ class NeuralTtsEngine(context: Context) {
                 sherpaOfflineTts = instance
                 sherpaGenerateMethod = genMethod
                 sherpaReleaseMethod = relMethod
+                activeSherpaModelFiles = files
             }
-            Log.i(TAG, "Sherpa-ONNX OfflineTts siap dengan model ${files.modelFile.absolutePath}")
+            Log.i(TAG, "Sherpa-ONNX OfflineTts siap dengan model $modelAbsPath")
         } catch (t: Throwable) {
             val root = unwrapThrowable(t)
             sherpaInitError = "${root.javaClass.simpleName}: ${root.message ?: "gagal inisialisasi OfflineTts"}"
@@ -1062,11 +1083,16 @@ class NeuralTtsEngine(context: Context) {
             genMethod = sherpaGenerateMethod
                 ?: return SherpaPlayResult.Failure("Method OfflineTts.generate tidak ditemukan")
         }
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) {
+            return SherpaPlayResult.Failure("Teks TTS kosong setelah di-trim")
+        }
+        val safeSpeed = if (speed.isFinite() && speed > 0f) speed else 1.0f
         return try {
             val audioObj = if (genMethod.parameterCount == 3) {
-                genMethod.invoke(instance, text, 0, speed)
+                genMethod.invoke(instance, cleanText, 0, safeSpeed)
             } else {
-                genMethod.invoke(instance, text)
+                genMethod.invoke(instance, cleanText)
             } ?: return SherpaPlayResult.Failure("tts.generate() mengembalikan null")
 
             val samplesMethod = audioObj.javaClass.methods.firstOrNull { it.name == "getSamples" }
@@ -1081,7 +1107,7 @@ class NeuralTtsEngine(context: Context) {
             Log.d(TAG, "Sherpa generated samples=${samples.size}, sampleRate=$sampleRate")
 
             if (samples.isEmpty()) {
-                return SherpaPlayResult.Failure("Sampel audio kosong (0 samples)")
+                return SherpaPlayResult.Failure(buildEmptySamplesDiagnostic(sampleRate))
             }
             if (sampleRate <= 0) {
                 return SherpaPlayResult.Failure("Sample rate tidak valid ($sampleRate)")
@@ -1222,6 +1248,7 @@ class NeuralTtsEngine(context: Context) {
             sherpaOfflineTts = null
             sherpaGenerateMethod = null
             sherpaReleaseMethod = null
+            activeSherpaModelFiles = null
         }
         if (instance != null && relMethod != null) {
             try {
@@ -1336,6 +1363,7 @@ class NeuralTtsEngine(context: Context) {
 
         val espeakDirs = modelDir.walkTopDown()
             .filter { it.isDirectory && it.name.equals("espeak-ng-data", ignoreCase = true) }
+            .filter { countFilesInDir(it) > 0 }
             .toList()
         val dataDir = espeakDirs.firstOrNull { dir ->
             dir.parentFile == onnxParent &&
@@ -1344,6 +1372,10 @@ class NeuralTtsEngine(context: Context) {
             REQUIRED_ESPEAK_FILES.all { req -> File(dir, req).let { f -> f.isFile && f.length() > 0L } }
         } ?: espeakDirs.firstOrNull { dir ->
             CORE_ESPEAK_FILES.all { req -> File(dir, req).let { f -> f.isFile && f.length() > 0L } }
+        } ?: espeakDirs.firstOrNull { dir ->
+            dir.parentFile == onnxParent
+        } ?: espeakDirs.maxByOrNull { dir ->
+            countFilesInDir(dir)
         } ?: return null
 
         val lexiconFile = allFiles.firstOrNull {
@@ -1358,6 +1390,46 @@ class NeuralTtsEngine(context: Context) {
             lexiconFile = lexiconFile?.absoluteFile,
             dataDir = dataDir.absoluteFile
         )
+    }
+
+    private fun countFilesInDir(dir: File): Int {
+        if (!dir.exists() || !dir.isDirectory) return 0
+        return dir.walkTopDown().count { it.isFile && it.length() > 0L }
+    }
+
+    private fun buildEmptySamplesDiagnostic(sampleRate: Int?): String {
+        val resolved = synchronized(lock) { activeSherpaModelFiles } ?: findOnnxModelFiles()
+        val modelFile = resolved?.modelFile
+        val tokensFile = resolved?.tokensFile
+        val dataDirFile = resolved?.dataDir
+
+        val modelDesc = if (modelFile != null && modelFile.isFile && modelFile.length() > 0L) {
+            "ditemukan (${modelFile.absolutePath})"
+        } else {
+            "TIDAK ditemukan (${modelFile?.absolutePath ?: "null"})"
+        }
+        val tokensDesc = if (tokensFile != null && tokensFile.isFile && tokensFile.length() > 0L) {
+            "ditemukan (${tokensFile.absolutePath})"
+        } else {
+            "TIDAK ditemukan (${tokensFile?.absolutePath ?: "null"})"
+        }
+        val fileCount = if (dataDirFile != null && dataDirFile.isDirectory) {
+            countFilesInDir(dataDirFile)
+        } else {
+            0
+        }
+        val dataDirDesc = if (dataDirFile != null && dataDirFile.isDirectory && fileCount > 0) {
+            "ditemukan (${dataDirFile.absolutePath}, $fileCount file)"
+        } else if (dataDirFile != null && dataDirFile.isDirectory) {
+            "KOSONG (${dataDirFile.absolutePath}, 0 file)"
+        } else {
+            "TIDAK ditemukan (${dataDirFile?.absolutePath ?: "null"}, 0 file)"
+        }
+        return "Sampel audio kosong (0 samples) • " +
+            "modelPath=$modelDesc • " +
+            "tokensPath=$tokensDesc • " +
+            "dataDir=$dataDirDesc • " +
+            "sampleRate=${sampleRate ?: "null"}"
     }
 
     private fun describeMissingModelFiles(): String {
