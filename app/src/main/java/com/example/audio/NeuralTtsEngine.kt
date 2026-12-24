@@ -1013,21 +1013,19 @@ class NeuralTtsEngine(context: Context) {
             val modelAbsPath = cleanAbsolutePath(modelFile)
             val tokensAbsPath = cleanAbsolutePath(tokensFile)
             val dataDirAbsPath = cleanAbsolutePath(dataDirFile)
-            val lexiconAbsPath = files.lexiconFile?.takeIf { it.isFile && it.length() > 0L }
-                ?.let { cleanAbsolutePath(it) }
-                ?: ""
 
             Log.i(
                 TAG,
                 "Inisialisasi Sherpa-ONNX OfflineTts -> onnx=$modelAbsPath (${formatSizeMb(modelFile.length())}), " +
-                    "tokens=$tokensAbsPath, dataDir=$dataDirAbsPath (${countFilesInDir(dataDirFile)} file)"
+                    "tokens=$tokensAbsPath, dataDir=$dataDirAbsPath (${countFilesInDir(dataDirFile)} file), lexicon=\"\""
             )
 
             val vitsConfig = instantiateConfigClass(vitsConfigClass)
             setRequiredField(vitsConfig, "model", modelAbsPath)
             setRequiredField(vitsConfig, "tokens", tokensAbsPath)
             setRequiredField(vitsConfig, "dataDir", dataDirAbsPath)
-            setFieldIfExists(vitsConfig, "lexicon", lexiconAbsPath)
+            // Pastikan lexicon selalu dikosongkan ("") untuk model Piper/VITS espeak-ng
+            setFieldIfExists(vitsConfig, "lexicon", "")
             setFieldIfExists(vitsConfig, "dictDir", "")
             setFieldIfExists(vitsConfig, "noiseScale", 0.667f)
             setFieldIfExists(vitsConfig, "noiseScaleW", 0.8f)
@@ -1057,21 +1055,32 @@ class NeuralTtsEngine(context: Context) {
                 constructor.newInstance(ttsConfig)
             }
 
-            val genMethod = offlineTtsClass.methods.firstOrNull { m ->
+            val allGenerateMethods = offlineTtsClass.methods
+                .filter { m -> m.name.startsWith("generate") && !m.name.contains("$") }
+                .sortedBy { it.name }
+            val genMethodSignatures = allGenerateMethods.joinToString("; ") { formatMethodSignature(it) }
+            Log.i(TAG, "OfflineTts generate overloads: $genMethodSignatures")
+
+            val genMethod = allGenerateMethods.firstOrNull { m ->
                 m.name == "generate" &&
                     m.parameterCount == 3 &&
                     m.parameterTypes[0] == String::class.java &&
                     m.parameterTypes[1] == Int::class.javaPrimitiveType &&
                     m.parameterTypes[2] == Float::class.javaPrimitiveType
-            } ?: offlineTtsClass.methods.firstOrNull { m ->
+            } ?: allGenerateMethods.firstOrNull { m ->
                 m.name == "generate" &&
                     m.parameterCount == 3 &&
                     m.parameterTypes[0] == String::class.java
-            } ?: offlineTtsClass.methods.firstOrNull { m ->
+            } ?: allGenerateMethods.firstOrNull { m ->
+                m.name == "generate" &&
+                    m.parameterCount == 2 &&
+                    m.parameterTypes[0] == String::class.java &&
+                    m.parameterTypes[1] == Int::class.javaPrimitiveType
+            } ?: allGenerateMethods.firstOrNull { m ->
                 m.name == "generate" &&
                     m.parameterCount == 1 &&
                     m.parameterTypes[0] == String::class.java
-            } ?: throw NoSuchMethodException("Method OfflineTts.generate tidak ditemukan")
+            } ?: throw NoSuchMethodException("Method OfflineTts.generate tidak ditemukan (tersedia: $genMethodSignatures)")
 
             val relMethod = offlineTtsClass.methods.firstOrNull { m ->
                 m.name == "release" && m.parameterCount == 0
@@ -1088,7 +1097,8 @@ class NeuralTtsEngine(context: Context) {
             }
             Log.i(
                 TAG,
-                "Sherpa-ONNX OfflineTts siap: model=$modelAbsPath, ttsSampleRate=$ttsSr, ttsNumSpeakers=$ttsSpeakers"
+                "Sherpa-ONNX OfflineTts siap: model=$modelAbsPath, selected=${formatMethodSignature(genMethod)}, " +
+                    "ttsSampleRate=$ttsSr, ttsNumSpeakers=$ttsSpeakers"
             )
         } catch (t: Throwable) {
             val root = unwrapThrowable(t)
@@ -1162,61 +1172,77 @@ class NeuralTtsEngine(context: Context) {
             1.0f
         }
         return try {
-            val audioObj = try {
-                if (genMethod.parameterCount == 3) {
-                    genMethod.invoke(instance, cleanText, 0, safeSpeed)
-                } else {
-                    genMethod.invoke(instance, cleanText)
-                }
-            } catch (t: Throwable) {
-                val root = unwrapThrowable(t)
+            val mainGen = invokeSherpaGenerate(instance, genMethod, cleanText, 0, safeSpeed)
+            if (mainGen.error != null) {
                 return SherpaPlayResult.Failure(
                     buildEmptySamplesDiagnostic(
                         sampleRate = null,
                         ttsInstance = instance,
-                        originalError = root
-                    )
-                )
-            } ?: return SherpaPlayResult.Failure(
-                buildEmptySamplesDiagnostic(
-                    sampleRate = null,
-                    ttsInstance = instance,
-                    originalError = IllegalStateException("tts.generate() mengembalikan null")
-                )
-            )
-
-            val samplesMethod = audioObj.javaClass.methods.firstOrNull { it.name == "getSamples" }
-            val sampleRateMethod = audioObj.javaClass.methods.firstOrNull { it.name == "getSampleRate" }
-            val samples = (samplesMethod?.invoke(audioObj)
-                ?: getFieldIfExists(audioObj, "samples")) as? FloatArray
-                ?: return SherpaPlayResult.Failure(
-                    buildEmptySamplesDiagnostic(
-                        sampleRate = null,
-                        ttsInstance = instance,
-                        originalError = IllegalStateException("Data FloatArray samples tidak ditemukan")
-                    )
-                )
-            val sampleRate = (sampleRateMethod?.invoke(audioObj)
-                ?: getFieldIfExists(audioObj, "sampleRate")) as? Int
-                ?: return SherpaPlayResult.Failure(
-                    buildEmptySamplesDiagnostic(
-                        sampleRate = null,
-                        ttsInstance = instance,
-                        originalError = IllegalStateException("Nilai sampleRate tidak ditemukan")
-                    )
-                )
-
-            Log.d(TAG, "Sherpa generated samples=${samples.size}, sampleRate=$sampleRate")
-
-            if (samples.isEmpty() || sampleRate <= 0) {
-                return SherpaPlayResult.Failure(
-                    buildEmptySamplesDiagnostic(
-                        sampleRate = sampleRate,
-                        ttsInstance = instance,
-                        originalError = null
+                        originalError = mainGen.error,
+                        attemptedText = cleanText,
+                        selectedMethod = genMethod
                     )
                 )
             }
+            if (mainGen.samples == null || mainGen.sampleRate == null) {
+                return SherpaPlayResult.Failure(
+                    buildEmptySamplesDiagnostic(
+                        sampleRate = mainGen.sampleRate,
+                        ttsInstance = instance,
+                        originalError = IllegalStateException(mainGen.parseError ?: "Hasil generate() tidak valid"),
+                        attemptedText = cleanText,
+                        selectedMethod = genMethod
+                    )
+                )
+            }
+
+            var samplesToPlay = mainGen.samples
+            var sampleRateToPlay = mainGen.sampleRate
+            var usedHaloFallback = false
+
+            Log.d(
+                TAG,
+                "Sherpa generated text=\"$cleanText\" via ${formatMethodSignature(genMethod)} -> " +
+                    "samples=${samplesToPlay.size}, sampleRate=$sampleRateToPlay"
+            )
+
+            if (samplesToPlay.isEmpty() || sampleRateToPlay <= 0) {
+                // Tes pembanding dengan kata singkat "Halo"
+                val haloResultText: String
+                if (!cleanText.equals("Halo", ignoreCase = true)) {
+                    val haloGen = invokeSherpaGenerate(instance, genMethod, "Halo", 0, 1.0f)
+                    haloResultText = when {
+                        haloGen.error != null -> {
+                            val r = unwrapThrowable(haloGen.error)
+                            "error(${r.javaClass.simpleName}: ${r.message ?: "tanpa pesan"})"
+                        }
+                        haloGen.samples != null && haloGen.samples.isNotEmpty() && (haloGen.sampleRate ?: 0) > 0 -> {
+                            samplesToPlay = haloGen.samples
+                            sampleRateToPlay = haloGen.sampleRate!!
+                            usedHaloFallback = true
+                            "OK (${samplesToPlay.size} samples, sr=$sampleRateToPlay)"
+                        }
+                        else -> "0 samples (sr=${haloGen.sampleRate ?: "null"})"
+                    }
+                    Log.d(TAG, "Sherpa comparison test \"Halo\" -> $haloResultText")
+                } else {
+                    haloResultText = "sama dengan teks utama"
+                }
+
+                if (!usedHaloFallback) {
+                    return SherpaPlayResult.Failure(
+                        buildEmptySamplesDiagnostic(
+                            sampleRate = mainGen.sampleRate,
+                            ttsInstance = instance,
+                            originalError = null,
+                            attemptedText = cleanText,
+                            selectedMethod = genMethod,
+                            haloComparisonResult = haloResultText
+                        )
+                    )
+                }
+            }
+
             if (isMuted || isShutdown) {
                 return SherpaPlayResult.Failure("Audio sedang dimatikan")
             }
@@ -1225,14 +1251,33 @@ class NeuralTtsEngine(context: Context) {
                 _status.update {
                     it.copy(
                         isTestPlaying = true,
-                        isTestError = false,
-                        testStatusMessage = TEST_STATUS_NEURAL_ACTIVE
+                        isTestError = usedHaloFallback,
+                        testStatusMessage = if (usedHaloFallback) {
+                            "Teks utama 0 samples, tetapi tes \"Halo\" berhasil (${samplesToPlay.size} samples) • Memutar via Sherpa-ONNX"
+                        } else {
+                            TEST_STATUS_NEURAL_ACTIVE
+                        }
                     )
                 }
             }
 
-            playFloatPcm(samples, sampleRate)
-            SherpaPlayResult.Success(sampleRate = sampleRate)
+            playFloatPcm(samplesToPlay, sampleRateToPlay)
+            if (usedHaloFallback) {
+                SherpaPlayResult.Failure(
+                    "Teks utama \"$cleanText\" menghasilkan 0 samples, tetapi tes pembanding \"Halo\" BERHASIL " +
+                        "(${samplesToPlay.size} samples, sr=$sampleRateToPlay) • " +
+                        buildEmptySamplesDiagnostic(
+                            sampleRate = mainGen.sampleRate,
+                            ttsInstance = instance,
+                            originalError = null,
+                            attemptedText = cleanText,
+                            selectedMethod = genMethod,
+                            haloComparisonResult = "OK (${samplesToPlay.size} samples, sr=$sampleRateToPlay)"
+                        )
+                )
+            } else {
+                SherpaPlayResult.Success(sampleRate = sampleRateToPlay)
+            }
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -1240,11 +1285,53 @@ class NeuralTtsEngine(context: Context) {
             val diag = buildEmptySamplesDiagnostic(
                 sampleRate = null,
                 ttsInstance = instance,
-                originalError = root
+                originalError = root,
+                attemptedText = cleanText,
+                selectedMethod = genMethod
             )
             Log.e(TAG, "Inferensi/pemutaran Sherpa-ONNX gagal: $diag", root)
             SherpaPlayResult.Failure(diag)
         }
+    }
+
+    private data class SherpaRawGenResult(
+        val samples: FloatArray? = null,
+        val sampleRate: Int? = null,
+        val error: Throwable? = null,
+        val parseError: String? = null
+    )
+
+    private fun invokeSherpaGenerate(
+        instance: Any,
+        genMethod: java.lang.reflect.Method,
+        text: String,
+        sid: Int,
+        speed: Float
+    ): SherpaRawGenResult {
+        val audioObj = try {
+            when (genMethod.parameterCount) {
+                3 -> genMethod.invoke(instance, text, sid, speed)
+                2 -> genMethod.invoke(instance, text, sid)
+                else -> genMethod.invoke(instance, text)
+            }
+        } catch (t: Throwable) {
+            return SherpaRawGenResult(error = unwrapThrowable(t))
+        } ?: return SherpaRawGenResult(parseError = "tts.generate() mengembalikan null")
+
+        val samplesMethod = audioObj.javaClass.methods.firstOrNull { it.name == "getSamples" && it.parameterCount == 0 }
+        val sampleRateMethod = audioObj.javaClass.methods.firstOrNull { it.name == "getSampleRate" && it.parameterCount == 0 }
+        val samples = (samplesMethod?.invoke(audioObj)
+            ?: getFieldIfExists(audioObj, "samples")) as? FloatArray
+            ?: return SherpaRawGenResult(parseError = "Data FloatArray samples tidak ditemukan pada ${audioObj.javaClass.simpleName}")
+        val sampleRate = (sampleRateMethod?.invoke(audioObj)
+            ?: getFieldIfExists(audioObj, "sampleRate")) as? Int
+            ?: return SherpaRawGenResult(parseError = "Nilai sampleRate tidak ditemukan pada ${audioObj.javaClass.simpleName}")
+        return SherpaRawGenResult(samples = samples, sampleRate = sampleRate)
+    }
+
+    private fun formatMethodSignature(method: java.lang.reflect.Method): String {
+        val params = method.parameterTypes.joinToString(",") { it.simpleName }
+        return "${method.name}($params):${method.returnType.simpleName}"
     }
 
     private suspend fun playFloatPcm(samples: FloatArray, sampleRate: Int) {
@@ -1775,10 +1862,27 @@ class NeuralTtsEngine(context: Context) {
         }
     }
 
+    private fun readFirstLinesPreview(file: File?, maxLines: Int = 5): String {
+        if (file == null || !file.isFile) return "tidak ada"
+        return try {
+            val lines = file.bufferedReader(Charsets.UTF_8).useLines { seq ->
+                seq.take(maxLines).map { line ->
+                    line.replace('\t', ' ').replace('\r', ' ').take(48)
+                }.toList()
+            }
+            if (lines.isEmpty()) "kosong" else lines.joinToString(" | ")
+        } catch (t: Throwable) {
+            "gagal baca (${t.javaClass.simpleName})"
+        }
+    }
+
     private fun buildEmptySamplesDiagnostic(
         sampleRate: Int?,
         ttsInstance: Any? = synchronized(lock) { sherpaOfflineTts },
-        originalError: Throwable? = null
+        originalError: Throwable? = null,
+        attemptedText: String? = null,
+        selectedMethod: java.lang.reflect.Method? = synchronized(lock) { sherpaGenerateMethod },
+        haloComparisonResult: String? = null
     ): String {
         val resolved = synchronized(lock) { activeSherpaModelFiles } ?: findOnnxModelFiles()
         val modelFile = resolved?.modelFile
@@ -1790,8 +1894,9 @@ class NeuralTtsEngine(context: Context) {
         } else {
             "TIDAK ditemukan (${modelFile?.absolutePath ?: "null"})"
         }
+        val tokensPreview = readFirstLinesPreview(tokensFile, maxLines = 5)
         val tokensDesc = if (tokensFile != null && tokensFile.isFile && tokensFile.length() > 0L) {
-            "ditemukan (${cleanAbsolutePath(tokensFile)}, ${countLinesInFile(tokensFile)} baris)"
+            "ditemukan (${cleanAbsolutePath(tokensFile)}, ${countLinesInFile(tokensFile)} baris, head=[$tokensPreview])"
         } else {
             "TIDAK ditemukan (${tokensFile?.absolutePath ?: "null"})"
         }
@@ -1809,12 +1914,16 @@ class NeuralTtsEngine(context: Context) {
                 it.isDirectory && it.name.equals("lang", ignoreCase = true)
             }
             val langFiles = countFilesInDir(langDir)
+            val hasIdDictExact = File(dataDirFile, "id_dict").let { it.isFile && it.length() > 0L }
+            val hasLangPozIdExact = File(File(File(dataDirFile, "lang"), "poz"), "id").let { it.isFile && it.length() > 0L }
             val checks = "phontab=${if (hasEspeakFile(dataDirFile, "phontab")) "ada" else "tidak"}, " +
                 "phonindex=${if (hasEspeakFile(dataDirFile, "phonindex")) "ada" else "tidak"}, " +
                 "phondata=${if (hasEspeakFile(dataDirFile, "phondata")) "ada" else "tidak"}, " +
                 "intonations=${if (hasEspeakFile(dataDirFile, "intonations")) "ada" else "tidak"}, " +
+                "id_dict=${if (hasIdDictExact) "ada" else "tidak"}, " +
+                "lang/poz/id=${if (hasLangPozIdExact) "ada" else "tidak"}, " +
                 "lang=${if (langDir != null) "ada ($langFiles file)" else "tidak"}"
-            val previewLimit = 40
+            val previewLimit = 30
             val contentList = if (allEntries.isEmpty()) {
                 "kosong"
             } else if (allEntries.size <= previewLimit) {
@@ -1829,19 +1938,34 @@ class NeuralTtsEngine(context: Context) {
 
         val ttsSr = querySherpaIntMethod(ttsInstance, "sampleRate", "getSampleRate")
         val ttsSpeakers = querySherpaIntMethod(ttsInstance, "numSpeakers", "getNumSpeakers")
+        val availableGenOverloads = ttsInstance?.javaClass?.methods
+            ?.filter { it.name.startsWith("generate") && !it.name.contains("$") }
+            ?.sortedBy { it.name }
+            ?.joinToString("; ") { formatMethodSignature(it) }
+            ?: "N/A"
         val errText = originalError?.let { err ->
             val root = unwrapThrowable(err)
             "${root.javaClass.simpleName}: ${root.message ?: "tanpa pesan"}"
         } ?: "tidak ada"
 
-        return "Sampel audio kosong (0 samples) • " +
-            "modelPath=$modelDesc • " +
-            "tokensPath=$tokensDesc • " +
-            "dataDir=$dataDirDesc • " +
-            "audioSampleRate=${sampleRate ?: "null"} • " +
-            "tts.sampleRate=${ttsSr ?: "N/A"} • " +
-            "tts.numSpeakers=${ttsSpeakers ?: "N/A"} • " +
-            "exception=$errText"
+        val parts = mutableListOf(
+            "Sampel audio kosong (0 samples)",
+            if (attemptedText != null) "text=\"$attemptedText\"" else "text=N/A",
+            "method=${selectedMethod?.let { formatMethodSignature(it) } ?: "N/A"}",
+            "overloads=[$availableGenOverloads]",
+            "lexicon=\"\""
+        )
+        if (haloComparisonResult != null) {
+            parts.add("haloTest=$haloComparisonResult")
+        }
+        parts.add("modelPath=$modelDesc")
+        parts.add("tokensPath=$tokensDesc")
+        parts.add("dataDir=$dataDirDesc")
+        parts.add("audioSampleRate=${sampleRate ?: "null"}")
+        parts.add("tts.sampleRate=${ttsSr ?: "N/A"}")
+        parts.add("tts.numSpeakers=${ttsSpeakers ?: "N/A"}")
+        parts.add("exception=$errText")
+        return parts.joinToString(" • ")
     }
 
     private fun describeMissingModelFiles(): String {
