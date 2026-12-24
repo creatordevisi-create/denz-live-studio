@@ -45,6 +45,8 @@ class RaceSoundManager(private val context: Context) {
     private var boostSoundId: Int = 0
     private var rocketLaunchSoundId: Int = 0
     private var explosionSoundId: Int = 0
+    private var mysteryBoxSoundId: Int = 0
+    private var slipSoundId: Int = 0
     private var victoryFanfareSoundId: Int = 0
 
     @Volatile
@@ -69,6 +71,7 @@ class RaceSoundManager(private val context: Context) {
     private var isRocketRumbleActive: Boolean = false
 
     private var lastOvertakeCheerMs: Long = 0L
+    private var lastSlipSfxMs: Long = 0L
 
     init {
         initAudioAsync()
@@ -115,6 +118,12 @@ class RaceSoundManager(private val context: Context) {
                 }
                 explosionSoundId = loadSfx(pool, "sfx_explosion", File(audioDir, "sfx_explosion_v3.wav")) {
                     buildExplosionWav(SAMPLE_RATE)
+                }
+                mysteryBoxSoundId = loadSfx(pool, "sfx_mystery", File(audioDir, "sfx_mystery_v1.wav")) {
+                    buildMysteryBoxChimeWav(SAMPLE_RATE)
+                }
+                slipSoundId = loadSfx(pool, "sfx_slip", File(audioDir, "sfx_slip_v1.wav")) {
+                    buildObstacleSlipWav(SAMPLE_RATE)
                 }
                 victoryFanfareSoundId = loadSfx(pool, "sfx_victory", File(audioDir, "sfx_victory_v1.wav")) {
                     buildVictoryFanfareWav(SAMPLE_RATE)
@@ -199,6 +208,14 @@ class RaceSoundManager(private val context: Context) {
                 isRocketRumbleActive = false
                 pauseRocketRumbleInternal()
                 playSfx(explosionSoundId, 1.0f)
+            }
+            RaceSoundEvent.MysteryBoxPickup -> playSfx(mysteryBoxSoundId, 0.90f)
+            RaceSoundEvent.ObstacleSlip -> {
+                val now = System.currentTimeMillis()
+                if (now - lastSlipSfxMs >= SLIP_SFX_COOLDOWN_MS) {
+                    lastSlipSfxMs = now
+                    playSfx(slipSoundId, 0.92f)
+                }
             }
             RaceSoundEvent.RaceFinished -> {
                 isRocketRumbleActive = false
@@ -607,6 +624,49 @@ class RaceSoundManager(private val context: Context) {
         return wrapWavPcm16(samples, sampleRate)
     }
 
+    private fun buildMysteryBoxChimeWav(sampleRate: Int): ByteArray {
+        val notes = floatArrayOf(587.33f, 783.99f, 1046.50f, 1318.51f)
+        val durationSec = 0.38f
+        val totalSamples = (sampleRate * durationSec).toInt()
+        val samples = ShortArray(totalSamples)
+        val phases = DoubleArray(notes.size)
+        for (i in 0 until totalSamples) {
+            val tSec = i.toFloat() / sampleRate
+            var mix = 0f
+            for (n in notes.indices) {
+                val onset = n * 0.055f
+                if (tSec >= onset) {
+                    val local = tSec - onset
+                    val env = exp(-local * 8.5f) * (local / 0.01f).coerceAtMost(1f)
+                    phases[n] += 2.0 * PI * notes[n] / sampleRate
+                    mix += sin(phases[n]).toFloat() * env * 0.30f
+                }
+            }
+            samples[i] = (mix.coerceIn(-0.95f, 0.95f) * Short.MAX_VALUE).toInt().toShort()
+        }
+        return wrapWavPcm16(samples, sampleRate)
+    }
+
+    private fun buildObstacleSlipWav(sampleRate: Int): ByteArray {
+        val durationSec = 0.42f
+        val totalSamples = (sampleRate * durationSec).toInt()
+        val samples = ShortArray(totalSamples)
+        var phase = 0.0
+        for (i in 0 until totalSamples) {
+            val t = i.toFloat() / totalSamples
+            val freq = 960f * exp(-t * 2.8f) + 160f + sin(t * PI * 6.0).toFloat() * 45f
+            phase += 2.0 * PI * freq / sampleRate
+            val env = when {
+                t < 0.05f -> t / 0.05f
+                t > 0.70f -> (1f - t) / 0.30f
+                else -> 1f
+            }.coerceIn(0f, 1f)
+            val mix = sin(phase).toFloat() * env * 0.56f
+            samples[i] = (mix.coerceIn(-0.95f, 0.95f) * Short.MAX_VALUE).toInt().toShort()
+        }
+        return wrapWavPcm16(samples, sampleRate)
+    }
+
     /**
      * Beat balap arcade 128 BPM (4 bar = 7,5 detik) berulang mulus:
      * kick ringan + hi-hat halus + bass & melodi arpeggio ceria mayor.
@@ -717,5 +777,6 @@ class RaceSoundManager(private val context: Context) {
     companion object {
         private const val SAMPLE_RATE = 22_050
         private const val OVERTAKE_CHEER_COOLDOWN_MS = 3_500L
+        private const val SLIP_SFX_COOLDOWN_MS = 500L
     }
 }

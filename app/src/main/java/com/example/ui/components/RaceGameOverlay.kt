@@ -129,6 +129,9 @@ import com.example.game.RaceLeaderboardEntry
 import com.example.game.RaceParticipant
 import com.example.game.RaceRegistrationMode
 import com.example.game.RaceStatus
+import com.example.game.RunnerEffectPopupKind
+import com.example.game.TrackObstacle
+import com.example.game.TrackObstacleKind
 import com.example.game.TrailingDotSample
 import com.example.game.computeCurrentLap
 import com.example.game.computeLapFraction
@@ -334,6 +337,7 @@ fun RaceGameOverlay(
                         trailingRunnerCount = state.trailingRunnerCount,
                         rockets = state.activeRockets,
                         explosions = state.activeExplosions,
+                        trackObstacles = state.trackObstacles,
                         rocketCameraHoldSeconds = state.rocketCameraHoldSeconds,
                         status = state.status,
                         isPodiumVisible = showWinnerPodium,
@@ -1095,6 +1099,7 @@ private fun RaceTrackStadiumBoard(
     trailingRunnerCount: Int,
     rockets: List<ActiveRocketProjectile>,
     explosions: List<ActiveExplosionEffect>,
+    trackObstacles: List<TrackObstacle> = emptyList(),
     rocketCameraHoldSeconds: Float,
     status: RaceStatus,
     isPodiumVisible: Boolean = false,
@@ -1702,6 +1707,41 @@ private fun RaceTrackStadiumBoard(
                     )
                 }
 
+                // Rintangan lintasan & Mystery Box (?): sinkron 100% dengan cameraWorldX
+                if (trackObstacles.isNotEmpty() && (isRunning || status == RaceStatus.COUNTDOWN)) {
+                    val trapSize = (laneH * 0.88f).coerceIn(14.dp.toPx(), 28.dp.toPx())
+                    val boxSize = (laneH * 0.96f).coerceIn(16.dp.toPx(), 30.dp.toPx())
+                    for (idx in trackObstacles.indices) {
+                        val obs = trackObstacles[idx]
+                        if (obs.isConsumed) continue
+                        val ox = distanceScreenX(obs.distanceMeters, camX)
+                        if (ox !in -90f..(canvasW + 90f)) continue
+                        val oy = trackTopY + (obs.laneIndex.mod(visibleLaneCount) + 0.54f) * laneH
+                        when (obs.kind) {
+                            TrackObstacleKind.BANANA_PEEL -> drawTrackBananaPeel(
+                                cx = ox,
+                                cy = oy,
+                                sizePx = trapSize,
+                                scratch = runnerScratchPaths
+                            )
+                            TrackObstacleKind.MUD_PUDDLE -> drawTrackMudPuddle(
+                                cx = ox,
+                                cy = oy,
+                                sizePx = trapSize,
+                                animClockSec = animClockSec,
+                                scratch = runnerScratchPaths
+                            )
+                            TrackObstacleKind.MYSTERY_BOX -> drawTrackMysteryBox(
+                                cx = ox,
+                                cy = oy,
+                                boxSize = boxSize,
+                                animClockSec = animClockSec,
+                                scratch = runnerScratchPaths
+                            )
+                        }
+                    }
+                }
+
                 // Garis angin layar (screen-edge speed lines) saat pelari ngebut / Boost / Roket
                 if (hasHighSpeedLeader) {
                     val streakCount = 12
@@ -2277,6 +2317,65 @@ private fun RaceTrackStadiumBoard(
                             modifier = Modifier
                                 .padding(horizontal = 5.dp, vertical = 1.dp)
                                 .widthIn(max = 122.dp)
+                        )
+                    }
+                }
+            }
+
+            // 4b. Teks popup singkat di atas kepala pelari saat mendapat efek Mystery Box / terkena rintangan
+            val activePopupRunners = remember(allParticipants, isRunning) {
+                if (!isRunning) emptyList() else allParticipants.filter { it.hasEffectPopup }.take(10)
+            }
+            activePopupRunners.forEach { runner ->
+                val slot = slotByKey[runner.userKey] ?: return@forEach
+                val popupText = runner.effectPopupText ?: return@forEach
+                key("popup_${runner.userKey}_${runner.effectPopupKind}") {
+                    val bgColor = when (runner.effectPopupKind) {
+                        RunnerEffectPopupKind.TURBO -> Color(0xFFFF6D00)
+                        RunnerEffectPopupKind.SHIELD -> Color(0xFF006064)
+                        RunnerEffectPopupKind.SLIP -> Color(0xFFC62828)
+                        RunnerEffectPopupKind.NONE -> Color(0xFF263238)
+                    }
+                    val borderColor = when (runner.effectPopupKind) {
+                        RunnerEffectPopupKind.TURBO -> Color(0xFFFFEA00)
+                        RunnerEffectPopupKind.SHIELD -> Color(0xFF80F2FF)
+                        RunnerEffectPopupKind.SLIP -> Color(0xFFFFE082)
+                        RunnerEffectPopupKind.NONE -> Color.White
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = bgColor.copy(alpha = 0.96f),
+                        border = BorderStroke(1.3.dp, borderColor),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.offset {
+                            @Suppress("UNUSED_EXPRESSION")
+                            frameTick
+                            val camX = cameraWorldX()
+                            val worldP = (smoothedProgressByKey[runner.userKey] ?: runner.progress).coerceIn(0f, 1f)
+                            val px = runnerScreenX(worldP, camX)
+                            val py = runnerScreenY(slot.yFraction)
+                            val spriteH = (baseSpriteHeightDp.toPx() * 1.08f).coerceIn(22.dp.toPx(), baseSpriteHeightDp.toPx() * 1.18f)
+                            val spriteTopY = (py - spriteH * 0.80f).coerceAtLeast(2f)
+                            val hasPillBelow = slot.isTop10 || runner.isBoosted || runner.isShielded || runner.isStunned || runner.isCrowdBoosted
+                            val clearancePx = if (hasPillBelow) 35.dp.toPx() else 18.dp.toPx()
+                            val risePx = ((2.2f - runner.effectPopupRemainingSeconds.coerceIn(0f, 2.2f)) * 5.dp.toPx()).coerceAtLeast(0f)
+                            val popupY = (spriteTopY - clearancePx - risePx)
+                                .coerceIn(2f, (trackHeightPx - 18.dp.toPx()).coerceAtLeast(2f))
+                            val popupX = if (px < -16f || px > totalWidthPx + 80f) {
+                                (-400.dp.toPx())
+                            } else {
+                                (px - 52.dp.toPx()).coerceIn(2f, (totalWidthPx - 110.dp.toPx()).coerceAtLeast(2f))
+                            }
+                            IntOffset(x = popupX.roundToInt(), y = popupY.roundToInt())
+                        }
+                    ) {
+                        Text(
+                            text = popupText,
+                            fontSize = 7.8.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFFFFFDE7),
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.5.dp)
                         )
                     }
                 }

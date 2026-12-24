@@ -292,4 +292,82 @@ class DenzLiveStudioFeatureTest {
             kotlinx.coroutines.cancelChildren(testScope.coroutineContext)
         }
     }
+
+    @Test
+    fun `race track obstacles spawn mystery boxes and traps and resolve shield vs slip accurately`() = runBlocking {
+        val testScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default
+        )
+        val controller = com.example.game.RaceGameController(testScope)
+        try {
+            controller.onJoin("adi", uniqueId = "u_adi")
+            controller.startRace()
+
+            val deadline = System.currentTimeMillis() + 8000L
+            while (controller.state.value.status != com.example.game.RaceStatus.RUNNING &&
+                System.currentTimeMillis() < deadline
+            ) {
+                kotlinx.coroutines.delay(50L)
+            }
+            assertEquals(com.example.game.RaceStatus.RUNNING, controller.state.value.status)
+
+            val generated = controller.state.value.trackObstacles
+            assertTrue(generated.any { it.kind == com.example.game.TrackObstacleKind.MYSTERY_BOX })
+            assertTrue(
+                generated.any {
+                    it.kind == com.example.game.TrackObstacleKind.BANANA_PEEL ||
+                        it.kind == com.example.game.TrackObstacleKind.MUD_PUDDLE
+                }
+            )
+
+            // Test deterministic collision with Banana Peel (unshielded vs shielded) on lane 1 (adi)
+            val adiLane = controller.state.value.participants.first { it.userKey == "u_adi" }.laneIndex %
+                com.example.game.RACE_VISIBLE_LANES
+            val adiCurMeters = controller.state.value.participants.first { it.userKey == "u_adi" }.progress *
+                com.example.game.RACE_TRACK_METERS
+            val trapDistance = (adiCurMeters + 10f).coerceAtLeast(30f)
+
+            controller.setTrackObstaclesForTest(
+                listOf(
+                    com.example.game.TrackObstacle(
+                        id = "banana_1",
+                        kind = com.example.game.TrackObstacleKind.BANANA_PEEL,
+                        distanceMeters = trapDistance,
+                        laneIndex = adiLane
+                    )
+                )
+            )
+            // Tap adi across the banana peel
+            controller.onLike("adi", 40, uniqueId = "u_adi")
+            val adiAfterTrap = controller.state.value.participants.first { it.userKey == "u_adi" }
+            assertTrue(adiAfterTrap.isStunned)
+            assertTrue(adiAfterTrap.hasEffectPopup)
+            assertEquals("🍌 TERPELESET!", adiAfterTrap.effectPopupText)
+            assertTrue(controller.state.value.trackObstacles.first { it.id == "banana_1" }.isConsumed)
+
+            // Now test shielded Host (lane 0) passing over a Mud Puddle without getting stunned
+            val hostRunner = controller.state.value.participants.first { it.isHost }
+            val hostLane = hostRunner.laneIndex % com.example.game.RACE_VISIBLE_LANES
+            val hostMeters = hostRunner.progress * com.example.game.RACE_TRACK_METERS
+            controller.onGift(hostRunner.username, "", "Rosa", uniqueId = hostRunner.uniqueId, coinValue = 40)
+            controller.setTrackObstaclesForTest(
+                listOf(
+                    com.example.game.TrackObstacle(
+                        id = "mud_1",
+                        kind = com.example.game.TrackObstacleKind.MUD_PUDDLE,
+                        distanceMeters = hostMeters + 8f,
+                        laneIndex = hostLane
+                    )
+                )
+            )
+            controller.onLike(hostRunner.username, 30, uniqueId = hostRunner.uniqueId)
+            val hostAfterMud = controller.state.value.participants.first { it.isHost }
+            assertFalse(hostAfterMud.isStunned)
+            assertTrue(hostAfterMud.isShielded)
+            assertEquals("🛡️ KEBAL!", hostAfterMud.effectPopupText)
+        } finally {
+            controller.clear()
+            kotlinx.coroutines.cancelChildren(testScope.coroutineContext)
+        }
+    }
 }

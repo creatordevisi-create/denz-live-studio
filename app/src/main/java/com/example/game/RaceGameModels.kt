@@ -17,6 +17,33 @@ enum class RaceRegistrationMode {
     STRICT_FOLLOW_GIFT
 }
 
+enum class TrackObstacleKind {
+    MYSTERY_BOX,
+    BANANA_PEEL,
+    MUD_PUDDLE
+}
+
+enum class MysteryBoxEffectKind {
+    TURBO_BOOST,
+    SHIELD,
+    SLIP
+}
+
+enum class RunnerEffectPopupKind {
+    NONE,
+    TURBO,
+    SHIELD,
+    SLIP
+}
+
+data class TrackObstacle(
+    val id: String = UUID.randomUUID().toString(),
+    val kind: TrackObstacleKind,
+    val distanceMeters: Float,
+    val laneIndex: Int,
+    val isConsumed: Boolean = false
+)
+
 data class RaceGameSettings(
     val registrationMode: RaceRegistrationMode = RaceRegistrationMode.AUTO_JOIN,
     val entryGiftName: String = "Love Oren",
@@ -48,6 +75,8 @@ sealed class RaceSoundEvent {
     data object BoostPowerUp : RaceSoundEvent()
     data object RocketLaunch : RaceSoundEvent()
     data object RocketExplosion : RaceSoundEvent()
+    data object MysteryBoxPickup : RaceSoundEvent()
+    data object ObstacleSlip : RaceSoundEvent()
     data object RaceFinished : RaceSoundEvent()
 }
 
@@ -62,6 +91,8 @@ sealed class RaceCommentaryEvent {
     data class TribuneReEntry(val runnerName: String, val viaGift: String? = null) : RaceCommentaryEvent()
     data object HostLeading : RaceCommentaryEvent()
     data class HostOvertaken(val runnerName: String) : RaceCommentaryEvent()
+    data class MysteryBoxEffect(val runnerName: String, val effectKind: MysteryBoxEffectKind) : RaceCommentaryEvent()
+    data class ObstacleSlip(val runnerName: String, val obstacleKind: TrackObstacleKind) : RaceCommentaryEvent()
 }
 
 data class TrailingDotSample(
@@ -102,12 +133,16 @@ data class RaceParticipant(
     val tribuneTapCount: Int = 0,
     val isHost: Boolean = false,
     val finishOrder: Int? = null,
-    val finishTimeMs: Long? = null
+    val finishTimeMs: Long? = null,
+    val effectPopupText: String? = null,
+    val effectPopupKind: RunnerEffectPopupKind = RunnerEffectPopupKind.NONE,
+    val effectPopupRemainingSeconds: Float = 0f
 ) {
     val isBoosted: Boolean get() = boostRemainingSeconds > 0.05f
     val isCrowdBoosted: Boolean get() = crowdBoostRemainingSeconds > 0.05f
     val isShielded: Boolean get() = shieldRemainingSeconds > 0.05f
     val isStunned: Boolean get() = stunRemainingSeconds > 0.05f
+    val hasEffectPopup: Boolean get() = !effectPopupText.isNullOrBlank() && effectPopupRemainingSeconds > 0.05f
     val isFinished: Boolean get() = finishOrder != null || progress >= 1f
     val isJogging: Boolean get() = !isStunned && !isFinished && jogCooldownSeconds > 0.05f
     val isMoving: Boolean get() = !isStunned && !isFinished && (currentSpeed > 0.0003f || isBoosted || isCrowdBoosted || isJogging)
@@ -169,12 +204,14 @@ data class RaceGameUiState(
     val results: List<RaceParticipant> = emptyList(),
     val activeRockets: List<ActiveRocketProjectile> = emptyList(),
     val activeExplosions: List<ActiveExplosionEffect> = emptyList(),
+    val trackObstacles: List<TrackObstacle> = emptyList(),
     val rocketCameraHoldSeconds: Float = 0f,
     val screenShakeTrigger: Long = 0L,
     val rocketBoomBanner: String? = null,
     val noticeMessage: String? = null
 )
 
+const val RACE_VISIBLE_LANES: Int = 6
 const val RACE_TOP_RENDER_LIMIT: Int = 10
 const val RACE_TOP_ADVANCE_LIMIT: Int = 10
 const val TRIBUNE_REENTRY_TAP_TARGET: Int = 300

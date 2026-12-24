@@ -1,7 +1,9 @@
 package com.example.audio
 
 import android.content.Context
+import com.example.game.MysteryBoxEffectKind
 import com.example.game.RaceCommentaryEvent
+import com.example.game.TrackObstacleKind
 import java.util.Locale
 
 class IndonesianTtsManager(
@@ -143,6 +145,45 @@ class IndonesianTtsManager(
             "Mantap! %s berhasil menyalip Host dan mengambil alih posisi!",
             "Luar biasa! %s sukses menumbangkan Host dari urutan terdepan!",
             "Wih gokil! Host kita tersalip oleh %s, balapan makin memanas!"
+        )
+    )
+
+    private val mysteryTurboDeck = NoRepeatDeck(
+        listOf(
+            "Kejutan Mystery Box! %s dapat Turbo Boost dan langsung melesat kencang!",
+            "Hoki banget! %s buka kotak misteri dan dapat kecepatan turbo!",
+            "Wih gokil! %s nemu Turbo Boost dari Mystery Box, siap menyalip lawan!"
+        )
+    )
+
+    private val mysteryShieldDeck = NoRepeatDeck(
+        listOf(
+            "Mantap! %s dapat Perisai Kebal dari Mystery Box, aman dari roket dan jebakan!",
+            "Beruntung sekali! %s dilindungi Perisai Kebal selama lima detik!",
+            "Keren! Kotak misteri memberi %s perisai pelindung anti rintangan!"
+        )
+    )
+
+    private val mysterySlipDeck = NoRepeatDeck(
+        listOf(
+            "Zonk! %s dapat jebakan dari Mystery Box dan langsung terpeleset!",
+            "Aduh apes! Kotak misteri malah bikin %s terpeleset di lintasan!"
+        )
+    )
+
+    private val bananaSlipDeck = NoRepeatDeck(
+        listOf(
+            "Aduh! %s menginjak kulit pisang di lintasan dan langsung terpeleset!",
+            "Waduh kasihan! %s kepeleset kulit pisang, kesempatan buat lawan menyalip!",
+            "Ups! %s terjatuh gara-gara jebakan kulit pisang di lintasan!"
+        )
+    )
+
+    private val mudSlipDeck = NoRepeatDeck(
+        listOf(
+            "Awas lumpur! %s terperosok ke genangan lumpur dan melambat!",
+            "Waduh! %s menginjak genangan lumpur di lintasan, larinya jadi tertahan!",
+            "Hati-hati! %s kena jebakan lumpur dan langsung pusing!"
         )
     )
 
@@ -306,6 +347,26 @@ class IndonesianTtsManager(
                     isCritical = false
                     priority = PRIORITY_HIGH
                     sentence = String.format(ID_LOCALE, hostOvertakenDeck.next(), sanitizeDisplayName(event.runnerName))
+                }
+                is RaceCommentaryEvent.MysteryBoxEffect -> {
+                    isCritical = false
+                    priority = PRIORITY_MEDIUM
+                    val deck = when (event.effectKind) {
+                        MysteryBoxEffectKind.TURBO_BOOST -> mysteryTurboDeck
+                        MysteryBoxEffectKind.SHIELD -> mysteryShieldDeck
+                        MysteryBoxEffectKind.SLIP -> mysterySlipDeck
+                    }
+                    sentence = String.format(ID_LOCALE, deck.next(), sanitizeDisplayName(event.runnerName))
+                }
+                is RaceCommentaryEvent.ObstacleSlip -> {
+                    isCritical = false
+                    priority = PRIORITY_MEDIUM
+                    val deck = when (event.obstacleKind) {
+                        TrackObstacleKind.BANANA_PEEL -> bananaSlipDeck
+                        TrackObstacleKind.MUD_PUDDLE -> mudSlipDeck
+                        TrackObstacleKind.MYSTERY_BOX -> mysterySlipDeck
+                    }
+                    sentence = String.format(ID_LOCALE, deck.next(), sanitizeDisplayName(event.runnerName))
                 }
             }
 

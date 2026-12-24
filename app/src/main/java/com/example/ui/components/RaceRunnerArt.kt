@@ -1770,3 +1770,193 @@ internal fun DrawScope.drawSparkleFourPoint(
     drawPath(path, color.copy(alpha = alpha))
 }
 
+internal fun DrawScope.drawTrackMysteryBox(
+    cx: Float,
+    cy: Float,
+    boxSize: Float,
+    animClockSec: Float,
+    scratch: RunnerScratchPaths
+) {
+    val outline = runnerOutlineColor
+    val bobY = sin(animClockSec * 4.8f + cx * 0.01f) * (boxSize * 0.10f)
+    val pulse = 0.86f + 0.14f * sin(animClockSec * 6.2f)
+    val half = boxSize * 0.50f
+    val boxCy = cy - boxSize * 0.18f + bobY
+
+    // Bayangan di lintasan tepat di bawah kotak melayang
+    drawOval(
+        color = Color.Black.copy(alpha = 0.26f),
+        topLeft = Offset(cx - half * 0.86f, cy + boxSize * 0.28f),
+        size = Size(boxSize * 0.86f, boxSize * 0.24f)
+    )
+
+    // Halo cahaya kuning-ungu berkedip di sekitar Mystery Box
+    drawCircle(
+        color = Color(0xFFFFD54F).copy(alpha = 0.28f * pulse),
+        radius = boxSize * 0.72f,
+        center = Offset(cx, boxCy)
+    )
+
+    val left = cx - half
+    val top = boxCy - half
+    val corner = CornerRadius(boxSize * 0.18f, boxSize * 0.18f)
+
+    // Badan kotak gradien emas-oranye cerah + garis tepi tebal
+    drawRoundRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(Color(0xFFFFF176), Color(0xFFFFB300), Color(0xFFE65100)),
+            startY = top,
+            endY = top + boxSize
+        ),
+        topLeft = Offset(left, top),
+        size = Size(boxSize, boxSize),
+        cornerRadius = corner
+    )
+    // Panel dalam ungu tua kontras supaya tanda "?" sangat menonjol
+    val inset = boxSize * 0.14f
+    drawRoundRect(
+        color = Color(0xFF4A148C),
+        topLeft = Offset(left + inset, top + inset),
+        size = Size(boxSize - inset * 2f, boxSize - inset * 2f),
+        cornerRadius = CornerRadius(boxSize * 0.12f, boxSize * 0.12f)
+    )
+    drawRoundRect(
+        color = outline,
+        topLeft = Offset(left, top),
+        size = Size(boxSize, boxSize),
+        cornerRadius = corner,
+        style = scratch.outlineStrokeThin
+    )
+
+    // Paku sudut emas kecil
+    val rivetR = (boxSize * 0.055f).coerceAtLeast(1.2f)
+    val rOff = boxSize * 0.14f
+    drawCircle(Color(0xFFFFF59D), radius = rivetR, center = Offset(left + rOff, top + rOff))
+    drawCircle(Color(0xFFFFF59D), radius = rivetR, center = Offset(left + boxSize - rOff, top + rOff))
+    drawCircle(Color(0xFFFFF59D), radius = rivetR, center = Offset(left + rOff, top + boxSize - rOff))
+    drawCircle(Color(0xFFFFF59D), radius = rivetR, center = Offset(left + boxSize - rOff, top + boxSize - rOff))
+
+    // Ikon tanda tanya (?) vektor tajam di tengah kotak
+    val qStroke = (boxSize * 0.135f).coerceAtLeast(2.2f)
+    val qW = boxSize * 0.34f
+    val qH = boxSize * 0.28f
+    val qTop = boxCy - boxSize * 0.24f
+    drawArc(
+        color = Color(0xFFFFF176),
+        startAngle = 190f,
+        sweepAngle = 225f,
+        useCenter = false,
+        topLeft = Offset(cx - qW * 0.5f, qTop),
+        size = Size(qW, qH),
+        style = Stroke(width = qStroke, cap = StrokeCap.Round)
+    )
+    drawLine(
+        color = Color(0xFFFFF176),
+        start = Offset(cx, qTop + qH * 0.85f),
+        end = Offset(cx, boxCy + boxSize * 0.10f),
+        strokeWidth = qStroke,
+        cap = StrokeCap.Round
+    )
+    drawCircle(
+        color = Color(0xFFFFF176),
+        radius = qStroke * 0.58f,
+        center = Offset(cx, boxCy + boxSize * 0.26f)
+    )
+}
+
+internal fun DrawScope.drawTrackBananaPeel(
+    cx: Float,
+    cy: Float,
+    sizePx: Float,
+    scratch: RunnerScratchPaths
+) {
+    val outline = runnerOutlineColor
+    val halfW = sizePx * 0.55f
+    val halfH = sizePx * 0.34f
+
+    // Bayangan tipis di lintasan
+    drawOval(
+        color = Color.Black.copy(alpha = 0.24f),
+        topLeft = Offset(cx - halfW * 0.92f, cy + halfH * 0.18f),
+        size = Size(halfW * 1.84f, halfH * 0.95f)
+    )
+
+    // Kelopak kulit pisang menyebar (3 sisi) kuning cerah ber-outline hitam
+    val peelPath = scratch.primaryPath.apply {
+        reset()
+        // Kelopak kiri melengkung
+        moveTo(cx - halfW * 0.12f, cy - halfH * 0.42f)
+        quadraticTo(cx - halfW * 0.92f, cy - halfH * 0.18f, cx - halfW * 0.95f, cy + halfH * 0.48f)
+        quadraticTo(cx - halfW * 0.42f, cy + halfH * 0.22f, cx - halfW * 0.08f, cy + halfH * 0.16f)
+        // Kelopak tengah menjuntai ke depan
+        quadraticTo(cx + halfW * 0.04f, cy + halfH * 0.72f, cx + halfW * 0.22f, cy + halfH * 0.78f)
+        quadraticTo(cx + halfW * 0.24f, cy + halfH * 0.34f, cx + halfW * 0.18f, cy + halfH * 0.14f)
+        // Kelopak kanan melengkung
+        quadraticTo(cx + halfW * 0.58f, cy + halfH * 0.26f, cx + halfW * 0.96f, cy + halfH * 0.46f)
+        quadraticTo(cx + halfW * 0.88f, cy - halfH * 0.22f, cx + halfW * 0.14f, cy - halfH * 0.42f)
+        close()
+    }
+    drawPath(peelPath, Color(0xFFFFEA00))
+    drawPath(peelPath, outline, style = scratch.outlineStrokeThin)
+
+    // Garis aksen kuning lebih gelap + tangkai cokelat kecil di puncak
+    drawLine(
+        color = Color(0xFFFBC02D),
+        start = Offset(cx - halfW * 0.58f, cy + halfH * 0.24f),
+        end = Offset(cx, cy - halfH * 0.22f),
+        strokeWidth = (sizePx * 0.08f).coerceAtLeast(1.3f),
+        cap = StrokeCap.Round
+    )
+    drawCircle(
+        color = Color(0xFF5D4037),
+        radius = (sizePx * 0.11f).coerceAtLeast(2.0f),
+        center = Offset(cx, cy - halfH * 0.44f)
+    )
+}
+
+internal fun DrawScope.drawTrackMudPuddle(
+    cx: Float,
+    cy: Float,
+    sizePx: Float,
+    animClockSec: Float,
+    scratch: RunnerScratchPaths
+) {
+    val rx = sizePx * 0.62f
+    val ry = sizePx * 0.26f
+
+    // Genangan lumpur gelap dengan tepi lembut
+    drawOval(
+        color = Color(0xFF3E2723).copy(alpha = 0.88f),
+        topLeft = Offset(cx - rx, cy - ry),
+        size = Size(rx * 2f, ry * 2f)
+    )
+    drawOval(
+        color = Color(0xFF5D4037).copy(alpha = 0.92f),
+        topLeft = Offset(cx - rx * 0.82f, cy - ry * 0.72f),
+        size = Size(rx * 1.64f, ry * 1.44f)
+    )
+    // Percikan lumpur kecil di pinggir genangan
+    drawCircle(Color(0xFF4E342E), radius = sizePx * 0.09f, center = Offset(cx - rx * 1.04f, cy + ry * 0.25f))
+    drawCircle(Color(0xFF4E342E), radius = sizePx * 0.075f, center = Offset(cx + rx * 1.02f, cy - ry * 0.22f))
+    drawCircle(Color(0xFF6D4C41), radius = sizePx * 0.065f, center = Offset(cx + rx * 0.78f, cy + ry * 0.86f))
+
+    // Kilau basah & gelembung lumpur kecil
+    drawArc(
+        color = Color(0xFFA1887F).copy(alpha = 0.55f),
+        startAngle = 200f,
+        sweepAngle = 110f,
+        useCenter = false,
+        topLeft = Offset(cx - rx * 0.58f, cy - ry * 0.55f),
+        size = Size(rx * 0.95f, ry * 0.85f),
+        style = Stroke(width = (sizePx * 0.07f).coerceAtLeast(1.4f), cap = StrokeCap.Round)
+    )
+    val bubblePulse = ((animClockSec * 1.8f + cx * 0.03f) % 1f)
+    val bubbleR = (sizePx * (0.045f + bubblePulse * 0.055f)).coerceAtLeast(1.2f)
+    drawCircle(
+        color = Color(0xFF8D6E63).copy(alpha = (1f - bubblePulse) * 0.85f),
+        radius = bubbleR,
+        center = Offset(cx + rx * 0.24f, cy - ry * 0.10f)
+    )
+}
+
+

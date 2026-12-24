@@ -57,6 +57,8 @@ class RaceGameController(
     private val tribuneProgress: MutableMap<String, Int> = mutableMapOf()
     private val crowdSupportCooldownMs: MutableMap<String, Long> = mutableMapOf()
     private var lastCrowdSupportSoundMs: Long = 0L
+    private var lastObstacleCommentaryMs: Long = 0L
+    private var lastObstacleNoticeMs: Long = 0L
 
     init {
         if (_state.value.settings.includeHostRunner) {
@@ -298,19 +300,25 @@ class RaceGameController(
                 jogCooldownSeconds = 0f,
                 runPhase = randomPhaseOffset(),
                 finishOrder = null,
-                finishTimeMs = null
+                finishTimeMs = null,
+                effectPopupText = null,
+                effectPopupKind = RunnerEffectPopupKind.NONE,
+                effectPopupRemainingSeconds = 0f
             )
         }
 
         val totalSeconds = current.settings.raceDurationMinutes * 60
         nextFinishOrder = 1
         crowdSupportCooldownMs.clear()
+        lastObstacleCommentaryMs = 0L
+        lastObstacleNoticeMs = 0L
         lastLeaderKey = preparedRunners.firstOrNull()?.userKey
         lastLeaderIsHost = preparedRunners.firstOrNull()?.isHost == true
         hasPlayedFinalStretchCheer = false
         hasAnnouncedFinalStretchCommentary = false
         lastCommentaryEventMs = 0L
         lastLeaderboardUpdateMs = System.currentTimeMillis()
+        val generatedObstacles = generateTrackObstacles(preparedRunners)
         val snapshot = computeRenderSnapshot(preparedRunners, RaceStatus.COUNTDOWN)
         val leaderboard = buildLeaderboardSnapshot(preparedRunners, RaceStatus.COUNTDOWN)
 
@@ -328,6 +336,7 @@ class RaceGameController(
                 results = emptyList(),
                 activeRockets = emptyList(),
                 activeExplosions = emptyList(),
+                trackObstacles = generatedObstacles,
                 rocketCameraHoldSeconds = 0f,
                 rocketBoomBanner = null,
                 remainingSeconds = totalSeconds
@@ -407,6 +416,7 @@ class RaceGameController(
                 results = emptyList(),
                 activeRockets = emptyList(),
                 activeExplosions = emptyList(),
+                trackObstacles = emptyList(),
                 rocketCameraHoldSeconds = 0f,
                 rocketBoomBanner = null,
                 remainingSeconds = current.settings.raceDurationMinutes * 60
@@ -415,6 +425,8 @@ class RaceGameController(
         usedFreeTicketIds.clear()
         tribuneProgress.clear()
         crowdSupportCooldownMs.clear()
+        lastObstacleCommentaryMs = 0L
+        lastObstacleNoticeMs = 0L
         lastLeaderKey = null
         lastLeaderIsHost = false
         boomBannerJob?.cancel()
@@ -468,7 +480,10 @@ class RaceGameController(
                 runPhase = randomPhaseOffset(),
                 tribuneTapCount = 0,
                 finishOrder = null,
-                finishTimeMs = null
+                finishTimeMs = null,
+                effectPopupText = null,
+                effectPopupKind = RunnerEffectPopupKind.NONE,
+                effectPopupRemainingSeconds = 0f
             )
         }
         crowdSupportCooldownMs.clear()
@@ -490,6 +505,7 @@ class RaceGameController(
                 results = emptyList(),
                 activeRockets = emptyList(),
                 activeExplosions = emptyList(),
+                trackObstacles = emptyList(),
                 rocketCameraHoldSeconds = 0f,
                 rocketBoomBanner = null,
                 remainingSeconds = state.settings.raceDurationMinutes * 60
@@ -837,12 +853,16 @@ class RaceGameController(
         val speedImpulse = safeCount * TAP_VELOCITY_IMPULSE
 
         var shouldFinish = false
+        var obstacleSounds = emptyList<RaceSoundEvent>()
+        var obstacleCommentaries = emptyList<RaceCommentaryEvent>()
+        var obstacleNotice: String? = null
         _state.update { state ->
             val idx = state.participants.indexOfFirst {
                 !it.isFinished && matchesRunnerIdentity(it, key, cleanName, uniqueId)
             }
             if (idx < 0) return@update state
             val runner = state.participants[idx]
+            val prevMetersMap = mapOf(runner.userKey to runner.progress * RACE_TRACK_METERS)
             val updatedRunner = if (runner.isStunned) {
                 runner.copy(totalLikes = runner.totalLikes + safeCount)
             } else {
@@ -876,14 +896,31 @@ class RaceGameController(
             }
             val updated = state.participants.toMutableList()
             updated[idx] = updatedRunner
-            val snapshot = computeRenderSnapshot(updated, state.status)
-            state.copy(
+            val collision = resolveTrackObstacleCollisions(
                 participants = updated,
+                prevMetersByKey = prevMetersMap,
+                obstacles = state.trackObstacles,
+                targetOnlyKey = runner.userKey
+            )
+            obstacleSounds = collision.sounds
+            obstacleCommentaries = collision.commentaries
+            obstacleNotice = collision.notice
+            val snapshot = computeRenderSnapshot(collision.participants, state.status)
+            state.copy(
+                participants = collision.participants,
+                trackObstacles = collision.obstacles,
                 top10Participants = snapshot.top10,
                 trailingDotSamples = snapshot.trailingDots,
                 trailingRunnerCount = snapshot.trailingCount
             )
         }
+
+        dispatchObstacleFeedback(
+            sounds = obstacleSounds,
+            commentaries = obstacleCommentaries,
+            notice = obstacleNotice,
+            nowMs = nowMs
+        )
 
         if (shouldFinish) {
             finishRace()
@@ -1496,6 +1533,11 @@ class RaceGameController(
                 val hostBossPace = (maxOf(HOST_MIN_SPEED_PER_SEC, avgActiveViewerSpeed * 1.03f) * hostWave)
                     .coerceAtMost(MAX_TAP_SPEED * 0.85f)
 
+                val prevMetersByKey = HashMap<String, Float>(current.participants.size * 2)
+                for (r in current.participants) {
+                    prevMetersByKey[r.userKey] = r.progress * RACE_TRACK_METERS
+                }
+
                 val nextParticipants = current.participants.map { runner ->
                     val hitByRocket = impactedTargets.contains(runner.userKey) && !runner.isFinished
                     val hadBoost = runner.boostRemainingSeconds > 0.05f
@@ -1503,9 +1545,10 @@ class RaceGameController(
                     val hadShield = runner.shieldRemainingSeconds > 0.05f
                     val hadStun = runner.stunRemainingSeconds > 0.05f
                     val hadJog = runner.jogCooldownSeconds > 0.05f
+                    val hadPopup = runner.effectPopupRemainingSeconds > 0.05f
 
                     if (runner.isFinished) {
-                        if (hadBoost || hadCrowdBoost || hadShield || hadStun || hadJog || runner.currentSpeed > 0f || runner.tapIntensity > 0f) {
+                        if (hadBoost || hadCrowdBoost || hadShield || hadStun || hadJog || hadPopup || runner.currentSpeed > 0f || runner.tapIntensity > 0f) {
                             anyParticipantChanged = true
                             runner.copy(
                                 boostRemainingSeconds = 0f,
@@ -1515,7 +1558,10 @@ class RaceGameController(
                                 stunRemainingSeconds = 0f,
                                 currentSpeed = 0f,
                                 tapIntensity = 0f,
-                                jogCooldownSeconds = 0f
+                                jogCooldownSeconds = 0f,
+                                effectPopupText = null,
+                                effectPopupKind = RunnerEffectPopupKind.NONE,
+                                effectPopupRemainingSeconds = 0f
                             )
                         } else {
                             runner
@@ -1528,6 +1574,9 @@ class RaceGameController(
                         val shieldLeft = (runner.shieldRemainingSeconds - dtSec).coerceAtLeast(0f)
                         var stunLeft = (runner.stunRemainingSeconds - dtSec).coerceAtLeast(0f)
                         var jogLeft = (runner.jogCooldownSeconds - dtSec).coerceAtLeast(0f)
+                        val popupLeft = (runner.effectPopupRemainingSeconds - dtSec).coerceAtLeast(0f)
+                        val popupText = if (popupLeft > 0.05f) runner.effectPopupText else null
+                        val popupKind = if (popupLeft > 0.05f) runner.effectPopupKind else RunnerEffectPopupKind.NONE
                         var knockedProgress = runner.progress
 
                         if (hitByRocket) {
@@ -1562,7 +1611,10 @@ class RaceGameController(
                                 currentSpeed = 0f,
                                 tapIntensity = 0f,
                                 jogCooldownSeconds = 0f,
-                                runPhase = runner.runPhase + dtSec * 8f
+                                runPhase = runner.runPhase + dtSec * 8f,
+                                effectPopupText = popupText,
+                                effectPopupKind = popupKind,
+                                effectPopupRemainingSeconds = popupLeft
                             )
                         } else {
                             // Momentum tap-tap: melambat halus selama 3–4 detik agar penonton bisa membuka menu Gift tanpa langsung berhenti;
@@ -1625,7 +1677,10 @@ class RaceGameController(
                                     jogCooldownSeconds = 0f,
                                     runPhase = nextPhase,
                                     finishOrder = nextFinishOrder++,
-                                    finishTimeMs = nowElapsed
+                                    finishTimeMs = nowElapsed,
+                                    effectPopupText = null,
+                                    effectPopupKind = RunnerEffectPopupKind.NONE,
+                                    effectPopupRemainingSeconds = 0f
                                 )
                             } else {
                                 runner.copy(
@@ -1639,7 +1694,10 @@ class RaceGameController(
                                     currentSpeed = if (runner.isHost) effectiveSpeed else maxOf(decayedTapSpeed, BASE_RUN_SPEED_PER_SEC),
                                     tapIntensity = maxOf(nextIntensity, activeStrideIntensity),
                                     jogCooldownSeconds = maxOf(jogLeft, 0.35f),
-                                    runPhase = nextPhase
+                                    runPhase = nextPhase,
+                                    effectPopupText = popupText,
+                                    effectPopupKind = popupKind,
+                                    effectPopupRemainingSeconds = popupLeft
                                 )
                             }
                         }
@@ -1693,9 +1751,27 @@ class RaceGameController(
                     )
                 }
 
+                val collisionOutcome = if (anyParticipantChanged && current.trackObstacles.any { !it.isConsumed }) {
+                    resolveTrackObstacleCollisions(
+                        participants = nextParticipants,
+                        prevMetersByKey = prevMetersByKey,
+                        obstacles = current.trackObstacles
+                    )
+                } else {
+                    ObstacleCollisionOutcome(
+                        participants = nextParticipants,
+                        obstacles = current.trackObstacles,
+                        sounds = emptyList(),
+                        commentaries = emptyList(),
+                        notice = null
+                    )
+                }
+                val finalParticipants = collisionOutcome.participants
+                val nextObstacles = collisionOutcome.obstacles
+
                 if (anyParticipantChanged || rocketsChanged || explosionsChanged || cameraHoldChanged || timeChanged || shouldRefreshLeaderboard) {
                     val snapshot = if (anyParticipantChanged) {
-                        computeRenderSnapshot(nextParticipants, current.status)
+                        computeRenderSnapshot(finalParticipants, current.status)
                     } else {
                         null
                     }
@@ -1740,24 +1816,37 @@ class RaceGameController(
                     }
                     val nextLeaderboard = if (shouldRefreshLeaderboard) {
                         lastLeaderboardUpdateMs = nowMs
-                        buildLeaderboardSnapshot(nextParticipants, current.status)
+                        buildLeaderboardSnapshot(finalParticipants, current.status)
                     } else {
                         null
                     }
                     _state.update { state ->
+                        val mergedParticipants = if (anyParticipantChanged) {
+                            // Pertahankan peningkatan progres tap-tap terbaru jika terjadi bersamaan
+                            finalParticipants
+                        } else {
+                            state.participants
+                        }
                         state.copy(
-                            participants = if (anyParticipantChanged) nextParticipants else state.participants,
+                            participants = mergedParticipants,
                             top10Participants = snapshot?.top10 ?: state.top10Participants,
                             trailingDotSamples = snapshot?.trailingDots ?: state.trailingDotSamples,
                             trailingRunnerCount = snapshot?.trailingCount ?: state.trailingRunnerCount,
                             leaderboardSnapshot = nextLeaderboard ?: state.leaderboardSnapshot,
                             activeRockets = nextRockets,
                             activeExplosions = nextExplosions,
+                            trackObstacles = nextObstacles,
                             rocketCameraHoldSeconds = nextCameraHold,
                             screenShakeTrigger = if (newExplosions.isNotEmpty()) nowMs else state.screenShakeTrigger,
                             remainingSeconds = remaining
                         )
                     }
+                    dispatchObstacleFeedback(
+                        sounds = collisionOutcome.sounds,
+                        commentaries = collisionOutcome.commentaries,
+                        notice = collisionOutcome.notice,
+                        nowMs = nowMs
+                    )
                 }
 
                 if (someoneFinished || remaining <= 0) {
@@ -1845,6 +1934,7 @@ class RaceGameController(
                 everJoinedUsers = updatedEverJoined,
                 activeRockets = emptyList(),
                 activeExplosions = emptyList(),
+                trackObstacles = emptyList(),
                 rocketBoomBanner = null,
                 remainingSeconds = if (ranked.any { it.finishOrder != null }) {
                     current.remainingSeconds
@@ -2189,6 +2279,254 @@ class RaceGameController(
         boomBannerJob?.cancel()
     }
 
+    private data class ObstacleCollisionOutcome(
+        val participants: List<RaceParticipant>,
+        val obstacles: List<TrackObstacle>,
+        val sounds: List<RaceSoundEvent>,
+        val commentaries: List<RaceCommentaryEvent>,
+        val notice: String?
+    )
+
+    private fun generateTrackObstacles(participants: List<RaceParticipant>): List<TrackObstacle> {
+        val occupiedLanes = participants
+            .map { it.laneIndex.mod(RACE_VISIBLE_LANES) }
+            .distinct()
+            .ifEmpty { listOf(0) }
+        val allLanes = (0 until RACE_VISIBLE_LANES).toList()
+        val result = mutableListOf<TrackObstacle>()
+
+        // 1. Mystery Box (?) tiap ~300m-380m sepanjang lintasan 2000m (mulai ~310m hingga ~1840m)
+        var boxCursor = (300..360).random().toFloat()
+        while (boxCursor <= 1850f) {
+            val primaryLane = occupiedLanes.random()
+            result += TrackObstacle(
+                kind = TrackObstacleKind.MYSTERY_BOX,
+                distanceMeters = boxCursor,
+                laneIndex = primaryLane
+            )
+            // Tambahkan 1 kotak lagi di jalur berbeda agar aksi rebutan Mystery Box makin ramai
+            val secondaryPool = allLanes.filter { it != primaryLane }
+            val secondaryLane = if (secondaryPool.isNotEmpty()) secondaryPool.random() else primaryLane
+            val secondaryOffset = (-16..18).random().toFloat()
+            result += TrackObstacle(
+                kind = TrackObstacleKind.MYSTERY_BOX,
+                distanceMeters = (boxCursor + secondaryOffset).coerceIn(220f, 1880f),
+                laneIndex = secondaryLane
+            )
+            boxCursor += (300..380).random().toFloat()
+        }
+
+        // 2. Jebakan Kulit Pisang & Genangan Lumpur di jalur lintasan (220m..1880m)
+        var trapCursor = (210..270).random().toFloat()
+        var trapToggle = false
+        while (trapCursor <= 1880f) {
+            val preferredPool = if (Random.nextFloat() < 0.70f) occupiedLanes else allLanes
+            val chosenLane = preferredPool.random()
+            val tooCloseToExisting = result.any { existing ->
+                existing.laneIndex == chosenLane &&
+                    kotlin.math.abs(existing.distanceMeters - trapCursor) < 55f
+            }
+            if (!tooCloseToExisting) {
+                trapToggle = !trapToggle
+                result += TrackObstacle(
+                    kind = if (trapToggle) TrackObstacleKind.BANANA_PEEL else TrackObstacleKind.MUD_PUDDLE,
+                    distanceMeters = trapCursor,
+                    laneIndex = chosenLane
+                )
+            }
+            trapCursor += (175..245).random().toFloat()
+        }
+
+        return result.sortedBy { it.distanceMeters }
+    }
+
+    private fun resolveTrackObstacleCollisions(
+        participants: List<RaceParticipant>,
+        prevMetersByKey: Map<String, Float>,
+        obstacles: List<TrackObstacle>,
+        targetOnlyKey: String? = null
+    ): ObstacleCollisionOutcome {
+        if (obstacles.isEmpty() || obstacles.none { !it.isConsumed }) {
+            return ObstacleCollisionOutcome(participants, obstacles, emptyList(), emptyList(), null)
+        }
+        val updatedParticipants = participants.toMutableList()
+        val updatedObstacles = obstacles.toMutableList()
+        val sounds = mutableListOf<RaceSoundEvent>()
+        val commentaries = mutableListOf<RaceCommentaryEvent>()
+        var latestNotice: String? = null
+
+        for (pIdx in updatedParticipants.indices) {
+            var runner = updatedParticipants[pIdx]
+            if (targetOnlyKey != null && runner.userKey != targetOnlyKey) continue
+            if (runner.isFinished || runner.isStunned) continue
+
+            val runnerLane = runner.laneIndex.mod(RACE_VISIBLE_LANES)
+            val prevM = prevMetersByKey[runner.userKey] ?: (runner.progress * RACE_TRACK_METERS)
+            val curM = runner.progress * RACE_TRACK_METERS
+            val minM = minOf(prevM, curM) - OBSTACLE_HIT_HALF_WIDTH_METERS
+            val maxM = maxOf(prevM, curM) + OBSTACLE_HIT_HALF_WIDTH_METERS
+
+            for (oIdx in updatedObstacles.indices) {
+                val obs = updatedObstacles[oIdx]
+                if (obs.isConsumed || obs.laneIndex != runnerLane) continue
+                if (obs.distanceMeters !in minM..maxM) continue
+
+                updatedObstacles[oIdx] = obs.copy(isConsumed = true)
+                when (obs.kind) {
+                    TrackObstacleKind.MYSTERY_BOX -> {
+                        val roll = Random.nextFloat()
+                        val effectKind = when {
+                            roll < 0.40f -> MysteryBoxEffectKind.TURBO_BOOST
+                            roll < 0.72f -> MysteryBoxEffectKind.SHIELD
+                            else -> MysteryBoxEffectKind.SLIP
+                        }
+                        when (effectKind) {
+                            MysteryBoxEffectKind.TURBO_BOOST -> {
+                                runner = runner.copy(
+                                    boostRemainingSeconds = maxOf(runner.boostRemainingSeconds, 2.0f),
+                                    boostMultiplier = maxOf(runner.boostMultiplier, 3.0f),
+                                    boostKind = maxOf(runner.boostKind, 2),
+                                    stunRemainingSeconds = 0f,
+                                    effectPopupText = "⚡ TURBO +2d!",
+                                    effectPopupKind = RunnerEffectPopupKind.TURBO,
+                                    effectPopupRemainingSeconds = 2.0f
+                                )
+                                sounds += RaceSoundEvent.MysteryBoxPickup
+                                commentaries += RaceCommentaryEvent.MysteryBoxEffect(
+                                    runnerName = runner.username,
+                                    effectKind = MysteryBoxEffectKind.TURBO_BOOST
+                                )
+                                latestNotice = "🎁 @${runner.username.removePrefix("@")} buka Mystery Box → ⚡ TURBO BOOST +2d!"
+                            }
+                            MysteryBoxEffectKind.SHIELD -> {
+                                runner = runner.copy(
+                                    shieldRemainingSeconds = maxOf(runner.shieldRemainingSeconds, 5.0f),
+                                    effectPopupText = "🛡️ PERISAI 5d!",
+                                    effectPopupKind = RunnerEffectPopupKind.SHIELD,
+                                    effectPopupRemainingSeconds = 2.2f
+                                )
+                                sounds += RaceSoundEvent.MysteryBoxPickup
+                                commentaries += RaceCommentaryEvent.MysteryBoxEffect(
+                                    runnerName = runner.username,
+                                    effectKind = MysteryBoxEffectKind.SHIELD
+                                )
+                                latestNotice = "🎁 @${runner.username.removePrefix("@")} buka Mystery Box → 🛡️ PERISAI KEBAL 5d!"
+                            }
+                            MysteryBoxEffectKind.SLIP -> {
+                                if (runner.isShielded) {
+                                    runner = runner.copy(
+                                        effectPopupText = "🛡️ KEBAL!",
+                                        effectPopupKind = RunnerEffectPopupKind.SHIELD,
+                                        effectPopupRemainingSeconds = 1.6f
+                                    )
+                                    latestNotice = "🛡️ @${runner.username.removePrefix("@")} kebal efek terpeleset Mystery Box!"
+                                } else {
+                                    runner = runner.copy(
+                                        stunRemainingSeconds = maxOf(runner.stunRemainingSeconds, OBSTACLE_SLIP_DURATION_SEC),
+                                        boostRemainingSeconds = 0f,
+                                        boostMultiplier = 1f,
+                                        boostKind = 0,
+                                        crowdBoostRemainingSeconds = 0f,
+                                        currentSpeed = 0f,
+                                        tapIntensity = 0f,
+                                        jogCooldownSeconds = 0f,
+                                        effectPopupText = "💫 TERPELESET!",
+                                        effectPopupKind = RunnerEffectPopupKind.SLIP,
+                                        effectPopupRemainingSeconds = 1.8f
+                                    )
+                                    sounds += RaceSoundEvent.ObstacleSlip
+                                    commentaries += RaceCommentaryEvent.MysteryBoxEffect(
+                                        runnerName = runner.username,
+                                        effectKind = MysteryBoxEffectKind.SLIP
+                                    )
+                                    latestNotice = "🎁 @${runner.username.removePrefix("@")} kena ZONK Mystery Box → 💫 Terpeleset!"
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    TrackObstacleKind.BANANA_PEEL,
+                    TrackObstacleKind.MUD_PUDDLE -> {
+                        if (runner.isShielded) {
+                            runner = runner.copy(
+                                effectPopupText = "🛡️ KEBAL!",
+                                effectPopupKind = RunnerEffectPopupKind.SHIELD,
+                                effectPopupRemainingSeconds = 1.6f
+                            )
+                            latestNotice = "🛡️ @${runner.username.removePrefix("@")} kebal jebakan berkat Perisai!"
+                        } else {
+                            val popupLabel = if (obs.kind == TrackObstacleKind.BANANA_PEEL) {
+                                "🍌 TERPELESET!"
+                            } else {
+                                "🟤 KENA LUMPUR!"
+                            }
+                            runner = runner.copy(
+                                stunRemainingSeconds = maxOf(runner.stunRemainingSeconds, OBSTACLE_SLIP_DURATION_SEC),
+                                boostRemainingSeconds = 0f,
+                                boostMultiplier = 1f,
+                                boostKind = 0,
+                                crowdBoostRemainingSeconds = 0f,
+                                currentSpeed = 0f,
+                                tapIntensity = 0f,
+                                jogCooldownSeconds = 0f,
+                                effectPopupText = popupLabel,
+                                effectPopupKind = RunnerEffectPopupKind.SLIP,
+                                effectPopupRemainingSeconds = 1.8f
+                            )
+                            sounds += RaceSoundEvent.ObstacleSlip
+                            commentaries += RaceCommentaryEvent.ObstacleSlip(
+                                runnerName = runner.username,
+                                obstacleKind = obs.kind
+                            )
+                            latestNotice = if (obs.kind == TrackObstacleKind.BANANA_PEEL) {
+                                "🍌 @${runner.username.removePrefix("@")} menginjak kulit pisang & terpeleset!"
+                            } else {
+                                "🟤 @${runner.username.removePrefix("@")} kena genangan lumpur & melambat!"
+                            }
+                            break
+                        }
+                    }
+                }
+            }
+            updatedParticipants[pIdx] = runner
+        }
+
+        return ObstacleCollisionOutcome(
+            participants = updatedParticipants,
+            obstacles = updatedObstacles,
+            sounds = sounds,
+            commentaries = commentaries,
+            notice = latestNotice
+        )
+    }
+
+    private fun dispatchObstacleFeedback(
+        sounds: List<RaceSoundEvent>,
+        commentaries: List<RaceCommentaryEvent>,
+        notice: String?,
+        nowMs: Long
+    ) {
+        if (sounds.isNotEmpty()) {
+            sounds.distinct().forEach { _soundEvents.tryEmit(it) }
+        }
+        if (commentaries.isNotEmpty() && nowMs - lastObstacleCommentaryMs >= OBSTACLE_COMMENTARY_COOLDOWN_MS) {
+            val priorityEvent = commentaries.firstOrNull {
+                it is RaceCommentaryEvent.MysteryBoxEffect &&
+                    it.effectKind != MysteryBoxEffectKind.SLIP
+            } ?: commentaries.first()
+            lastObstacleCommentaryMs = nowMs
+            emitCommentary(priorityEvent)
+        }
+        if (!notice.isNullOrBlank() && nowMs - lastObstacleNoticeMs >= OBSTACLE_NOTICE_COOLDOWN_MS) {
+            lastObstacleNoticeMs = nowMs
+            showNotice(notice)
+        }
+    }
+
+    internal fun setTrackObstaclesForTest(obstacles: List<TrackObstacle>) {
+        _state.update { it.copy(trackObstacles = obstacles) }
+    }
+
     private fun emitCommentary(event: RaceCommentaryEvent) {
         lastCommentaryEventMs = System.currentTimeMillis()
         _commentaryEvents.tryEmit(event)
@@ -2228,5 +2566,9 @@ class RaceGameController(
         private const val CROWD_SUPPORT_SPEED_IMPULSE = 0.0022f
         private const val CROWD_SUPPORT_INSTANT_STEP = 0.0014f
         private const val CROWD_SUPPORT_SOUND_THROTTLE_MS = 1200L
+        private const val OBSTACLE_HIT_HALF_WIDTH_METERS = 13f
+        private const val OBSTACLE_SLIP_DURATION_SEC = 1.5f
+        private const val OBSTACLE_COMMENTARY_COOLDOWN_MS = 7_500L
+        private const val OBSTACLE_NOTICE_COOLDOWN_MS = 1_200L
     }
 }
