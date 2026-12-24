@@ -372,18 +372,32 @@ class TikTokWebSocketManager {
             } else {
                 handleEventObject(JSONObject(trimmed))
             }
-        } catch (_: Exception) {
-            // Abaikan payload non-JSON (misal heartbeat/echo plain text)
+        } catch (e: Exception) {
+            // Catat payload non-JSON / gagal parse singkat agar mudah didiagnosa
             _lastEventLabel.value = "raw"
             Log.d(TAG, "WS non-JSON frame: ${trimmed.take(120)}")
+            if (!trimmed.equals("ping", ignoreCase = true) && !trimmed.equals("pong", ignoreCase = true)) {
+                appendLog("Raw/gagal parse: ${trimmed.take(80)}", isError = true)
+            }
         }
     }
 
     private fun handleEventObject(root: JSONObject) {
+        fun cleanRawString(raw: Any?): String {
+            if (raw == null || raw === JSONObject.NULL || raw is JSONObject || raw is JSONArray) return ""
+            val value = raw.toString().trim()
+            if (value.isEmpty() ||
+                value.equals("null", ignoreCase = true) ||
+                value.equals("undefined", ignoreCase = true)
+            ) {
+                return ""
+            }
+            return value
+        }
+
         fun optNonObjectString(obj: JSONObject?, key: String): String {
             if (obj == null || !obj.has(key) || obj.isNull(key)) return ""
-            val raw = obj.opt(key) ?: return ""
-            return if (raw is JSONObject || raw is JSONArray) "" else raw.toString().trim()
+            return cleanRawString(obj.opt(key))
         }
 
         fun optFirstString(objs: List<JSONObject?>, keys: List<String>): String {
@@ -391,6 +405,18 @@ class TikTokWebSocketManager {
                 for (k in keys) {
                     val v = optNonObjectString(obj, k)
                     if (v.isNotEmpty()) return v
+                }
+            }
+            return ""
+        }
+
+        fun optFirstNonPlaceholder(objs: List<JSONObject>, keys: List<String>): String {
+            for (obj in objs) {
+                for (k in keys) {
+                    val v = optNonObjectString(obj, k)
+                    if (v.isNotEmpty() && !v.equals("penonton", ignoreCase = true)) {
+                        return v
+                    }
                 }
             }
             return ""
@@ -423,15 +449,30 @@ class TikTokWebSocketManager {
             }
             else -> root.optJSONObject("payload") ?: root
         }
+        val innerData: JSONObject? = if (payload !== root) {
+            when (val nested = payload.opt("data")) {
+                is JSONObject -> nested
+                is String -> nested.trim().takeIf { it.startsWith("{") }?.let {
+                    runCatching { JSONObject(it) }.getOrNull()
+                }
+                else -> payload.optJSONObject("payload")
+            }
+        } else {
+            null
+        }
+        val searchObjs = listOfNotNull(payload, innerData, root).distinct()
 
         val rawEvent = optFirstString(
-            objs = listOf(root, payload),
-            keys = listOf("event", "type", "eventName", "action", "kind")
+            objs = listOf(root, payload, innerData),
+            keys = listOf("event", "type", "eventName", "event_name", "action", "kind", "msgType")
         ).lowercase()
 
         val giftDetails = payload.optJSONObject("giftDetails")
             ?: payload.optJSONObject("extendedGiftInfo")
             ?: payload.optJSONObject("gift")
+            ?: innerData?.optJSONObject("giftDetails")
+            ?: innerData?.optJSONObject("extendedGiftInfo")
+            ?: innerData?.optJSONObject("gift")
             ?: root.optJSONObject("giftDetails")
             ?: root.optJSONObject("extendedGiftInfo")
             ?: root.optJSONObject("gift")
@@ -439,33 +480,56 @@ class TikTokWebSocketManager {
         val event = rawEvent.ifBlank {
             when {
                 optFirstString(
-                    listOf(payload, root),
-                    listOf("comment", "text", "content", "msg")
+                    searchObjs,
+                    listOf("comment", "text", "message", "content", "msg", "body")
                 ).isNotBlank() -> "chat"
                 giftDetails != null ||
-                    optFirstString(listOf(payload, root), listOf("giftName", "gift_name")).isNotBlank() ||
+                    optFirstString(searchObjs, listOf("giftName", "gift_name")).isNotBlank() ||
                     payload.has("giftId") || root.has("giftId") -> "gift"
                 payload.has("likeCount") || payload.has("like_count") || payload.has("diggCount") -> "like"
                 else -> ""
             }
         }
 
-        val userObj = payload.optJSONObject("user")
-            ?: payload.optJSONObject("author")
-            ?: payload.optJSONObject("sender")
-            ?: payload.optJSONObject("member")
-            ?: root.optJSONObject("user")
-            ?: root.optJSONObject("author")
-            ?: root.optJSONObject("sender")
+        val nestedUserObjs = listOfNotNull(
+            payload.optJSONObject("user"),
+            payload.optJSONObject("author"),
+            payload.optJSONObject("sender"),
+            payload.optJSONObject("member"),
+            payload.optJSONObject("userInfo"),
+            payload.optJSONObject("user_info"),
+            innerData?.optJSONObject("user"),
+            innerData?.optJSONObject("author"),
+            innerData?.optJSONObject("sender"),
+            innerData?.optJSONObject("member"),
+            root.optJSONObject("user"),
+            root.optJSONObject("author"),
+            root.optJSONObject("sender"),
+            root.optJSONObject("member"),
+            root.optJSONObject("userInfo"),
+            root.optJSONObject("user_info")
+        ).distinct()
 
-        val rawUniqueId = optFirstString(
-            objs = listOf(userObj, payload, root),
+        val rawUniqueId = optFirstNonPlaceholder(
+            objs = searchObjs,
             keys = listOf("uniqueId", "unique_id", "username", "handle")
+        ).ifBlank {
+            optFirstNonPlaceholder(
+                objs = nestedUserObjs,
+                keys = listOf("uniqueId", "unique_id", "username", "handle")
+            )
+        }
+
+        // Prioritas nama asli: nickname -> uniqueId -> username -> user.nickname -> user.uniqueId -> "Penonton"
+        val rawUser = optFirstNonPlaceholder(
+            objs = searchObjs,
+            keys = listOf("nickname", "displayName", "display_name")
         )
-        val rawUser = optFirstString(
-            objs = listOf(userObj, payload, root),
-            keys = listOf("nickname", "displayName", "username", "user", "uniqueId", "unique_id")
-        ).ifBlank { rawUniqueId }
+            .ifBlank { optFirstNonPlaceholder(searchObjs, listOf("uniqueId", "unique_id")) }
+            .ifBlank { optFirstNonPlaceholder(searchObjs, listOf("username", "handle", "user")) }
+            .ifBlank { optFirstNonPlaceholder(nestedUserObjs, listOf("nickname", "displayName", "display_name")) }
+            .ifBlank { optFirstNonPlaceholder(nestedUserObjs, listOf("uniqueId", "unique_id", "username", "handle")) }
+            .ifBlank { rawUniqueId }
             .ifBlank { "Penonton" }
 
         val user = rawUser
@@ -483,39 +547,58 @@ class TikTokWebSocketManager {
                     "avatar",
                     "headImage",
                     "picUrl",
-                    "profilePic"
+                    "profilePic",
+                    "photoUrl"
                 )
             )
             if (direct.isNotBlank()) return direct
-            val nestedPicKeys = listOf("profilePicture", "profile_picture", "avatarThumb", "avatar_thumb", "avatarMedium")
+            val nestedPicKeys = listOf(
+                "profilePicture",
+                "profile_picture",
+                "avatarThumb",
+                "avatar_thumb",
+                "avatarMedium",
+                "avatar_medium",
+                "avatarLarger"
+            )
             for (picKey in nestedPicKeys) {
                 val picObj = obj.optJSONObject(picKey) ?: continue
                 val urls = picObj.optJSONArray("urlList")
                     ?: picObj.optJSONArray("url_list")
                     ?: picObj.optJSONArray("urls")
                     ?: continue
-                val first = urls.optString(0, "").trim()
+                val first = cleanRawString(urls.opt(0))
                 if (first.isNotBlank()) return first
             }
             return ""
         }
 
-        val avatar = extractProfileUrl(userObj)
-            .ifBlank { extractProfileUrl(payload) }
-            .ifBlank { extractProfileUrl(root) }
+        // Prioritas foto profil: profilePictureUrl -> avatarUrl -> user.profilePictureUrl
+        val avatar = searchObjs.firstNotNullOfOrNull { extractProfileUrl(it).takeIf(String::isNotBlank) }
+            ?: nestedUserObjs.firstNotNullOfOrNull { extractProfileUrl(it).takeIf(String::isNotBlank) }
+            ?: ""
 
         val displayType = optFirstString(
-            objs = listOf(payload, root),
+            objs = searchObjs,
             keys = listOf("displayType", "display_type")
         ).lowercase()
 
-        Log.d(TAG, "WS event='$event' user='$user' uniqueId='$uniqueId'")
+        Log.d(TAG, "WS event='$event' user='$user' uniqueId='$uniqueId' hasAvatar=${avatar.isNotBlank()}")
+
+        val isChatEvent = event == "chat" || event == "comment" || event == "message" ||
+            event == "chatmessage" || event == "webcast_chat_message" ||
+            (event.contains("chat") && !event.contains("error")) ||
+            event.contains("comment")
 
         when {
-            event == "chat" || event == "comment" || event == "chatmessage" ||
-                event == "webcast_chat_message" || event == "message" -> {
+            isChatEvent -> {
+                val nestedMsgObj = payload.optJSONObject("message")
+                    ?: innerData?.optJSONObject("message")
+                    ?: root.optJSONObject("message")
+                    ?: payload.optJSONObject("comment")
+                    ?: root.optJSONObject("comment")
                 val commentText = optFirstString(
-                    objs = listOf(payload, root),
+                    objs = searchObjs + listOfNotNull(nestedMsgObj),
                     keys = listOf("comment", "text", "message", "content", "msg", "body")
                 )
                 if (commentText.isNotBlank()) {
@@ -533,16 +616,17 @@ class TikTokWebSocketManager {
                     appendLog("Komen #$newCount @$user: ${commentText.take(40)}")
                 } else {
                     _lastEventLabel.value = "chat(kosong)"
+                    appendLog("Chat kosong [$event]: ${root.toString().take(80)}", isError = true)
                 }
             }
 
             event == "gift" || event == "gift_received" || event == "webcast_gift_message" -> {
                 val giftName = optFirstString(
-                    objs = listOf(giftDetails, payload, root),
+                    objs = listOf(giftDetails, payload, innerData, root),
                     keys = listOf("giftName", "gift_name", "name", "describe")
                 ).ifBlank { "Rose" }
                 val coinValue = optFirstInt(
-                    objs = listOf(payload, giftDetails, root),
+                    objs = listOf(payload, giftDetails, innerData, root),
                     keys = listOf("diamondCount", "diamond_count", "coinCount", "coins", "coin", "diamonds", "price"),
                     default = 0
                 ).coerceAtLeast(0)
@@ -581,7 +665,7 @@ class TikTokWebSocketManager {
                 appendComment(joinComment)
                 StreamStateBridge.emitJoin(joinEvent)
                 _joinEvents.tryEmit(joinEvent)
-                val memberCount = optFirstInt(listOf(payload, root), listOf("memberCount", "viewerCount"), -1)
+                val memberCount = optFirstInt(searchObjs, listOf("memberCount", "viewerCount"), -1)
                 if (memberCount >= 0) {
                     _viewerCount.value = memberCount
                 } else if (_viewerCount.value == 0) {
@@ -595,12 +679,12 @@ class TikTokWebSocketManager {
 
             event == "like" || event == "digg" || event == "webcast_like_message" -> {
                 val count = optFirstInt(
-                    objs = listOf(payload, root),
+                    objs = searchObjs,
                     keys = listOf("likeCount", "like_count", "count", "likes", "diggCount"),
                     default = 1
                 ).coerceAtLeast(1)
                 val total = optFirstInt(
-                    objs = listOf(payload, root),
+                    objs = searchObjs,
                     keys = listOf("totalLikeCount", "total_like_count", "total"),
                     default = -1
                 )
@@ -636,7 +720,7 @@ class TikTokWebSocketManager {
             event == "roomuser" || event == "room_user" || event == "viewer" ||
                 event == "viewers" || event == "room" || event == "stats" || event == "room_stats" -> {
                 val count = optFirstInt(
-                    objs = listOf(payload, root),
+                    objs = searchObjs,
                     keys = listOf("viewerCount", "viewer_count", "count", "viewers"),
                     default = -1
                 )
@@ -648,7 +732,7 @@ class TikTokWebSocketManager {
 
             event == "error" || event == "err" -> {
                 val msg = optFirstString(
-                    listOf(payload, root),
+                    searchObjs,
                     listOf("message", "error", "msg", "reason", "detail")
                 ).ifBlank { root.toString().take(120) }
                 _errorMessage.value = msg
@@ -670,10 +754,10 @@ class TikTokWebSocketManager {
 
             event == "connected" || event == "connect" || event == "ready" ||
                 event == "status" || event == "room_info" || event == "welcome" -> {
-                val roomId = optFirstString(listOf(payload, root), listOf("roomId", "room_id"))
-                val statusMsg = optFirstString(listOf(payload, root), listOf("message", "status", "msg"))
+                val roomId = optFirstString(searchObjs, listOf("roomId", "room_id"))
+                val statusMsg = optFirstString(searchObjs, listOf("message", "status", "msg"))
                 val connectedUser = sanitizeUsername(
-                    optFirstString(listOf(payload, root), listOf("username", "uniqueId"))
+                    optFirstString(searchObjs, listOf("username", "uniqueId"))
                 ).ifBlank { pendingTikTokUsername }
                 if (connectedUser.isNotBlank()) {
                     _connectedUsername.value = connectedUser
@@ -696,7 +780,7 @@ class TikTokWebSocketManager {
             }
 
             event == "disconnected" || event == "disconnect" -> {
-                val reason = optFirstString(listOf(payload, root), listOf("message", "reason", "msg"))
+                val reason = optFirstString(searchObjs, listOf("message", "reason", "msg"))
                     .ifBlank { "TikTok bridge terputus" }
                 _lastEventLabel.value = "disconnect"
                 _status.value = WebSocketStatus.ERROR
@@ -710,7 +794,7 @@ class TikTokWebSocketManager {
                 val label = event.ifBlank { "unknown" }.take(12)
                 _lastEventLabel.value = label
                 if (event != "pong" && event != "heartbeat" && event != "ping") {
-                    appendLog("Server [$label]: ${root.toString().take(90)}")
+                    appendLog("Event [$label]: ${root.toString().take(90)}")
                 }
             }
         }

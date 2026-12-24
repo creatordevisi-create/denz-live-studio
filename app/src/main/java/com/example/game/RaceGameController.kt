@@ -643,14 +643,11 @@ class RaceGameController(
             return
         }
         if (current.settings.registrationMode != RaceRegistrationMode.AUTO_JOIN) return
-        val safeAvatar = avatarUrl.ifBlank {
-            "https://api.dicebear.com/9.x/avataaars/png?seed=${key}"
-        }
         registerParticipantIfAbsent(
             key = key,
             cleanName = cleanName,
             uniqueId = uniqueId,
-            avatarUrl = safeAvatar,
+            avatarUrl = avatarUrl.trim(),
             noticeOnJoin = "@$cleanName masuk & otomatis ikut balap!"
         )
     }
@@ -666,16 +663,15 @@ class RaceGameController(
         val key = resolveUserKey(cleanName, uniqueId)
 
         if (current.settings.registrationMode == RaceRegistrationMode.AUTO_JOIN) {
-            val safeAvatar = avatarUrl.ifBlank {
-                "https://api.dicebear.com/9.x/avataaars/png?seed=${key}"
-            }
             registerParticipantIfAbsent(
                 key = key,
                 cleanName = cleanName,
                 uniqueId = uniqueId,
-                avatarUrl = safeAvatar,
+                avatarUrl = avatarUrl.trim(),
                 noticeOnJoin = "@$cleanName komen & otomatis ikut balap!"
             )
+        } else {
+            refreshParticipantIdentityIfBetter(key, cleanName, uniqueId, avatarUrl.trim())
         }
 
         // Dukungan Penonton (Crowd Support): angka komentar HANYA mengikuti nomor urut posisi klasemen saat ini (sortedStandings[angka - 1])
@@ -827,16 +823,15 @@ class RaceGameController(
         }
 
         if (initial.settings.registrationMode == RaceRegistrationMode.AUTO_JOIN) {
-            val safeAvatar = avatarUrl.ifBlank {
-                "https://api.dicebear.com/9.x/avataaars/png?seed=${key}"
-            }
             registerParticipantIfAbsent(
                 key = key,
                 cleanName = cleanName,
                 uniqueId = uniqueId,
-                avatarUrl = safeAvatar,
+                avatarUrl = avatarUrl.trim(),
                 noticeOnJoin = "🎟️ @$cleanName dapat 1x Tiket GRATIS & ikut balap!"
             )
+        } else {
+            refreshParticipantIdentityIfBetter(key, cleanName, uniqueId, avatarUrl.trim())
         }
 
         val current = _state.value
@@ -967,8 +962,9 @@ class RaceGameController(
         val isRocketGift = matchesGift(normalizedGift, settings.rocketGiftName, listOf("donut", "donat", "doughnut", "topi dan kumis"))
         val isKnownSpecialGift = isEntryGift || isBoost1Gift || isBoost2Gift || isRocketGift
 
+        refreshParticipantIdentityIfBetter(key, cleanName, uniqueId, avatarUrl.trim())
         if (isEntryGift) {
-            handleEntryGift(key, cleanName, uniqueId, avatarUrl, settings.entryGiftName)
+            handleEntryGift(key, cleanName, uniqueId, avatarUrl.trim(), settings.entryGiftName)
         }
 
         // Penonton di Tribun (peringkat 11+) dapat langsung masuk lagi lewat gift Mawar/Rosa kapan pun (prioritas!)
@@ -1243,7 +1239,9 @@ class RaceGameController(
             val alreadyInRace = state.participants.any { matchesRunnerIdentity(it, key, cleanName, uniqueId) }
             val alreadyQueued = state.waitingQueue.any { matchesRunnerIdentity(it, key, cleanName, uniqueId) }
             val alreadyInTribune = state.tribuneSpectators.any { matchesRunnerIdentity(it, key, cleanName, uniqueId) }
-            if (alreadyInRace || alreadyQueued || alreadyInTribune) return@update state
+            if (alreadyInRace || alreadyQueued || alreadyInTribune) {
+                return@update upgradeExistingIdentityInState(state, key, cleanName, normUid, avatarUrl)
+            }
 
             // Host / Streamer tidak pernah memakai kuota tiket gratis penonton & tidak masuk usedFreeTicketIds
             if (isHostIdentity(key, cleanName, uniqueId)) {
@@ -1979,9 +1977,91 @@ class RaceGameController(
                 meters = (runner.progress.coerceIn(0f, 1f) * RACE_TRACK_METERS).roundToInt(),
                 lap = computeCurrentLap(runner.progress, safeLaps),
                 totalLaps = safeLaps,
-                isHost = runner.isHost
+                isHost = runner.isHost,
+                avatarUrl = runner.avatarUrl
             )
         }
+    }
+
+    private fun refreshParticipantIdentityIfBetter(
+        key: String,
+        cleanName: String,
+        uniqueId: String,
+        avatarUrl: String
+    ) {
+        val normUid = normalizeRaceUserKey(uniqueId)
+        val hasRealName = cleanName.isNotBlank() && !cleanName.equals("Penonton", ignoreCase = true)
+        val hasRealAvatar = avatarUrl.isNotBlank()
+        if (!hasRealName && !hasRealAvatar) return
+        _state.update { state ->
+            upgradeExistingIdentityInState(state, key, cleanName, normUid, avatarUrl)
+        }
+    }
+
+    private fun upgradeExistingIdentityInState(
+        state: RaceGameUiState,
+        key: String,
+        cleanName: String,
+        normUid: String,
+        incomingAvatar: String
+    ): RaceGameUiState {
+        val incomingNameIsReal = cleanName.isNotBlank() && !cleanName.equals("Penonton", ignoreCase = true)
+        val incomingAvatarClean = incomingAvatar.trim()
+
+        fun upgradeRunner(runner: RaceParticipant): RaceParticipant {
+            if (!matchesRunnerIdentity(runner, key, cleanName, normUid)) return runner
+            val currentNameIsPlaceholder = runner.username.isBlank() ||
+                runner.username.equals("Penonton", ignoreCase = true)
+            val currentAvatarIsPlaceholder = runner.avatarUrl.isBlank() ||
+                runner.avatarUrl.contains("dicebear.com", ignoreCase = true)
+            val nextName = if (currentNameIsPlaceholder && incomingNameIsReal) cleanName else runner.username
+            val nextAvatar = if (incomingAvatarClean.isNotBlank() &&
+                (currentAvatarIsPlaceholder || (!incomingAvatarClean.contains("dicebear.com", ignoreCase = true) && runner.avatarUrl != incomingAvatarClean))
+            ) {
+                incomingAvatarClean
+            } else {
+                runner.avatarUrl
+            }
+            val nextUid = if (runner.uniqueId.isBlank() && normUid.isNotBlank()) normUid else runner.uniqueId
+            return if (nextName != runner.username || nextAvatar != runner.avatarUrl || nextUid != runner.uniqueId) {
+                runner.copy(username = nextName, avatarUrl = nextAvatar, uniqueId = nextUid)
+            } else {
+                runner
+            }
+        }
+
+        var changed = false
+        val nextParticipants = state.participants.map { old ->
+            val upgraded = upgradeRunner(old)
+            if (upgraded !== old) changed = true
+            upgraded
+        }
+        val nextQueue = state.waitingQueue.map { old ->
+            val upgraded = upgradeRunner(old)
+            if (upgraded !== old) changed = true
+            upgraded
+        }
+        val nextTribune = state.tribuneSpectators.map { old ->
+            val upgraded = upgradeRunner(old)
+            if (upgraded !== old) changed = true
+            upgraded
+        }
+        if (!changed) return state
+        val snapshot = computeRenderSnapshot(nextParticipants, state.status)
+        val nextLeaderboard = if (state.settings.showLeaderboardTicker) {
+            buildLeaderboardSnapshot(nextParticipants, state.status)
+        } else {
+            state.leaderboardSnapshot
+        }
+        return state.copy(
+            participants = nextParticipants,
+            waitingQueue = nextQueue,
+            tribuneSpectators = nextTribune,
+            top10Participants = snapshot.top10,
+            trailingDotSamples = snapshot.trailingDots,
+            trailingRunnerCount = snapshot.trailingCount,
+            leaderboardSnapshot = nextLeaderboard
+        )
     }
 
     /**

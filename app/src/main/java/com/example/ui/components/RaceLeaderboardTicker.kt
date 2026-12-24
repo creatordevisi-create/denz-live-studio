@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Leaderboard
@@ -28,14 +30,20 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.game.RACE_TRACK_METERS
 import com.example.game.RaceLeaderboardEntry
@@ -176,6 +184,12 @@ fun RaceLeaderboardTicker(
                                         modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.5.dp)
                                     )
                                 }
+                                LeaderboardAvatar(
+                                    avatarUrl = entry.avatarUrl,
+                                    username = entry.username,
+                                    accentColor = accentColor,
+                                    sizeDp = 13.dp
+                                )
                                 val displayName = if (entry.isHost) {
                                     "👑 ${entry.username}"
                                 } else {
@@ -282,6 +296,12 @@ fun RaceLeaderboardTicker(
                                             modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.5.dp)
                                         )
                                     }
+                                    LeaderboardAvatar(
+                                        avatarUrl = entry.avatarUrl,
+                                        username = entry.username,
+                                        accentColor = if (entry.isHost) GiftGold else Color(0xFF4F6D7A),
+                                        sizeDp = 11.dp
+                                    )
                                     Text(
                                         text = if (entry.isHost) {
                                             "👑 ${entry.username}"
@@ -326,6 +346,50 @@ fun RaceLeaderboardTicker(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LeaderboardAvatar(
+    avatarUrl: String,
+    username: String,
+    accentColor: Color,
+    sizeDp: Dp
+) {
+    val context = LocalContext.current
+    val initial = remember(username) {
+        username.removePrefix("@").take(1).uppercase().ifBlank { "?" }
+    }
+    Box(
+        modifier = Modifier
+            .size(sizeDp)
+            .clip(CircleShape)
+            .background(accentColor.copy(alpha = 0.35f))
+            .border(0.6.dp, Color.White.copy(alpha = 0.72f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = initial,
+            fontSize = 6.5.sp,
+            fontWeight = FontWeight.Black,
+            color = Color.White,
+            lineHeight = 7.sp
+        )
+        if (avatarUrl.isNotBlank()) {
+            val request = remember(avatarUrl, context) {
+                ImageRequest.Builder(context)
+                    .data(avatarUrl)
+                    .size(48)
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = stringResource(R.string.cd_user_avatar),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 }

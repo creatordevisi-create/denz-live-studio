@@ -107,7 +107,8 @@ data class RaceLeaderboardEntry(
     val meters: Int,
     val lap: Int = 1,
     val totalLaps: Int = RACE_TOTAL_LAPS,
-    val isHost: Boolean = false
+    val isHost: Boolean = false,
+    val avatarUrl: String = ""
 )
 
 data class RaceParticipant(

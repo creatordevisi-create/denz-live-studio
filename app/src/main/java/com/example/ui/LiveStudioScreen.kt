@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.StayCurrentLandscape
@@ -78,6 +79,7 @@ import com.example.ui.components.CameraEffectsSheet
 import com.example.ui.components.GiftMappingSheet
 import com.example.ui.components.GiftVideoOverlay
 import com.example.ui.components.JoinGreetingBanner
+import com.example.ui.components.NeuralTtsSettingsCard
 import com.example.ui.components.RaceGameOverlay
 import com.example.ui.components.RaceGameSettingsSheet
 import androidx.compose.material3.Button
@@ -667,7 +669,13 @@ fun LiveStudioScreen(
                 onFieldChanged = onLiveSettingFieldChanged,
                 onConnectWs = onConnectWebSocket,
                 onDisconnectWs = onDisconnectWebSocket,
-                onClearWsLogs = onClearWsLogs
+                onClearWsLogs = onClearWsLogs,
+                neuralTtsStatus = neuralTtsStatus,
+                onToggleNeuralTts = onToggleNeuralTts,
+                onDownloadNeuralModel = onDownloadNeuralModel,
+                onRedownloadNeuralModel = onRedownloadNeuralModel,
+                onCancelNeuralDownload = onCancelNeuralDownload,
+                onDeleteNeuralModel = onDeleteNeuralModel
             )
         }
 
@@ -2384,7 +2392,13 @@ internal fun StreamSettingsBottomSheet(
     onFieldChanged: (LiveSettingField, String) -> Unit = { _, _ -> },
     onConnectWs: (String, String) -> Unit,
     onDisconnectWs: () -> Unit,
-    onClearWsLogs: () -> Unit = {}
+    onClearWsLogs: () -> Unit = {},
+    neuralTtsStatus: NeuralTtsStatus = NeuralTtsStatus(),
+    onToggleNeuralTts: (Boolean) -> Unit = {},
+    onDownloadNeuralModel: () -> Unit = {},
+    onRedownloadNeuralModel: () -> Unit = {},
+    onCancelNeuralDownload: () -> Unit = {},
+    onDeleteNeuralModel: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var rtmpUrl by rememberSaveable { mutableStateOf(uiState.config.rtmpUrl) }
@@ -2859,6 +2873,16 @@ internal fun StreamSettingsBottomSheet(
                 }
             }
 
+            NeuralTtsSettingsCard(
+                neuralTtsStatus = neuralTtsStatus,
+                onToggleNeuralTts = onToggleNeuralTts,
+                onDownloadNeuralModel = onDownloadNeuralModel,
+                onRedownloadNeuralModel = onRedownloadNeuralModel,
+                onCancelNeuralDownload = onCancelNeuralDownload,
+                onDeleteNeuralModel = onDeleteNeuralModel,
+                modifier = Modifier.testTag("stream_settings_neural_tts_card")
+            )
+
             Spacer(modifier = Modifier.height(4.dp))
 
             Button(
@@ -2876,17 +2900,24 @@ internal fun StreamSettingsBottomSheet(
                 },
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = TikTokRose,
-                    contentColor = Color.White
+                    containerColor = ConnectedGreen,
+                    contentColor = StudioCharcoal
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
                     .testTag("save_settings_button")
             ) {
+                Icon(
+                    imageVector = Icons.Rounded.Save,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = stringResource(R.string.btn_save_connect),
-                    style = MaterialTheme.typography.labelLarge
+                    text = stringResource(R.string.race_btn_save_settings),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
                 )
             }
         }
