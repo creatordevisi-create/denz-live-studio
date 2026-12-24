@@ -114,9 +114,31 @@ internal fun DrawScope.drawTribuneBleacherBackdrop(
         strokeWidth = 1.2.dp.toPx()
     )
 
+    // Tiang pembatas tribun & spanduk sponsor yang bergeser ke kiri (parallax modulo camX)
+    val postStep = 64.dp.toPx()
+    val postShift = -(((camX * 0.45f) % postStep + postStep) % postStep)
+    var px = postShift - postStep
+    var postIdx = 0
+    while (px < canvasW + postStep) {
+        drawLine(
+            color = Color.White.copy(alpha = 0.16f),
+            start = Offset(px, 0f),
+            end = Offset(px, topStandH),
+            strokeWidth = 1.2.dp.toPx()
+        )
+        val bannerColor = tribuneFanPalette[postIdx % tribuneFanPalette.size]
+        drawRect(
+            color = bannerColor.copy(alpha = 0.30f),
+            topLeft = Offset(px + 6.dp.toPx(), topStandH - 6.dp.toPx()),
+            size = Size(postStep - 12.dp.toPx(), 4.dp.toPx())
+        )
+        px += postStep
+        postIdx++
+    }
+
     // Bendera / bunting segitiga kecil warna-warni di tepi atas tribun
     val flagStep = 34.dp.toPx()
-    val flagShift = -(((camX * 0.25f) % flagStep + flagStep) % flagStep)
+    val flagShift = -(((camX * 0.35f) % flagStep + flagStep) % flagStep)
     val flagPath = Path()
     var fx = flagShift - flagStep
     var flagIdx = 0

@@ -203,4 +203,12 @@
     <string name="race_btn_delete_tts_model">Hapus Model</string>
     <string name="race_label_neural_tts_switch">Gunakan Suara AI Natural (Neural)</string>
     <string name="race_label_neural_tts_hint">Model disimpan sekali di penyimpanan internal (filesDir/tts_model) agar APK tetap ringan. Otomatis kembali ke TTS bawaan HP jika belum tersedia.</string>
+    <string name="race_celebration_title">Selebrasi Podium Juara • Ronde #%1$d</string>
+    <string name="race_celebration_subtitle">Selamat kepada para juara balap lari 2000m!</string>
+    <string name="race_celebration_empty_title">Waktu Habis • Belum Ada Peserta</string>
+    <string name="race_celebration_auto_next">Ronde baru otomatis dalam %1$dd • Ketuk untuk Tahan</string>
+    <string name="race_celebration_paused">Selebrasi ditahan • Tekan Mulai Lagi kapan saja</string>
+    <string name="race_btn_play_again">Mulai Lagi</string>
+    <string name="race_winner_show_ranks">Peringkat #4–#%1$d (%2$d)</string>
+    <string name="race_winner_hide_ranks">Tutup Daftar</string>
 </resources>

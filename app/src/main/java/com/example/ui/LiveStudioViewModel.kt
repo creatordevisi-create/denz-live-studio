@@ -11,6 +11,7 @@ import com.example.audio.NeuralTtsStatus
 import com.example.game.RaceGameController
 import com.example.game.RaceGameSettings
 import com.example.game.RaceGameUiState
+import com.example.game.RaceSoundEvent
 import com.example.game.RaceSoundManager
 import com.example.game.RaceStatus
 import com.example.model.CameraEffect
@@ -288,7 +289,13 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
 
         viewModelScope.launch {
             raceGameController.soundEvents.collect { event ->
-                raceSoundManager.handleEvent(event)
+                val hasWinnerCommentaryComing = event == RaceSoundEvent.RaceFinished &&
+                    raceGameController.state.value.results.isNotEmpty() &&
+                    !raceGameController.state.value.settings.isSoundMuted
+                raceSoundManager.handleEvent(
+                    event = event,
+                    duckForTts = indonesianTtsManager.hasQueuedOrSpeaking() || hasWinnerCommentaryComing
+                )
             }
         }
 
@@ -325,6 +332,10 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         if (cfg.isTextOverlayEnabled) {
             liveStreamManager.setTextOverlay(true, cfg.overlayText)
         }
+    }
+
+    fun detachOpenGlView(view: OpenGlView) {
+        liveStreamManager.detachOpenGlView(view)
     }
 
     fun onPermissionsGranted() {

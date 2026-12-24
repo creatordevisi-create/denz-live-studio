@@ -45,6 +45,7 @@ class RaceSoundManager(private val context: Context) {
     private var boostSoundId: Int = 0
     private var rocketLaunchSoundId: Int = 0
     private var explosionSoundId: Int = 0
+    private var victoryFanfareSoundId: Int = 0
 
     @Volatile
     private var isInitialized: Boolean = false
@@ -115,6 +116,9 @@ class RaceSoundManager(private val context: Context) {
                 explosionSoundId = loadSfx(pool, "sfx_explosion", File(audioDir, "sfx_explosion_v3.wav")) {
                     buildExplosionWav(SAMPLE_RATE)
                 }
+                victoryFanfareSoundId = loadSfx(pool, "sfx_victory", File(audioDir, "sfx_victory_v1.wav")) {
+                    buildVictoryFanfareWav(SAMPLE_RATE)
+                }
 
                 rocketRumbleResId = findRawResId("sfx_rocket_rumble")
                 if (rocketRumbleResId == 0) {
@@ -170,7 +174,7 @@ class RaceSoundManager(private val context: Context) {
         syncRocketRumblePlayback()
     }
 
-    fun handleEvent(event: RaceSoundEvent) {
+    fun handleEvent(event: RaceSoundEvent, duckForTts: Boolean = false) {
         when (event) {
             RaceSoundEvent.CountdownBeep -> playSfx(countdownSoundId, 0.95f)
             RaceSoundEvent.CountdownGo -> {
@@ -199,8 +203,9 @@ class RaceSoundManager(private val context: Context) {
             RaceSoundEvent.RaceFinished -> {
                 isRocketRumbleActive = false
                 pauseRocketRumbleInternal()
-                playSfx(goSoundId, 0.95f)
-                playSfx(cheerSoundId, 1.0f)
+                val ttsScale = if (duckForTts) 0.40f else 0.92f
+                playSfx(victoryFanfareSoundId, 0.95f * ttsScale)
+                playSfx(cheerSoundId, 0.78f * ttsScale)
             }
         }
     }
@@ -399,6 +404,35 @@ class RaceSoundManager(private val context: Context) {
                     val env = (exp(-local * 5.2f) * (local / 0.015f).coerceAtMost(1f))
                     phases[n] += 2.0 * PI * notes[n] / sampleRate
                     mix += sin(phases[n]).toFloat() * env * 0.28f
+                }
+            }
+            samples[i] = (mix.coerceIn(-0.95f, 0.95f) * Short.MAX_VALUE).toInt().toShort()
+        }
+        return wrapWavPcm16(samples, sampleRate)
+    }
+
+    /**
+     * Fanfare kemenangan singkat (~0,95 detik) bernada mayor cerah untuk selebrasi podium.
+     */
+    private fun buildVictoryFanfareWav(sampleRate: Int): ByteArray {
+        val notes = floatArrayOf(523.25f, 659.25f, 783.99f, 1046.50f, 783.99f, 1046.50f)
+        val onsets = floatArrayOf(0.00f, 0.11f, 0.22f, 0.34f, 0.50f, 0.62f)
+        val decays = floatArrayOf(7.5f, 7.5f, 7.5f, 5.2f, 7.0f, 3.4f)
+        val durationSec = 1.05f
+        val totalSamples = (sampleRate * durationSec).toInt()
+        val samples = ShortArray(totalSamples)
+        val phases = DoubleArray(notes.size)
+        for (i in 0 until totalSamples) {
+            val tSec = i.toFloat() / sampleRate
+            var mix = 0f
+            for (n in notes.indices) {
+                val onset = onsets[n]
+                if (tSec >= onset) {
+                    val local = tSec - onset
+                    val env = exp(-local * decays[n]) * (local / 0.015f).coerceAtMost(1f)
+                    phases[n] += 2.0 * PI * notes[n] / sampleRate
+                    val tone = sin(phases[n]).toFloat() * 0.72f + sin(phases[n] * 2.0).toFloat() * 0.22f
+                    mix += tone * env * 0.26f
                 }
             }
             samples[i] = (mix.coerceIn(-0.95f, 0.95f) * Short.MAX_VALUE).toInt().toShort()

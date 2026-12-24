@@ -1229,3 +1229,476 @@ internal fun RaceExplosionEffectView(
         }
     }
 }
+
+/**
+ * Karakter selebrasi di atas podium:
+ * - Juara #1: melompat ceria (bounce loop) sambil mengangkat piala emas berkilau di atas kepala + kilauan bintang.
+ * - Juara #2 & #3: melompat-lompat kecil & melambaikan tangan bersorak gembira.
+ */
+@Composable
+internal fun RaceCelebrationPodiumRunner(
+    jerseyColor: Color,
+    laneIndex: Int,
+    rank: Int,
+    isHost: Boolean,
+    clockSecProvider: () -> Float,
+    modifier: Modifier = Modifier
+) {
+    val scratch = remember { RunnerScratchPaths() }
+    Canvas(modifier = modifier) {
+        val clockSec = clockSecProvider()
+        drawCelebrationPodiumRunner(
+            w = size.width,
+            h = size.height,
+            jerseyColor = jerseyColor,
+            laneIndex = laneIndex,
+            rank = rank,
+            isHost = isHost,
+            clockSec = clockSec,
+            scratch = scratch
+        )
+    }
+}
+
+private fun DrawScope.drawCelebrationPodiumRunner(
+    w: Float,
+    h: Float,
+    jerseyColor: Color,
+    laneIndex: Int,
+    rank: Int,
+    isHost: Boolean,
+    clockSec: Float,
+    scratch: RunnerScratchPaths
+) {
+    val isChampion = rank == 1
+    val skinColor = runnerSkinTones[laneIndex.mod(runnerSkinTones.size)]
+    val hairColor = runnerHairColors[laneIndex.mod(runnerHairColors.size)]
+    val isPonytailStyle = laneIndex % 2 == 1
+    val shortsColor = when (laneIndex % 4) {
+        1 -> Color(0xFF1E3A8A)
+        2 -> Color(0xFF1F2937)
+        else -> Color(0xFF263238)
+    }
+    val headbandColor = when {
+        isHost -> Color(0xFFD50000)
+        isChampion -> Color(0xFFFFB300)
+        rank == 2 -> Color(0xFF94A3B8)
+        else -> Color(0xFFD97706)
+    }
+    val outline = runnerOutlineColor
+    val strokeW = (h * 0.036f).coerceIn(1.5f, 3.0f)
+    val boldStroke = if (h >= 64f) scratch.outlineStrokeBold else scratch.outlineStrokeThin
+
+    // Lompatan ceria kontinu (Juara #1 melompat lebih tinggi & penuh semangat)
+    val bounceFreq = if (isChampion) 5.4f else 4.2f
+    val rawWave = sin(clockSec * bounceFreq + rank * 1.1f)
+    val bounceFrac = abs(rawWave)
+    val maxJump = if (isChampion) h * 0.088f else h * 0.044f
+    val jumpOffset = bounceFrac * maxJump
+    val swayTilt = if (isChampion) sin(clockSec * 2.7f) * 4.5f else sin(clockSec * 3.1f + rank) * 3.5f
+
+    val cx = w * 0.50f
+    val groundY = h * 0.94f
+    val footY = groundY - jumpOffset
+    val hipY = h * 0.755f - jumpOffset
+    val shoulderY = h * 0.615f - jumpOffset
+    val headCenterY = h * 0.455f - jumpOffset
+    val headRadius = h * 0.125f
+
+    // Bayangan oval di atas permukaan podium
+    val shadowScale = (1f - bounceFrac * 0.34f).coerceIn(0.62f, 1f)
+    drawOval(
+        color = Color.Black.copy(alpha = 0.28f * shadowScale),
+        topLeft = Offset(cx - w * 0.24f * shadowScale, groundY - h * 0.03f),
+        size = Size(w * 0.48f * shadowScale, h * 0.06f)
+    )
+
+    // Aura cahaya emas di belakang Juara #1
+    if (isChampion) {
+        val pulse = 0.88f + 0.12f * sin(clockSec * 4.0f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFEA00).copy(alpha = 0.34f * pulse),
+                    Color(0xFFFFB300).copy(alpha = 0.12f * pulse),
+                    Color.Transparent
+                ),
+                center = Offset(cx, headCenterY - h * 0.08f),
+                radius = h * 0.46f
+            ),
+            radius = h * 0.46f,
+            center = Offset(cx, headCenterY - h * 0.08f)
+        )
+    }
+
+    rotate(degrees = swayTilt, pivot = Offset(cx, hipY)) {
+        // Kaki kiri & kanan (sedikit menekuk/terbuka saat melompat)
+        val legSpread = w * (0.09f + bounceFrac * 0.055f)
+        val leftHip = Offset(cx - w * 0.055f, hipY)
+        val leftKnee = Offset(cx - legSpread * 0.85f, (hipY + footY) * 0.5f - bounceFrac * h * 0.02f)
+        val leftFoot = Offset(cx - legSpread, footY - bounceFrac * h * 0.025f)
+        drawRunnerLeg(outline, skinColor, Color.White, jerseyColor, leftHip, leftKnee, leftFoot, strokeW)
+
+        val rightHip = Offset(cx + w * 0.055f, hipY)
+        val rightKnee = Offset(cx + legSpread * 0.85f, (hipY + footY) * 0.5f - bounceFrac * h * 0.02f)
+        val rightFoot = Offset(cx + legSpread, footY - bounceFrac * h * 0.025f)
+        drawRunnerLeg(outline, skinColor, Color(0xFFFFD54F), jerseyColor, rightHip, rightKnee, rightFoot, strokeW)
+
+        // Lengan selebrasi
+        val leftShoulder = Offset(cx - w * 0.11f, shoulderY)
+        val rightShoulder = Offset(cx + w * 0.11f, shoulderY)
+        if (isChampion) {
+            // Juara #1: Kedua tangan diangkat tinggi memegang piala emas di atas kepala!
+            val trophyBaseY = headCenterY - headRadius * 1.48f
+            val leftHand = Offset(cx - w * 0.115f, trophyBaseY - h * 0.06f)
+            val rightHand = Offset(cx + w * 0.115f, trophyBaseY - h * 0.06f)
+            val leftElbow = Offset(cx - w * 0.21f, (shoulderY + leftHand.y) * 0.52f)
+            val rightElbow = Offset(cx + w * 0.21f, (shoulderY + rightHand.y) * 0.52f)
+
+            drawLine(outline, leftShoulder, leftElbow, strokeWidth = strokeW * 2.4f, cap = StrokeCap.Round)
+            drawLine(outline, leftElbow, leftHand, strokeWidth = strokeW * 2.2f, cap = StrokeCap.Round)
+            drawLine(skinColor, leftShoulder, leftElbow, strokeWidth = strokeW * 1.45f, cap = StrokeCap.Round)
+            drawLine(skinColor, leftElbow, leftHand, strokeWidth = strokeW * 1.38f, cap = StrokeCap.Round)
+
+            drawLine(outline, rightShoulder, rightElbow, strokeWidth = strokeW * 2.4f, cap = StrokeCap.Round)
+            drawLine(outline, rightElbow, rightHand, strokeWidth = strokeW * 2.2f, cap = StrokeCap.Round)
+            drawLine(skinColor, rightShoulder, rightElbow, strokeWidth = strokeW * 1.45f, cap = StrokeCap.Round)
+            drawLine(skinColor, rightElbow, rightHand, strokeWidth = strokeW * 1.38f, cap = StrokeCap.Round)
+
+            drawCircle(outline, radius = strokeW * 1.15f, center = leftHand)
+            drawCircle(headbandColor, radius = strokeW * 0.85f, center = leftHand)
+            drawCircle(outline, radius = strokeW * 1.15f, center = rightHand)
+            drawCircle(headbandColor, radius = strokeW * 0.85f, center = rightHand)
+        } else {
+            // Juara #2 & #3: Tangan melambai gembira ke atas-samping
+            val waveLeft = sin(clockSec * 6.5f + rank) * h * 0.035f
+            val waveRight = cos(clockSec * 6.5f + rank) * h * 0.035f
+            val leftHand = Offset(cx - w * 0.27f, shoulderY - h * 0.14f + waveLeft)
+            val rightHand = Offset(cx + w * 0.27f, shoulderY - h * 0.14f + waveRight)
+            drawLine(outline, leftShoulder, leftHand, strokeWidth = strokeW * 2.3f, cap = StrokeCap.Round)
+            drawLine(skinColor, leftShoulder, leftHand, strokeWidth = strokeW * 1.4f, cap = StrokeCap.Round)
+            drawLine(outline, rightShoulder, rightHand, strokeWidth = strokeW * 2.3f, cap = StrokeCap.Round)
+            drawLine(skinColor, rightShoulder, rightHand, strokeWidth = strokeW * 1.4f, cap = StrokeCap.Round)
+            drawCircle(outline, radius = strokeW * 1.05f, center = leftHand)
+            drawCircle(headbandColor, radius = strokeW * 0.78f, center = leftHand)
+            drawCircle(outline, radius = strokeW * 1.05f, center = rightHand)
+            drawCircle(headbandColor, radius = strokeW * 0.78f, center = rightHand)
+        }
+
+        // Celana pendek atletik
+        drawRoundRect(
+            color = shortsColor,
+            topLeft = Offset(cx - w * 0.125f, hipY - h * 0.04f),
+            size = Size(w * 0.25f, h * 0.085f),
+            cornerRadius = CornerRadius(4f, 4f)
+        )
+        drawRoundRect(
+            color = outline,
+            topLeft = Offset(cx - w * 0.125f, hipY - h * 0.04f),
+            size = Size(w * 0.25f, h * 0.085f),
+            cornerRadius = CornerRadius(4f, 4f),
+            style = boldStroke
+        )
+
+        // Kaos / Singlet balap
+        drawRoundRect(
+            color = jerseyColor,
+            topLeft = Offset(cx - w * 0.135f, shoulderY - h * 0.02f),
+            size = Size(w * 0.27f, h * 0.155f),
+            cornerRadius = CornerRadius(5f, 5f)
+        )
+        drawRoundRect(
+            color = outline,
+            topLeft = Offset(cx - w * 0.135f, shoulderY - h * 0.02f),
+            size = Size(w * 0.27f, h * 0.155f),
+            cornerRadius = CornerRadius(5f, 5f),
+            style = boldStroke
+        )
+
+        // Pita medali di dada untuk #1/#2/#3
+        val medalColor = when (rank) {
+            1 -> Color(0xFFFFD54F)
+            2 -> Color(0xFFE2E8F0)
+            else -> Color(0xFFE09F67)
+        }
+        drawLine(
+            color = Color(0xFFD32F2F),
+            start = Offset(cx - w * 0.055f, shoulderY - h * 0.01f),
+            end = Offset(cx, shoulderY + h * 0.055f),
+            strokeWidth = strokeW * 1.15f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = Color(0xFFD32F2F),
+            start = Offset(cx + w * 0.055f, shoulderY - h * 0.01f),
+            end = Offset(cx, shoulderY + h * 0.055f),
+            strokeWidth = strokeW * 1.15f,
+            cap = StrokeCap.Round
+        )
+        drawCircle(outline, radius = strokeW * 1.6f, center = Offset(cx, shoulderY + h * 0.068f))
+        drawCircle(medalColor, radius = strokeW * 1.25f, center = Offset(cx, shoulderY + h * 0.068f))
+
+        // Kepala chibi menghadap depan dengan ekspresi penuh kemenangan
+        val headCenter = Offset(cx, headCenterY)
+        if (isPonytailStyle) {
+            drawCircle(outline, radius = headRadius * 0.42f, center = Offset(cx - headRadius * 1.04f, headCenterY - headRadius * 0.28f))
+            drawCircle(hairColor, radius = headRadius * 0.35f, center = Offset(cx - headRadius * 1.04f, headCenterY - headRadius * 0.28f))
+        }
+        drawCircle(skinColor, radius = headRadius, center = headCenter)
+        drawCircle(outline, radius = headRadius, center = headCenter, style = boldStroke)
+
+        // Rambut atas & bandana
+        drawArc(
+            color = hairColor,
+            startAngle = 175f,
+            sweepAngle = 190f,
+            useCenter = true,
+            topLeft = Offset(headCenter.x - headRadius * 1.03f, headCenter.y - headRadius * 1.07f),
+            size = Size(headRadius * 2.06f, headRadius * 1.16f)
+        )
+        drawLine(
+            color = outline,
+            start = Offset(headCenter.x - headRadius * 0.94f, headCenter.y - headRadius * 0.28f),
+            end = Offset(headCenter.x + headRadius * 0.94f, headCenter.y - headRadius * 0.28f),
+            strokeWidth = strokeW * 2.1f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = headbandColor,
+            start = Offset(headCenter.x - headRadius * 0.91f, headCenter.y - headRadius * 0.28f),
+            end = Offset(headCenter.x + headRadius * 0.91f, headCenter.y - headRadius * 0.28f),
+            strokeWidth = strokeW * 1.45f,
+            cap = StrokeCap.Round
+        )
+
+        // Pipi merona gembira
+        drawCircle(
+            color = runnerCheekBlush.copy(alpha = 0.55f),
+            radius = headRadius * 0.17f,
+            center = Offset(cx - headRadius * 0.45f, headCenterY + headRadius * 0.22f)
+        )
+        drawCircle(
+            color = runnerCheekBlush.copy(alpha = 0.55f),
+            radius = headRadius * 0.17f,
+            center = Offset(cx + headRadius * 0.45f, headCenterY + headRadius * 0.22f)
+        )
+
+        // Mata bahagia melengkung (^ ^) untuk pemenang!
+        val eyeY = headCenterY + headRadius * 0.04f
+        val eyeSpan = headRadius * 0.34f
+        drawArc(
+            color = outline,
+            startAngle = 195f,
+            sweepAngle = 150f,
+            useCenter = false,
+            topLeft = Offset(cx - eyeSpan - headRadius * 0.18f, eyeY - headRadius * 0.14f),
+            size = Size(headRadius * 0.36f, headRadius * 0.24f),
+            style = Stroke(width = 2.0f, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = outline,
+            startAngle = 195f,
+            sweepAngle = 150f,
+            useCenter = false,
+            topLeft = Offset(cx + eyeSpan - headRadius * 0.18f, eyeY - headRadius * 0.14f),
+            size = Size(headRadius * 0.36f, headRadius * 0.24f),
+            style = Stroke(width = 2.0f, cap = StrokeCap.Round)
+        )
+
+        // Senyum lebar bersorak
+        drawArc(
+            color = Color(0xFFC62828),
+            startAngle = 0f,
+            sweepAngle = 180f,
+            useCenter = true,
+            topLeft = Offset(cx - headRadius * 0.28f, headCenterY + headRadius * 0.24f),
+            size = Size(headRadius * 0.56f, headRadius * 0.36f)
+        )
+        drawArc(
+            color = outline,
+            startAngle = 0f,
+            sweepAngle = 180f,
+            useCenter = true,
+            topLeft = Offset(cx - headRadius * 0.28f, headCenterY + headRadius * 0.24f),
+            size = Size(headRadius * 0.56f, headRadius * 0.36f),
+            style = scratch.outlineStrokeThin
+        )
+
+        // Mahkota mini di atas kepala jika Host atau Juara #1 (untuk #1 tepat di bawah piala yang terangkat)
+        if (isHost) {
+            val crownY = headCenterY - headRadius * 1.08f
+            val crownPath = scratch.primaryPath.apply {
+                reset()
+                moveTo(cx - headRadius * 0.44f, crownY + headRadius * 0.14f)
+                lineTo(cx - headRadius * 0.52f, crownY - headRadius * 0.24f)
+                lineTo(cx - headRadius * 0.18f, crownY - headRadius * 0.02f)
+                lineTo(cx, crownY - headRadius * 0.34f)
+                lineTo(cx + headRadius * 0.18f, crownY - headRadius * 0.02f)
+                lineTo(cx + headRadius * 0.52f, crownY - headRadius * 0.24f)
+                lineTo(cx + headRadius * 0.44f, crownY + headRadius * 0.14f)
+                close()
+            }
+            drawPath(crownPath, Color(0xFFFFD54F))
+            drawPath(crownPath, outline, style = scratch.outlineStrokeThin)
+        }
+
+        // Piala Emas Berkilau di atas kepala Juara #1 + bintang-bintang kilau berkerlip!
+        if (isChampion) {
+            val trophyCy = headCenterY - headRadius * 1.92f
+            val trophySize = (h * 0.22f).coerceIn(14f, 34f)
+            drawGoldenTrophy(
+                cx = cx,
+                cy = trophyCy,
+                sizePx = trophySize,
+                clockSec = clockSec,
+                outline = outline,
+                scratch = scratch
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawGoldenTrophy(
+    cx: Float,
+    cy: Float,
+    sizePx: Float,
+    clockSec: Float,
+    outline: Color,
+    scratch: RunnerScratchPaths
+) {
+    val halfW = sizePx * 0.56f
+    val halfH = sizePx * 0.52f
+    val goldGradient = Brush.verticalGradient(
+        colors = listOf(
+            Color(0xFFFFF9C4),
+            Color(0xFFFFD54F),
+            Color(0xFFF59E0B),
+            Color(0xFFD97706)
+        ),
+        startY = cy - halfH,
+        endY = cy + halfH
+    )
+
+    // Gagang kiri & kanan piala
+    drawArc(
+        color = outline,
+        startAngle = 90f,
+        sweepAngle = 180f,
+        useCenter = false,
+        topLeft = Offset(cx - halfW * 1.18f, cy - halfH * 0.72f),
+        size = Size(halfW * 0.75f, halfH * 0.90f),
+        style = Stroke(width = (sizePx * 0.16f).coerceAtLeast(2.4f), cap = StrokeCap.Round)
+    )
+    drawArc(
+        color = Color(0xFFFFD54F),
+        startAngle = 90f,
+        sweepAngle = 180f,
+        useCenter = false,
+        topLeft = Offset(cx - halfW * 1.18f, cy - halfH * 0.72f),
+        size = Size(halfW * 0.75f, halfH * 0.90f),
+        style = Stroke(width = (sizePx * 0.09f).coerceAtLeast(1.4f), cap = StrokeCap.Round)
+    )
+    drawArc(
+        color = outline,
+        startAngle = -90f,
+        sweepAngle = 180f,
+        useCenter = false,
+        topLeft = Offset(cx + halfW * 0.43f, cy - halfH * 0.72f),
+        size = Size(halfW * 0.75f, halfH * 0.90f),
+        style = Stroke(width = (sizePx * 0.16f).coerceAtLeast(2.4f), cap = StrokeCap.Round)
+    )
+    drawArc(
+        color = Color(0xFFFFD54F),
+        startAngle = -90f,
+        sweepAngle = 180f,
+        useCenter = false,
+        topLeft = Offset(cx + halfW * 0.43f, cy - halfH * 0.72f),
+        size = Size(halfW * 0.75f, halfH * 0.90f),
+        style = Stroke(width = (sizePx * 0.09f).coerceAtLeast(1.4f), cap = StrokeCap.Round)
+    )
+
+    // Mangkuk piala emas
+    val cupPath = scratch.primaryPath.apply {
+        reset()
+        moveTo(cx - halfW * 0.76f, cy - halfH * 0.85f)
+        lineTo(cx + halfW * 0.76f, cy - halfH * 0.85f)
+        quadraticTo(cx + halfW * 0.68f, cy + halfH * 0.24f, cx + halfW * 0.20f, cy + halfH * 0.34f)
+        lineTo(cx + halfW * 0.20f, cy + halfH * 0.68f)
+        lineTo(cx + halfW * 0.56f, cy + halfH * 0.82f)
+        lineTo(cx + halfW * 0.56f, cy + halfH * 1.02f)
+        lineTo(cx - halfW * 0.56f, cy + halfH * 1.02f)
+        lineTo(cx - halfW * 0.56f, cy + halfH * 0.82f)
+        lineTo(cx - halfW * 0.20f, cy + halfH * 0.68f)
+        lineTo(cx - halfW * 0.20f, cy + halfH * 0.34f)
+        quadraticTo(cx - halfW * 0.68f, cy + halfH * 0.24f, cx - halfW * 0.76f, cy - halfH * 0.85f)
+        close()
+    }
+    drawPath(cupPath, brush = goldGradient)
+    drawPath(cupPath, color = outline, style = scratch.outlineStrokeThin)
+
+    // Alas piala cokelat-emas gelap
+    drawRoundRect(
+        color = Color(0xFF5D4037),
+        topLeft = Offset(cx - halfW * 0.56f, cy + halfH * 0.84f),
+        size = Size(halfW * 1.12f, halfH * 0.24f),
+        cornerRadius = CornerRadius(2.5f, 2.5f)
+    )
+    drawRoundRect(
+        color = outline,
+        topLeft = Offset(cx - halfW * 0.56f, cy + halfH * 0.84f),
+        size = Size(halfW * 1.12f, halfH * 0.24f),
+        cornerRadius = CornerRadius(2.5f, 2.5f),
+        style = scratch.outlineStrokeThin
+    )
+
+    // Garis kilau putih di sisi piala
+    val gleamAlpha = (0.55f + 0.45f * sin(clockSec * 5.8f)).coerceIn(0.25f, 1f)
+    drawLine(
+        color = Color.White.copy(alpha = gleamAlpha),
+        start = Offset(cx - halfW * 0.36f, cy - halfH * 0.62f),
+        end = Offset(cx - halfW * 0.22f, cy + halfH * 0.05f),
+        strokeWidth = (sizePx * 0.10f).coerceAtLeast(1.6f),
+        cap = StrokeCap.Round
+    )
+
+    // Kilauan bintang 4-sudut berkilau di sekitar piala
+    for (s in 0..4) {
+        val angle = clockSec * 1.8f + s * (2f * PI / 5f).toFloat()
+        val pulse = 0.45f + 0.55f * abs(sin(clockSec * 5.2f + s * 1.3f))
+        val orbitRx = sizePx * (0.85f + (s % 2) * 0.25f)
+        val orbitRy = sizePx * (0.62f + (s % 2) * 0.16f)
+        val sx = cx + cos(angle) * orbitRx
+        val sy = cy - halfH * 0.18f + sin(angle) * orbitRy * 0.72f
+        val starR = (sizePx * 0.22f * pulse).coerceAtLeast(2.2f)
+        drawSparkleFourPoint(
+            center = Offset(sx, sy),
+            outerR = starR,
+            color = if (s % 2 == 0) Color(0xFFFFF59D) else Color.White,
+            alpha = (0.55f + 0.45f * pulse).coerceIn(0.3f, 1f),
+            scratch = scratch
+        )
+    }
+}
+
+internal fun DrawScope.drawSparkleFourPoint(
+    center: Offset,
+    outerR: Float,
+    color: Color,
+    alpha: Float,
+    scratch: RunnerScratchPaths
+) {
+    val innerR = outerR * 0.28f
+    val path = scratch.secondaryPath
+    path.reset()
+    path.moveTo(center.x, center.y - outerR)
+    path.lineTo(center.x + innerR, center.y - innerR)
+    path.lineTo(center.x + outerR, center.y)
+    path.lineTo(center.x + innerR, center.y + innerR)
+    path.lineTo(center.x, center.y + outerR)
+    path.lineTo(center.x - innerR, center.y + innerR)
+    path.lineTo(center.x - outerR, center.y)
+    path.lineTo(center.x - innerR, center.y - innerR)
+    path.close()
+    drawPath(path, color.copy(alpha = alpha))
+}
+

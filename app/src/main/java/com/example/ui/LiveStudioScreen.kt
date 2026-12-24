@@ -156,6 +156,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TikTokCyan
 import com.example.ui.theme.TikTokRose
+import com.example.stream.SafeOpenGlView
 import com.pedro.encoder.utils.gl.AspectRatioMode
 import com.pedro.library.view.OpenGlView
 import kotlinx.coroutines.delay
@@ -176,6 +177,7 @@ fun LiveStudioScreen(
     onRequestPermissions: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onAttachOpenGlView: (OpenGlView) -> Unit,
+    onDetachOpenGlView: (OpenGlView) -> Unit = {},
     onHostResume: () -> Unit,
     onHostPause: () -> Unit,
     onToggleLive: () -> Unit,
@@ -294,20 +296,25 @@ fun LiveStudioScreen(
                         .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            OpenGlView(ctx).also { glView ->
+                    if (uiState.streamMode == StreamMode.CAMERA) {
+                        AndroidView(
+                            factory = { ctx ->
+                                SafeOpenGlView(ctx).also { glView ->
+                                    glView.setAspectRatioMode(AspectRatioMode.Fill)
+                                    onAttachOpenGlView(glView)
+                                }
+                            },
+                            update = { glView ->
                                 glView.setAspectRatioMode(AspectRatioMode.Fill)
-                                onAttachOpenGlView(glView)
-                            }
-                        },
-                        update = { glView ->
-                            glView.setAspectRatioMode(AspectRatioMode.Fill)
-                        },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("opengl_preview")
-                    )
+                            },
+                            onRelease = { glView ->
+                                onDetachOpenGlView(glView)
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("opengl_preview")
+                        )
+                    }
                 }
 
                 // 2. Layer Mode Game, Video Gift & HUD Overlay memenuhi layar penuh

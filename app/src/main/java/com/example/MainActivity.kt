@@ -176,6 +176,7 @@ class MainActivity : ComponentActivity() {
                     onRequestPermissions = { permissionLauncher.launch(requiredPermissions) },
                     onRequestOverlayPermission = launchOverlaySettings,
                     onAttachOpenGlView = studioViewModel::attachOpenGlView,
+                    onDetachOpenGlView = studioViewModel::detachOpenGlView,
                     onHostResume = studioViewModel::onHostResume,
                     onHostPause = studioViewModel::onHostPause,
                     onToggleLive = {

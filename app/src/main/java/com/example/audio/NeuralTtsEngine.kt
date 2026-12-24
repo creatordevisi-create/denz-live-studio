@@ -93,6 +93,8 @@ class NeuralTtsEngine(context: Context) {
     private var sherpaOfflineTts: Any? = null
     private var sherpaGenerateMethod: java.lang.reflect.Method? = null
     private var sherpaReleaseMethod: java.lang.reflect.Method? = null
+    @Volatile
+    private var sherpaInitError: String? = null
     private var activeAudioTrack: AudioTrack? = null
     private var activePlaybackJob: Job? = null
     private var downloadJob: Job? = null
@@ -109,9 +111,17 @@ class NeuralTtsEngine(context: Context) {
 
     init {
         initAndroidTtsFallback()
+        val hasModelFiles = findOnnxModelFiles() != null
+        if (isSherpaLibraryAvailable && hasModelFiles && !prefs.contains(KEY_NEURAL_ENABLED)) {
+            isNeuralEnabled = true
+            prefs.edit().putBoolean(KEY_NEURAL_ENABLED, true).apply()
+        }
         refreshModelState()
-        if (isNeuralEnabled && isSherpaLibraryAvailable && findOnnxModelFiles() != null) {
-            engineScope.launch { initializeSherpaEngineIfPossible() }
+        if (isNeuralEnabled && isSherpaLibraryAvailable && hasModelFiles) {
+            engineScope.launch {
+                initializeSherpaEngineIfPossible()
+                refreshModelState()
+            }
         }
     }
 
@@ -228,6 +238,8 @@ class NeuralTtsEngine(context: Context) {
                 "Aktif (Neural) • ${formatSizeMb(totalBytes)} tersimpan di perangkat"
             !isSherpaLibraryAvailable ->
                 "Model terunduh (${formatSizeMb(totalBytes)}) • Tambahkan sherpa-onnx.aar di app/libs untuk aktivasi neural"
+            sherpaInitError != null && isNeuralEnabled ->
+                "Gagal memuat Sherpa-ONNX (${sherpaInitError}) • Menggunakan TTS bawaan HP"
             isNeuralEnabled ->
                 "Model siap (${formatSizeMb(totalBytes)}) • Menyiapkan mesin neural…"
             else ->
@@ -594,12 +606,13 @@ class NeuralTtsEngine(context: Context) {
             if (sherpaOfflineTts != null) return
         }
         try {
+            sherpaInitError = null
             val vitsConfigClass = Class.forName(SHERPA_VITS_CONFIG_CLASS)
             val modelConfigClass = Class.forName(SHERPA_MODEL_CONFIG_CLASS)
             val ttsConfigClass = Class.forName(SHERPA_TTS_CONFIG_CLASS)
             val offlineTtsClass = Class.forName(SHERPA_OFFLINE_TTS_CLASS)
 
-            val vitsConfig = vitsConfigClass.getDeclaredConstructor().newInstance()
+            val vitsConfig = instantiateConfigClass(vitsConfigClass)
             setFieldIfExists(vitsConfig, "model", files.modelFile.absolutePath)
             files.tokensFile?.let { setFieldIfExists(vitsConfig, "tokens", it.absolutePath) }
             files.lexiconFile?.let { setFieldIfExists(vitsConfig, "lexicon", it.absolutePath) }
@@ -608,13 +621,13 @@ class NeuralTtsEngine(context: Context) {
             setFieldIfExists(vitsConfig, "noiseScaleW", 0.8f)
             setFieldIfExists(vitsConfig, "lengthScale", 1.0f)
 
-            val modelConfig = modelConfigClass.getDeclaredConstructor().newInstance()
+            val modelConfig = instantiateConfigClass(modelConfigClass)
             setFieldIfExists(modelConfig, "vits", vitsConfig)
             setFieldIfExists(modelConfig, "numThreads", 2)
             setFieldIfExists(modelConfig, "debug", false)
             setFieldIfExists(modelConfig, "provider", "cpu")
 
-            val ttsConfig = ttsConfigClass.getDeclaredConstructor().newInstance()
+            val ttsConfig = instantiateConfigClass(ttsConfigClass)
             setFieldIfExists(ttsConfig, "model", modelConfig)
 
             val constructor = offlineTtsClass.constructors.firstOrNull { ctor ->
@@ -634,7 +647,10 @@ class NeuralTtsEngine(context: Context) {
             val genMethod = offlineTtsClass.methods.firstOrNull { m ->
                 m.name == "generate" && m.parameterCount == 3 &&
                     m.parameterTypes[0] == String::class.java
-            } ?: throw NoSuchMethodException("Method OfflineTts.generate(String, Int, Float) tidak ditemukan")
+            } ?: offlineTtsClass.methods.firstOrNull { m ->
+                m.name == "generate" && m.parameterCount == 1 &&
+                    m.parameterTypes[0] == String::class.java
+            } ?: throw NoSuchMethodException("Method OfflineTts.generate tidak ditemukan")
 
             val relMethod = offlineTtsClass.methods.firstOrNull { m ->
                 m.name == "release" && m.parameterCount == 0
@@ -647,8 +663,37 @@ class NeuralTtsEngine(context: Context) {
             }
             Log.i(TAG, "Sherpa-ONNX OfflineTts siap dengan model ${files.modelFile.name}")
         } catch (t: Throwable) {
+            sherpaInitError = t.message ?: t.javaClass.simpleName
             Log.w(TAG, "Gagal inisialisasi Sherpa-ONNX, fallback ke Android TTS", t)
             releaseSherpaInstance()
+        }
+    }
+
+    private fun instantiateConfigClass(clazz: Class<*>): Any {
+        return try {
+            clazz.getDeclaredConstructor().newInstance()
+        } catch (_: NoSuchMethodException) {
+            val defaultCtor = clazz.constructors.firstOrNull { ctor ->
+                ctor.parameterTypes.lastOrNull()?.name == "kotlin.jvm.internal.DefaultConstructorMarker"
+            } ?: throw NoSuchMethodException("Constructor default ${clazz.simpleName} tidak ditemukan")
+            val paramTypes = defaultCtor.parameterTypes
+            val markerIdx = paramTypes.lastIndex
+            val args = Array<Any?>(paramTypes.size) { idx ->
+                val type = paramTypes[idx]
+                when {
+                    idx == markerIdx -> null
+                    // Bitmask int sebelum DefaultConstructorMarker -> semua bit 1 agar Kotlin memakai nilai default
+                    type == Int::class.javaPrimitiveType && idx >= markerIdx - 2 -> -1
+                    type == Boolean::class.javaPrimitiveType -> false
+                    type == Int::class.javaPrimitiveType -> 0
+                    type == Long::class.javaPrimitiveType -> 0L
+                    type == Float::class.javaPrimitiveType -> 0f
+                    type == Double::class.javaPrimitiveType -> 0.0
+                    type == String::class.java -> ""
+                    else -> null
+                }
+            }
+            defaultCtor.newInstance(*args)
         }
     }
 
@@ -660,7 +705,11 @@ class NeuralTtsEngine(context: Context) {
             genMethod = sherpaGenerateMethod ?: return false
         }
         return try {
-            val audioObj = genMethod.invoke(instance, text, 0, speed) ?: return false
+            val audioObj = if (genMethod.parameterCount == 3) {
+                genMethod.invoke(instance, text, 0, speed)
+            } else {
+                genMethod.invoke(instance, text)
+            } ?: return false
             val samplesMethod = audioObj.javaClass.methods.firstOrNull { it.name == "getSamples" }
             val sampleRateMethod = audioObj.javaClass.methods.firstOrNull { it.name == "getSampleRate" }
             val samples = (samplesMethod?.invoke(audioObj)

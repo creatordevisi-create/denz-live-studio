@@ -119,6 +119,7 @@ private fun LocalVideoPlayerLayer(
 ) {
     val context = LocalContext.current
     val mediaPlayerHolder = androidx.compose.runtime.remember { arrayOfNulls<MediaPlayer>(1) }
+    val surfaceHolder = androidx.compose.runtime.remember { arrayOfNulls<Surface>(1) }
 
     DisposableEffect(videoUriString) {
         onDispose {
@@ -128,6 +129,11 @@ private fun LocalVideoPlayerLayer(
             } catch (_: Exception) {
             }
             mediaPlayerHolder[0] = null
+            try {
+                surfaceHolder[0]?.release()
+            } catch (_: Exception) {
+            }
+            surfaceHolder[0] = null
         }
     }
 
@@ -142,7 +148,9 @@ private fun LocalVideoPlayerLayer(
                         height: Int
                     ) {
                         try {
+                            surfaceHolder[0]?.release()
                             val surface = Surface(surfaceTexture)
+                            surfaceHolder[0] = surface
                             val player = MediaPlayer().apply {
                                 setDataSource(context, Uri.parse(videoUriString))
                                 setSurface(surface)
@@ -174,6 +182,11 @@ private fun LocalVideoPlayerLayer(
                         } catch (_: Exception) {
                         }
                         mediaPlayerHolder[0] = null
+                        try {
+                            surfaceHolder[0]?.release()
+                        } catch (_: Exception) {
+                        }
+                        surfaceHolder[0] = null
                         return true
                     }
 

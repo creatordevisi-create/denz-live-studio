@@ -34,6 +34,40 @@ import com.pedro.library.view.OpenGlView
 import java.io.InputStream
 import kotlin.math.abs
 
+class SafeOpenGlView(context: Context) : OpenGlView(context) {
+    @Volatile
+    private var glSessionActive = false
+
+    override fun start() {
+        if (isRunning || glSessionActive) return
+        glSessionActive = true
+        try {
+            super.start()
+        } catch (t: Throwable) {
+            glSessionActive = false
+            throw t
+        }
+    }
+
+    override fun stop() {
+        if (!isRunning && !glSessionActive) return
+        glSessionActive = false
+        try {
+            super.stop()
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        if (!isRunning && !glSessionActive) return
+        glSessionActive = false
+        try {
+            super.surfaceDestroyed(holder)
+        } catch (_: Exception) {
+        }
+    }
+}
+
 class LiveStreamManager(
     private val context: Context,
     private val onConnectionSuccess: () -> Unit,
@@ -45,6 +79,7 @@ class LiveStreamManager(
 
     private var rtmpCamera2: RtmpCamera2? = null
     private var openGlView: OpenGlView? = null
+    private var surfaceCallback: SurfaceHolder.Callback? = null
     private var isSurfaceReady = false
     private var isFrontCamera = true
     private var lastPreviewWidth = 1080
@@ -94,11 +129,14 @@ class LiveStreamManager(
 
     fun attachOpenGlView(view: OpenGlView) {
         if (openGlView === view) return
+        openGlView?.let { prevView ->
+            detachOpenGlView(prevView)
+        }
         openGlView = view
         applyPreviewAspectRatio(view)
         rtmpCamera2 = RtmpCamera2(view, connectChecker)
 
-        view.holder.addCallback(object : SurfaceHolder.Callback {
+        val callback = object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
                 isSurfaceReady = holder.surface?.isValid == true
                 if (isSurfaceReady) {
@@ -126,19 +164,28 @@ class LiveStreamManager(
             override fun surfaceDestroyed(holder: SurfaceHolder) {
                 isSurfaceReady = false
                 val camera = rtmpCamera2 ?: return
-                if (camera.isStreaming) {
-                    camera.stopStream()
-                }
-                // OpenGlView.surfaceDestroyed() already stops its GL thread;
-                // only stopPreview() if preview is still active and GL is still running.
-                if (camera.isOnPreview && view.isRunning) {
-                    try {
-                        camera.stopPreview()
-                    } catch (_: Exception) {
+                try {
+                    if (camera.isStreaming) {
+                        camera.stopStream()
                     }
+                    if (camera.isOnPreview) {
+                        camera.stopPreview()
+                    }
+                } catch (_: Exception) {
                 }
             }
-        })
+        }
+        surfaceCallback = callback
+        view.holder.addCallback(callback)
+    }
+
+    fun detachOpenGlView(view: OpenGlView) {
+        if (openGlView !== view) return
+        surfaceCallback?.let { cb ->
+            runCatching { view.holder.removeCallback(cb) }
+        }
+        surfaceCallback = null
+        release()
     }
 
     fun onHostResume() {
@@ -398,7 +445,8 @@ class LiveStreamManager(
 
     fun setTextOverlay(enabled: Boolean, text: String) {
         val camera = rtmpCamera2 ?: return
-        if (!isSurfaceReady) return
+        val view = openGlView ?: return
+        if (!isSurfaceReady || !view.isRunning) return
         try {
             textFilter?.let { existing ->
                 camera.glInterface.removeFilter(existing)
@@ -421,7 +469,8 @@ class LiveStreamManager(
 
     fun showGiftOverlay(username: String, giftName: String, durationMs: Long = 4000L) {
         val camera = rtmpCamera2 ?: return
-        if (!isSurfaceReady) return
+        val view = openGlView ?: return
+        if (!isSurfaceReady || !view.isRunning) return
 
         clearGiftOverlay()
         try {
@@ -445,7 +494,8 @@ class LiveStreamManager(
 
     fun showGiftGifOverlay(gifStream: InputStream, durationMs: Long = 4000L) {
         val camera = rtmpCamera2 ?: return
-        if (!isSurfaceReady) return
+        val view = openGlView ?: return
+        if (!isSurfaceReady || !view.isRunning) return
 
         clearGiftOverlay()
         try {
@@ -469,24 +519,33 @@ class LiveStreamManager(
     fun clearGiftOverlay() {
         clearGiftRunnable?.let { mainHandler.removeCallbacks(it) }
         clearGiftRunnable = null
-        val camera = rtmpCamera2 ?: return
-        try {
-            giftImageFilter?.let {
-                camera.glInterface.removeFilter(it)
-                giftImageFilter = null
+        val camera = rtmpCamera2
+        val view = openGlView
+        if (camera != null && view != null && view.isRunning) {
+            try {
+                giftImageFilter?.let {
+                    camera.glInterface.removeFilter(it)
+                }
+                giftGifFilter?.let {
+                    camera.glInterface.removeFilter(it)
+                }
+            } catch (_: Exception) {
             }
-            giftGifFilter?.let {
-                camera.glInterface.removeFilter(it)
-                giftGifFilter = null
-            }
-        } catch (_: Exception) {
         }
+        giftImageFilter = null
+        giftGifFilter = null
     }
 
     fun isStreaming(): Boolean = rtmpCamera2?.isStreaming == true
 
     fun release() {
         clearGiftOverlay()
+        surfaceCallback?.let { cb ->
+            openGlView?.let { view ->
+                runCatching { view.holder.removeCallback(cb) }
+            }
+        }
+        surfaceCallback = null
         val camera = rtmpCamera2
         try {
             if (camera?.isStreaming == true) {
@@ -498,6 +557,7 @@ class LiveStreamManager(
         } catch (_: Exception) {
         }
         activeEffectFilters.clear()
+        textFilter = null
         rtmpCamera2 = null
         openGlView = null
         isSurfaceReady = false

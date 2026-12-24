@@ -166,6 +166,10 @@ class IndonesianTtsManager(
         }
     }
 
+    fun hasQueuedOrSpeaking(): Boolean = synchronized(lock) {
+        isSpeaking || pendingQueue.isNotEmpty()
+    }
+
     fun speakGreetingIfAllowed(username: String): Boolean {
         val cleanName = sanitizeDisplayName(username)
         val userKey = cleanName.lowercase(Locale.ROOT)
