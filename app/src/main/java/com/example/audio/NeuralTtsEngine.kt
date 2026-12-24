@@ -28,6 +28,7 @@ import java.io.FileOutputStream
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 
 enum class NeuralTtsModelState {
@@ -1363,15 +1364,15 @@ class NeuralTtsEngine(context: Context) {
 
         val espeakDirs = modelDir.walkTopDown()
             .filter { it.isDirectory && it.name.equals("espeak-ng-data", ignoreCase = true) }
-            .filter { countFilesInDir(it) > 0 }
+            .filter { countFilesInDir(it) > 0 && hasPhontabOrPhonindex(it) }
             .toList()
         val dataDir = espeakDirs.firstOrNull { dir ->
             dir.parentFile == onnxParent &&
-                REQUIRED_ESPEAK_FILES.all { req -> File(dir, req).let { f -> f.isFile && f.length() > 0L } }
+                REQUIRED_ESPEAK_FILES.all { req -> hasEspeakFile(dir, req) }
         } ?: espeakDirs.firstOrNull { dir ->
-            REQUIRED_ESPEAK_FILES.all { req -> File(dir, req).let { f -> f.isFile && f.length() > 0L } }
+            REQUIRED_ESPEAK_FILES.all { req -> hasEspeakFile(dir, req) }
         } ?: espeakDirs.firstOrNull { dir ->
-            CORE_ESPEAK_FILES.all { req -> File(dir, req).let { f -> f.isFile && f.length() > 0L } }
+            CORE_ESPEAK_FILES.all { req -> hasEspeakFile(dir, req) }
         } ?: espeakDirs.firstOrNull { dir ->
             dir.parentFile == onnxParent
         } ?: espeakDirs.maxByOrNull { dir ->
@@ -1394,7 +1395,26 @@ class NeuralTtsEngine(context: Context) {
 
     private fun countFilesInDir(dir: File): Int {
         if (!dir.exists() || !dir.isDirectory) return 0
-        return dir.walkTopDown().count { it.isFile && it.length() > 0L }
+        return dir.walkTopDown().filter { it.isFile }.count()
+    }
+
+    private fun hasEspeakFile(dir: File, fileName: String): Boolean {
+        if (!dir.exists() || !dir.isDirectory) return false
+        val direct = File(dir, fileName)
+        if (direct.isFile && direct.length() > 0L) return true
+        return dir.walkTopDown().any {
+            it.isFile && it.length() > 0L && it.name.equals(fileName, ignoreCase = true)
+        }
+    }
+
+    private fun hasPhontabOrPhonindex(dir: File): Boolean {
+        if (!dir.exists() || !dir.isDirectory) return false
+        return dir.walkTopDown().any {
+            it.isFile &&
+                it.length() > 0L &&
+                (it.name.equals("phontab", ignoreCase = true) ||
+                    it.name.equals("phonindex", ignoreCase = true))
+        }
     }
 
     private fun buildEmptySamplesDiagnostic(sampleRate: Int?): String {
@@ -1418,10 +1438,13 @@ class NeuralTtsEngine(context: Context) {
         } else {
             0
         }
+        val hasPhontab = dataDirFile != null && hasEspeakFile(dataDirFile, "phontab")
+        val hasPhonindex = dataDirFile != null && hasEspeakFile(dataDirFile, "phonindex")
+        val keyStatus = "phontab=${if (hasPhontab) "ada" else "tidak"}, phonindex=${if (hasPhonindex) "ada" else "tidak"}"
         val dataDirDesc = if (dataDirFile != null && dataDirFile.isDirectory && fileCount > 0) {
-            "ditemukan (${dataDirFile.absolutePath}, $fileCount file)"
+            "ditemukan (${dataDirFile.absolutePath}, $fileCount file, $keyStatus)"
         } else if (dataDirFile != null && dataDirFile.isDirectory) {
-            "KOSONG (${dataDirFile.absolutePath}, 0 file)"
+            "KOSONG (${dataDirFile.absolutePath}, 0 file, $keyStatus)"
         } else {
             "TIDAK ditemukan (${dataDirFile?.absolutePath ?: "null"}, 0 file)"
         }
@@ -1448,10 +1471,10 @@ class NeuralTtsEngine(context: Context) {
             return "Folder espeak-ng-data tidak ditemukan di ${modelDir.absolutePath}"
         }
         val hasValidEspeak = espeakDirs.any { dir ->
-            CORE_ESPEAK_FILES.all { req -> File(dir, req).let { f -> f.isFile && f.length() > 0L } }
+            countFilesInDir(dir) > 0 && hasPhontabOrPhonindex(dir)
         }
         if (!hasValidEspeak) {
-            return "Isi folder espeak-ng-data tidak lengkap (phondata/phonindex/phontab/intonations)"
+            return "Isi folder espeak-ng-data tidak lengkap (phontab/phonindex tidak ditemukan)"
         }
         return "File model TTS tidak lengkap di ${modelDir.absolutePath}"
     }
@@ -1469,23 +1492,35 @@ class NeuralTtsEngine(context: Context) {
         }
     }
 
-    private fun detectCommonRootPrefix(zipFile: File): String? {
+    private fun normalizeZipEntryName(rawEntryName: String): String {
+        var normalized = rawEntryName.replace('\\', '/')
+        while (normalized.startsWith("./") || normalized.startsWith("/")) {
+            normalized = if (normalized.startsWith("./")) {
+                normalized.removePrefix("./")
+            } else {
+                normalized.removePrefix("/")
+            }
+        }
+        return normalized
+    }
+
+    private fun detectCommonRootPrefixFromNames(entries: List<Pair<String, Boolean>>): String? {
         val topSegments = mutableSetOf<String>()
         var hasRootLevelFile = false
-        ZipInputStream(BufferedInputStream(zipFile.inputStream())).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                val normalized = entry.name.replace('\\', '/').trimStart('/')
-                if (normalized.isNotBlank() && !normalized.startsWith("__MACOSX/")) {
-                    val slashIdx = normalized.indexOf('/')
-                    if (slashIdx > 0) {
-                        topSegments.add(normalized.substring(0, slashIdx))
-                    } else if (!entry.isDirectory) {
-                        hasRootLevelFile = true
-                    }
-                }
-                zis.closeEntry()
-                entry = zis.nextEntry
+        for ((rawName, isDir) in entries) {
+            val normalized = normalizeZipEntryName(rawName)
+            if (normalized.isBlank() ||
+                normalized == "." ||
+                normalized == "__MACOSX" ||
+                normalized.startsWith("__MACOSX/")
+            ) {
+                continue
+            }
+            val slashIdx = normalized.indexOf('/')
+            if (slashIdx > 0) {
+                topSegments.add(normalized.substring(0, slashIdx))
+            } else if (!isDir) {
+                hasRootLevelFile = true
             }
         }
         if (hasRootLevelFile || topSegments.size != 1) return null
@@ -1498,41 +1533,166 @@ class NeuralTtsEngine(context: Context) {
         }
     }
 
+    private fun resolveSafeZipTarget(
+        canonicalTarget: File,
+        canonicalTargetPrefix: String,
+        relativePath: String,
+        rawEntryName: String
+    ): File {
+        val segments = relativePath.split('/').filter { it.isNotEmpty() }
+        if (segments.any { it == ".." }) {
+            throw SecurityException("Entri zip tidak valid (path traversal): $rawEntryName")
+        }
+        val outFile = File(canonicalTarget, relativePath).canonicalFile
+        if (outFile.path != canonicalTarget.path && !outFile.path.startsWith(canonicalTargetPrefix)) {
+            throw SecurityException("Entri zip tidak valid: $rawEntryName")
+        }
+        return outFile
+    }
+
+    private fun ensureParentDirectory(outFile: File) {
+        val parent = outFile.parentFile ?: return
+        if (parent.isFile) {
+            parent.delete()
+        }
+        if (!parent.exists()) {
+            parent.mkdirs()
+        }
+        if (!parent.isDirectory) {
+            throw java.io.IOException("Gagal membuat direktori induk: ${parent.absolutePath}")
+        }
+    }
+
     private fun unzipSafely(zipFile: File, targetDir: File) {
+        if (!targetDir.exists()) {
+            targetDir.mkdirs()
+        }
         val canonicalTarget = targetDir.canonicalFile
-        val rootPrefixToStrip = detectCommonRootPrefix(zipFile)
-        ZipInputStream(BufferedInputStream(zipFile.inputStream())).use { zis ->
-            var entry = zis.nextEntry
-            val buffer = ByteArray(16 * 1024)
-            while (entry != null) {
-                val rawName = entry.name.replace('\\', '/').trimStart('/')
-                val strippedName = if (rootPrefixToStrip != null && rawName.startsWith(rootPrefixToStrip)) {
-                    rawName.removePrefix(rootPrefixToStrip)
-                } else {
-                    rawName
+        val canonicalTargetPrefix = if (canonicalTarget.path.endsWith(File.separator)) {
+            canonicalTarget.path
+        } else {
+            canonicalTarget.path + File.separator
+        }
+
+        val usedZipFile = try {
+            ZipFile(zipFile).use { zip ->
+                val allEntries = zip.entries().toList()
+                val prefixToStrip = detectCommonRootPrefixFromNames(
+                    allEntries.map { it.name to it.isDirectory }
+                )
+                val buffer = ByteArray(16 * 1024)
+                for (entry in allEntries) {
+                    extractZipEntry(
+                        rawEntryName = entry.name,
+                        isDirectoryEntry = entry.isDirectory,
+                        prefixToStrip = prefixToStrip,
+                        canonicalTarget = canonicalTarget,
+                        canonicalTargetPrefix = canonicalTargetPrefix,
+                        buffer = buffer,
+                        copyStream = { fos ->
+                            zip.getInputStream(entry).use { entryIn ->
+                                while (true) {
+                                    val count = entryIn.read(buffer)
+                                    if (count < 0) break
+                                    fos.write(buffer, 0, count)
+                                }
+                            }
+                        }
+                    )
                 }
-                if (strippedName.isNotBlank() && !strippedName.startsWith("__MACOSX/")) {
-                    val outFile = File(targetDir, strippedName).canonicalFile
-                    if (!outFile.path.startsWith(canonicalTarget.path + File.separator) &&
-                        outFile.path != canonicalTarget.path
-                    ) {
-                        throw SecurityException("Entri zip tidak valid: ${entry.name}")
-                    }
-                    if (entry.isDirectory) {
-                        outFile.mkdirs()
-                    } else {
-                        outFile.parentFile?.mkdirs()
-                        FileOutputStream(outFile).use { fos ->
+            }
+            true
+        } catch (t: Throwable) {
+            if (t is SecurityException) throw t
+            Log.w(TAG, "ZipFile gagal membuka arsip, mencoba fallback ZipInputStream", t)
+            false
+        }
+
+        if (!usedZipFile) {
+            val scanEntries = mutableListOf<Pair<String, Boolean>>()
+            ZipInputStream(BufferedInputStream(zipFile.inputStream())).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    scanEntries.add(entry.name to entry.isDirectory)
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+            val prefixToStrip = detectCommonRootPrefixFromNames(scanEntries)
+            ZipInputStream(BufferedInputStream(zipFile.inputStream())).use { zis ->
+                var entry = zis.nextEntry
+                val buffer = ByteArray(16 * 1024)
+                while (entry != null) {
+                    extractZipEntry(
+                        rawEntryName = entry.name,
+                        isDirectoryEntry = entry.isDirectory,
+                        prefixToStrip = prefixToStrip,
+                        canonicalTarget = canonicalTarget,
+                        canonicalTargetPrefix = canonicalTargetPrefix,
+                        buffer = buffer,
+                        copyStream = { fos ->
                             while (true) {
                                 val count = zis.read(buffer)
                                 if (count < 0) break
                                 fos.write(buffer, 0, count)
                             }
                         }
-                    }
+                    )
+                    zis.closeEntry()
+                    entry = zis.nextEntry
                 }
-                zis.closeEntry()
-                entry = zis.nextEntry
+            }
+        }
+    }
+
+    private inline fun extractZipEntry(
+        rawEntryName: String,
+        isDirectoryEntry: Boolean,
+        prefixToStrip: String?,
+        canonicalTarget: File,
+        canonicalTargetPrefix: String,
+        buffer: ByteArray,
+        copyStream: (FileOutputStream) -> Unit
+    ) {
+        val normalized = normalizeZipEntryName(rawEntryName)
+        val stripped = if (prefixToStrip != null && normalized.startsWith(prefixToStrip)) {
+            normalized.removePrefix(prefixToStrip)
+        } else {
+            normalized
+        }.trimStart('/')
+
+        if (stripped.isBlank() ||
+            stripped == "." ||
+            stripped == "__MACOSX" ||
+            stripped.startsWith("__MACOSX/")
+        ) {
+            return
+        }
+
+        val isDir = isDirectoryEntry || stripped.endsWith("/")
+        val cleanRelative = stripped.trimEnd('/')
+        if (cleanRelative.isBlank()) return
+
+        val outFile = resolveSafeZipTarget(
+            canonicalTarget = canonicalTarget,
+            canonicalTargetPrefix = canonicalTargetPrefix,
+            relativePath = cleanRelative,
+            rawEntryName = rawEntryName
+        )
+
+        if (isDir) {
+            if (outFile.exists() && outFile.isFile) {
+                outFile.delete()
+            }
+            outFile.mkdirs()
+        } else {
+            ensureParentDirectory(outFile)
+            if (outFile.exists() && outFile.isDirectory) {
+                outFile.deleteRecursively()
+            }
+            FileOutputStream(outFile).use { fos ->
+                copyStream(fos)
+                fos.flush()
             }
         }
     }
