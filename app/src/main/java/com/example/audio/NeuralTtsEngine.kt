@@ -1014,14 +1014,23 @@ class NeuralTtsEngine(context: Context) {
                 )
             }
 
+            val dataDirEntries = dataDirFile.list()
+            if (!dataDirFile.isDirectory || !dataDirFile.canRead() || dataDirEntries.isNullOrEmpty()) {
+                throw IllegalStateException(
+                    "Folder espeak-ng-data tidak dapat dibaca atau kosong di ${cleanAbsolutePath(dataDirFile)} " +
+                        "(isDir=${dataDirFile.isDirectory}, canRead=${dataDirFile.canRead()}, entries=${dataDirEntries?.size ?: -1})"
+                )
+            }
+
             val modelAbsPath = cleanAbsolutePath(modelFile)
             val tokensAbsPath = cleanAbsolutePath(tokensFile)
             val dataDirAbsPath = cleanAbsolutePath(dataDirFile)
+            val sherpaVersion = detectSherpaVersion(offlineTtsClass)
 
             Log.i(
                 TAG,
-                "Inisialisasi Sherpa-ONNX OfflineTts -> onnx=$modelAbsPath (${formatSizeMb(modelFile.length())}), " +
-                    "tokens=$tokensAbsPath, dataDir=$dataDirAbsPath (${countFilesInDir(dataDirFile)} file), lexicon=\"\""
+                "Inisialisasi Sherpa-ONNX OfflineTts (version=$sherpaVersion) -> onnx=$modelAbsPath (${formatSizeMb(modelFile.length())}), " +
+                    "tokens=$tokensAbsPath, dataDir=$dataDirAbsPath (${countFilesInDir(dataDirFile)} file, canRead=${dataDirFile.canRead()}), lexicon=\"\""
             )
 
             val vitsConfig = instantiateConfigClass(vitsConfigClass)
@@ -2166,6 +2175,41 @@ class NeuralTtsEngine(context: Context) {
         }
     }
 
+    private fun detectSherpaVersion(offlineTtsClass: Class<*>?): String {
+        val candidateClasses = listOfNotNull(
+            runCatching { Class.forName("com.k2fsa.sherpa.onnx.VersionKt") }.getOrNull(),
+            runCatching { Class.forName("com.k2fsa.sherpa.onnx.SherpaOnnx") }.getOrNull(),
+            offlineTtsClass
+        )
+        for (cls in candidateClasses) {
+            val methodValue = listOf("getVersion", "version").firstNotNullOfOrNull { name ->
+                runCatching {
+                    val m = cls.getMethod(name)
+                    if (java.lang.reflect.Modifier.isStatic(m.modifiers) && m.parameterCount == 0) {
+                        m.invoke(null)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                    } else null
+                }.getOrNull()
+            }
+            if (!methodValue.isNullOrBlank()) return methodValue
+
+            val fieldValue = listOf("version", "VERSION", "VERSION_NAME").firstNotNullOfOrNull { name ->
+                runCatching {
+                    val f = cls.getField(name)
+                    if (java.lang.reflect.Modifier.isStatic(f.modifiers)) {
+                        f.get(null)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                    } else null
+                }.getOrNull()
+            }
+            if (!fieldValue.isNullOrBlank()) return fieldValue
+
+            val pkgVer = runCatching {
+                cls.getPackage()?.implementationVersion?.trim()?.takeIf { it.isNotEmpty() }
+            }.getOrNull()
+            if (!pkgVer.isNullOrBlank()) return pkgVer
+        }
+        return "tidak diketahui (AAR tanpa metadata versi)"
+    }
+
     private fun buildEmptySamplesDiagnostic(
         sampleRate: Int?,
         ttsInstance: Any? = synchronized(lock) { sherpaOfflineTts },
@@ -2180,6 +2224,8 @@ class NeuralTtsEngine(context: Context) {
         val tokensFile = resolved?.tokensFile
         val dataDirFile = resolved?.dataDir
 
+        val sherpaVersion = detectSherpaVersion(ttsInstance?.javaClass)
+
         val modelDesc = if (modelFile != null && modelFile.isFile && modelFile.length() > 0L) {
             "ditemukan (${cleanAbsolutePath(modelFile)}, ${formatSizeMb(modelFile.length())})"
         } else {
@@ -2193,13 +2239,15 @@ class NeuralTtsEngine(context: Context) {
         }
         val dataDirDesc = if (dataDirFile != null && dataDirFile.isDirectory) {
             val fileCount = countFilesInDir(dataDirFile)
+            val isReadable = dataDirFile.canRead() && !dataDirFile.list().isNullOrEmpty()
             val langDir = dataDirFile.walkTopDown().firstOrNull {
                 it.isDirectory && it.name.equals("lang", ignoreCase = true)
             }
             val langFiles = countFilesInDir(langDir)
             val hasIdDictExact = File(dataDirFile, "id_dict").let { it.isFile && it.length() > 0L }
             val hasLangPozIdExact = File(File(File(dataDirFile, "lang"), "poz"), "id").let { it.isFile && it.length() > 0L }
-            val checks = "phontab=${if (hasEspeakFile(dataDirFile, "phontab")) "ada" else "tidak"}, " +
+            val checks = "readable=${if (isReadable) "ya" else "TIDAK"}, " +
+                "phontab=${if (hasEspeakFile(dataDirFile, "phontab")) "ada" else "tidak"}, " +
                 "phonindex=${if (hasEspeakFile(dataDirFile, "phonindex")) "ada" else "tidak"}, " +
                 "phondata=${if (hasEspeakFile(dataDirFile, "phondata")) "ada" else "tidak"}, " +
                 "intonations=${if (hasEspeakFile(dataDirFile, "intonations")) "ada" else "tidak"}, " +
@@ -2211,6 +2259,7 @@ class NeuralTtsEngine(context: Context) {
             "TIDAK ditemukan (${dataDirFile?.absolutePath ?: "null"}, 0 file)"
         }
 
+        val nativeLog = captureRelevantNativeLogcat()
         val ttsSr = querySherpaIntMethod(ttsInstance, "sampleRate", "getSampleRate")
         val ttsSpeakers = querySherpaIntMethod(ttsInstance, "numSpeakers", "getNumSpeakers")
         val availableGenOverloads = ttsInstance?.javaClass?.methods
@@ -2225,6 +2274,7 @@ class NeuralTtsEngine(context: Context) {
 
         val parts = mutableListOf(
             "Sampel audio kosong (0 samples)",
+            "sherpaVersion=$sherpaVersion",
             if (attemptedText != null) "text=\"$attemptedText\"" else "text=N/A",
             "method=${selectedMethod?.let { formatMethodSignature(it) } ?: "N/A"}",
             if (!attemptSummary.isNullOrBlank()) "attempts=[$attemptSummary]" else "attempts=N/A",
@@ -2232,12 +2282,18 @@ class NeuralTtsEngine(context: Context) {
             "overloads=[$availableGenOverloads]",
             "lexicon=\"\""
         )
+        if (nativeLog.contains("no frontend available", ignoreCase = true)) {
+            parts.add(
+                "hint=AAR sherpa-onnx terpasang TIDAK memiliki frontend espeak-ng (kemungkinan versi v2.x+). " +
+                    "Build ulang APK lewat GitHub Actions terbaru (terkunci ke v1.x dengan espeak-ng)."
+            )
+        }
         if (haloComparisonResult != null) {
             parts.add("haloTest=$haloComparisonResult")
         }
         parts.add("modelDir=[${listModelDirSummary()}]")
         parts.add("onnxMeta=[${inspectOnnxMetadataPreview(modelFile)}]")
-        parts.add("nativeLog=[${captureRelevantNativeLogcat()}]")
+        parts.add("nativeLog=[$nativeLog]")
         parts.add("modelPath=$modelDesc")
         parts.add("tokensPath=$tokensDesc")
         parts.add("dataDir=$dataDirDesc")

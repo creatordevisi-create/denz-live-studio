@@ -43,13 +43,13 @@ jobs:
             fi
           fi
 
-      - name: Download Sherpa-ONNX Android AAR
+      - name: Download Sherpa-ONNX Android AAR (v1.x with espeak-ng)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p app/libs
-          AAR_URL=$(python3 - <<'EOF'
-          import json, os, re, sys, urllib.request
+          python3 - <<'EOF'
+          import json, os, re, sys, urllib.request, zipfile
 
           headers = {
               "Accept": "application/vnd.github+json",
@@ -59,41 +59,93 @@ jobs:
           if token:
               headers["Authorization"] = f"Bearer {token}"
 
-          req = urllib.request.Request(
-              "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases?per_page=10",
-              headers=headers
-          )
-          with urllib.request.urlopen(req, timeout=30) as resp:
-              releases = json.loads(resp.read().decode("utf-8"))
+          excluded_tokens = ("lite", "minimal", "no-tts", "without-tts", "no-espeak")
+          tag_re = re.compile(r"^v(1)\.(\d+)\.(\d+)$")
+          asset_re = re.compile(r"^sherpa-onnx-v?1\.\d+\.\d+\.aar$")
 
-          preferred = None
-          fallback = None
-          for rel in releases:
-              if rel.get("draft"):
-                  continue
-              for asset in rel.get("assets", []):
-                  name = asset.get("name", "")
-                  url = asset.get("browser_download_url", "")
-                  if not name.endswith(".aar") or not url:
-                      continue
-                  if re.match(r"^sherpa-onnx-v?\d+\.\d+\.\d+\.aar$", name):
-                      preferred = (name, url)
-                      break
-                  if fallback is None:
-                      fallback = (name, url)
-              if preferred:
+          candidates = []
+          for page in range(1, 5):
+              url = f"https://api.github.com/repos/k2-fsa/sherpa-onnx/releases?per_page=100&page={page}"
+              req = urllib.request.Request(url, headers=headers)
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  releases = json.loads(resp.read().decode("utf-8"))
+              if not releases:
                   break
+              for rel in releases:
+                  if rel.get("draft") or rel.get("prerelease"):
+                      continue
+                  tag = rel.get("tag_name", "")
+                  m = tag_re.match(tag)
+                  if not m:
+                      continue
+                  version_tuple = tuple(int(g) for g in m.groups())
+                  for asset in rel.get("assets", []):
+                      name = asset.get("name", "")
+                      dl_url = asset.get("browser_download_url", "")
+                      if not name or not dl_url:
+                          continue
+                      lower_name = name.lower()
+                      if any(tok in lower_name for tok in excluded_tokens):
+                          continue
+                      if asset_re.match(name):
+                          candidates.append((version_tuple, tag, name, dl_url))
+                          break
 
-          chosen = preferred or fallback
-          if not chosen:
-              sys.stderr.write("Tidak menemukan aset .aar di release k2-fsa/sherpa-onnx\n")
+          if not candidates:
+              sys.stderr.write("ERROR: Tidak menemukan release k2-fsa/sherpa-onnx v1.x.y standar (.aar)\n")
               sys.exit(1)
-          sys.stderr.write(f"Selected Sherpa-ONNX AAR: {chosen[0]}\n")
-          print(chosen[1])
+
+          candidates.sort(key=lambda item: item[0], reverse=True)
+          out_path = "app/libs/sherpa-onnx.aar"
+
+          def inspect_aar_for_espeak(aar_path):
+              with zipfile.ZipFile(aar_path, "r") as zf:
+                  bad = zf.testzip()
+                  if bad is not None:
+                      return False, f"Zip rusak di entry: {bad}"
+                  so_entries = [n for n in zf.namelist() if n.startswith("jni/") and n.endswith(".so")]
+                  if not so_entries:
+                      return False, "Tidak ada file native .so di dalam AAR"
+                  matched = []
+                  for entry in so_entries:
+                      data = zf.read(entry).lower()
+                      if (
+                          b"espeak_initialize" in data
+                          or b"espeak-ng" in data
+                          or b"espeak_texttophonemes" in data
+                          or b"libespeak" in entry.lower().encode("utf-8")
+                      ):
+                          matched.append(entry)
+                  if matched:
+                      return True, f"espeak-ng ditemukan di {len(matched)} library (contoh: {matched[0]})"
+                  return False, f"Simbol espeak-ng TIDAK ditemukan di {len(so_entries)} file .so"
+
+          selected = None
+          for ver, tag, name, dl_url in candidates[:12]:
+              print(f"Mencoba kandidat {tag} -> {name}")
+              tmp_path = out_path + ".tmp"
+              req = urllib.request.Request(dl_url, headers={"User-Agent": "DenzLiveStudio-CI"})
+              with urllib.request.urlopen(req, timeout=180) as resp, open(tmp_path, "wb") as f:
+                  while True:
+                      chunk = resp.read(1024 * 1024)
+                      if not chunk:
+                          break
+                      f.write(chunk)
+              ok, reason = inspect_aar_for_espeak(tmp_path)
+              print(f"  Verifikasi {name}: ok={ok} | {reason}")
+              if ok:
+                  os.replace(tmp_path, out_path)
+                  selected = (tag, name, reason)
+                  break
+              os.remove(tmp_path)
+
+          if not selected:
+              sys.stderr.write("ERROR: Tidak ada AAR Sherpa-ONNX v1.x yang memuat frontend espeak-ng!\n")
+              sys.exit(1)
+
+          size_mb = os.path.getsize(out_path) / (1024 * 1024)
+          print(f"SELECTED Sherpa-ONNX AAR: tag={selected[0]} asset={selected[1]} size={size_mb:.1f}MB ({selected[2]})")
           EOF
-          )
-          echo "Mengunduh $AAR_URL -> app/libs/sherpa-onnx.aar"
-          curl -fSL --retry 3 --retry-delay 5 -o app/libs/sherpa-onnx.aar "$AAR_URL"
           python3 -m zipfile -t app/libs/sherpa-onnx.aar
           ls -lh app/libs/sherpa-onnx.aar
 
