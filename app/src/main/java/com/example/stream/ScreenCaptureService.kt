@@ -13,6 +13,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.hardware.display.DisplayManager
 import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -40,6 +41,7 @@ class ScreenCaptureService : Service() {
     private var streamWidthPx: Int = 1080
     private var streamHeightPx: Int = 1920
     private val voiceCleanupEffect = VoiceCleanupAudioEffect()
+    private var internalAudioMixer: InternalAudioMixer? = null
 
     private val connectChecker = object : ConnectChecker {
         override fun onConnectionStarted(url: String) {
@@ -203,19 +205,70 @@ class ScreenCaptureService : Service() {
                 if (existing.isStreaming) existing.stopStream()
             }
 
+            internalAudioMixer?.let { old ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    old.stopAndRelease()
+                }
+            }
+            internalAudioMixer = null
+            voiceCleanupEffect.setInternalAudioMixer(null)
+
             val display = RtmpDisplay(applicationContext, true, connectChecker)
             display.setIntentResult(resultCode, projectionData)
-            display.setMediaProjectionCallback(object : MediaProjection.Callback() {
+
+            val projectionCallback = object : MediaProjection.Callback() {
                 override fun onStop() {
                     mainHandler.post {
                         StreamStateBridge.emitScreenStatus("Berbagi layar dihentikan sistem")
                         stopSelfAndCleanup()
                     }
                 }
-            })
+            }
 
-            val audioOk = RtmpAudioConfig.prepareDisplayAudio(display, voiceCleanupEffect)
+            var activeMixer: InternalAudioMixer? = null
+            var callbackAlreadyRegistered = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val projectionManager = getSystemService(MediaProjectionManager::class.java)
+                val projection = runCatching {
+                    projectionManager?.getMediaProjection(resultCode, projectionData)
+                }.getOrNull()
+
+                if (projection != null) {
+                    runCatching {
+                        projection.registerCallback(projectionCallback, mainHandler)
+                        callbackAlreadyRegistered = true
+                    }
+                    RtmpAudioConfig.attachMediaProjection(display, projection)
+                    val mixer = InternalAudioMixer(
+                        mediaProjection = projection,
+                        sampleRate = RtmpAudioConfig.SAMPLE_RATE_HZ,
+                        chunkSizeBytes = RtmpAudioConfig.computeSafeBufferSize()
+                    )
+                    if (mixer.start()) {
+                        activeMixer = mixer
+                        internalAudioMixer = mixer
+                    } else {
+                        mixer.stopAndRelease()
+                    }
+                }
+            }
+
+            if (!callbackAlreadyRegistered) {
+                display.setMediaProjectionCallback(projectionCallback)
+            }
+
+            val audioOk = RtmpAudioConfig.prepareDisplayAudio(
+                context = applicationContext,
+                display = display,
+                voiceEffect = voiceCleanupEffect,
+                internalAudioMixer = activeMixer
+            )
             if (!audioOk) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    activeMixer?.stopAndRelease()
+                }
+                internalAudioMixer = null
+                voiceCleanupEffect.setInternalAudioMixer(null)
                 StreamStateBridge.updateScreenStreamState(StreamConnectionState.ERROR)
                 StreamStateBridge.emitScreenStatus("Gagal menyiapkan audio mikrofon (44100 Hz / Mono / 128 kbps)")
                 stopSelfAndCleanup()
@@ -287,7 +340,17 @@ class ScreenCaptureService : Service() {
         }
     }
 
+    private fun releaseInternalAudioMixer() {
+        voiceCleanupEffect.setInternalAudioMixer(null)
+        val mixer = internalAudioMixer
+        internalAudioMixer = null
+        if (mixer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            mixer.stopAndRelease()
+        }
+    }
+
     private fun stopSelfAndCleanup() {
+        releaseInternalAudioMixer()
         try {
             if (rtmpDisplay?.isStreaming == true) {
                 rtmpDisplay?.stopStream()
@@ -302,6 +365,7 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onDestroy() {
+        releaseInternalAudioMixer()
         try {
             if (rtmpDisplay?.isStreaming == true) {
                 rtmpDisplay?.stopStream()

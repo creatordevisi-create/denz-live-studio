@@ -280,7 +280,12 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                     avatarUrl = joinEvent.avatarUrl,
                     uniqueId = joinEvent.uniqueId
                 )
-                _uiState.update { it.copy(activeJoinGreeting = joinEvent.username) }
+                _uiState.update {
+                    it.copy(
+                        activeJoinGreeting = joinEvent.username,
+                        activeJoinAvatarUrl = joinEvent.avatarUrl
+                    )
+                }
                 if (_uiState.value.isTtsGreetingEnabled) {
                     val inTribune = raceGameController.isUserInTribune(joinEvent.username, joinEvent.uniqueId)
                     if (inTribune) {
@@ -291,7 +296,12 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 joinBannerJob = launch {
                     delay(JOIN_BANNER_DURATION_MS)
-                    _uiState.update { it.copy(activeJoinGreeting = null) }
+                    _uiState.update {
+                        it.copy(
+                            activeJoinGreeting = null,
+                            activeJoinAvatarUrl = null
+                        )
+                    }
                 }
             }
         }

@@ -475,18 +475,34 @@ class TikTokWebSocketManager {
             if (obj == null) return ""
             val direct = optFirstString(
                 objs = listOf(obj),
-                keys = listOf("avatar", "avatarUrl", "profilePictureUrl", "profile_picture_url", "headImage")
+                keys = listOf(
+                    "profilePictureUrl",
+                    "profile_picture_url",
+                    "avatarUrl",
+                    "avatar_url",
+                    "avatar",
+                    "headImage",
+                    "picUrl",
+                    "profilePic"
+                )
             )
             if (direct.isNotBlank()) return direct
-            val picObj = obj.optJSONObject("profilePicture") ?: return ""
-            val urls = picObj.optJSONArray("urlList") ?: picObj.optJSONArray("urls") ?: return ""
-            return urls.optString(0, "").trim()
+            val nestedPicKeys = listOf("profilePicture", "profile_picture", "avatarThumb", "avatar_thumb", "avatarMedium")
+            for (picKey in nestedPicKeys) {
+                val picObj = obj.optJSONObject(picKey) ?: continue
+                val urls = picObj.optJSONArray("urlList")
+                    ?: picObj.optJSONArray("url_list")
+                    ?: picObj.optJSONArray("urls")
+                    ?: continue
+                val first = urls.optString(0, "").trim()
+                if (first.isNotBlank()) return first
+            }
+            return ""
         }
 
         val avatar = extractProfileUrl(userObj)
             .ifBlank { extractProfileUrl(payload) }
             .ifBlank { extractProfileUrl(root) }
-            .ifBlank { buildAvatarUrl(uniqueId) }
 
         val displayType = optFirstString(
             objs = listOf(payload, root),
@@ -554,6 +570,15 @@ class TikTokWebSocketManager {
                     uniqueId = uniqueId,
                     avatarUrl = avatar
                 )
+                val joinComment = TikTokComment(
+                    username = user,
+                    avatarUrl = avatar,
+                    comment = "bergabung",
+                    isGift = false,
+                    isJoin = true,
+                    uniqueId = uniqueId
+                )
+                appendComment(joinComment)
                 StreamStateBridge.emitJoin(joinEvent)
                 _joinEvents.tryEmit(joinEvent)
                 val memberCount = optFirstInt(listOf(payload, root), listOf("memberCount", "viewerCount"), -1)
@@ -761,10 +786,21 @@ class TikTokWebSocketManager {
         )
         val viewerName = sampleViewers[simIndex % sampleViewers.size]
         simIndex++
+        val uniqueId = viewerName.lowercase().replace(" ", ".")
         val joinEvent = TikTokJoinEvent(
             username = viewerName,
-            uniqueId = viewerName.lowercase().replace(" ", "."),
-            avatarUrl = buildAvatarUrl(viewerName)
+            uniqueId = uniqueId,
+            avatarUrl = ""
+        )
+        appendComment(
+            TikTokComment(
+                username = viewerName,
+                avatarUrl = "",
+                comment = "bergabung",
+                isGift = false,
+                isJoin = true,
+                uniqueId = uniqueId
+            )
         )
         StreamStateBridge.emitJoin(joinEvent)
         _joinEvents.tryEmit(joinEvent)

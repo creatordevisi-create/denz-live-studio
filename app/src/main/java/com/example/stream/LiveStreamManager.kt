@@ -372,7 +372,7 @@ class LiveStreamManager(
         if (camera.isStreaming) return true
 
         val rotation = CameraHelper.getCameraOrientation(context)
-        val audioPrepared = RtmpAudioConfig.prepareCameraAudio(camera, voiceCleanupEffect)
+        val audioPrepared = RtmpAudioConfig.prepareCameraAudio(context, camera, voiceCleanupEffect)
         if (!audioPrepared) {
             onConnectionFailed("Gagal menyiapkan encoder audio (44100 Hz / Mono / 128 kbps)")
             return false

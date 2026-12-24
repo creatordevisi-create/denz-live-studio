@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -29,6 +31,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
@@ -39,6 +43,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.model.TikTokComment
 import com.example.model.WebSocketStatus
@@ -46,10 +52,12 @@ import com.example.ui.theme.ConnectedGreen
 import com.example.ui.theme.ConnectingAmber
 import com.example.ui.theme.GiftGold
 import com.example.ui.theme.LiveRed
+import com.example.ui.theme.TikTokCyan
 
 private val CommentsPanelBgDarkGreen = Color(0xFF0D2317)
 private val CommentCardBgDarkGreen = Color(0xFF153423)
 private val CommentGiftCardBg = Color(0xFF2B230A)
+private val CommentJoinCardBg = Color(0xFF0E2C36)
 private val LightGoldUsername = Color(0xFFFFE082)
 
 private const val MAX_VISIBLE_RACE_COMMENTS = 8
@@ -245,16 +253,28 @@ fun RaceLiveCommentsPanel(
 @Composable
 private fun RaceLiveCommentBubble(item: TikTokComment) {
     val cleanUser = item.username.trim().removePrefix("@").ifBlank { "Penonton" }
-    val bubbleBg = if (item.isGift) {
-        CommentGiftCardBg.copy(alpha = 0.86f)
-    } else {
-        CommentCardBgDarkGreen.copy(alpha = 0.82f)
+    val initialChar = cleanUser.firstOrNull()?.uppercaseChar()
+    val bubbleBg = when {
+        item.isGift -> CommentGiftCardBg.copy(alpha = 0.88f)
+        item.isJoin -> CommentJoinCardBg.copy(alpha = 0.84f)
+        else -> CommentCardBgDarkGreen.copy(alpha = 0.84f)
     }
-    val bubbleBorder = if (item.isGift) {
-        BorderStroke(0.8.dp, GiftGold.copy(alpha = 0.60f))
-    } else {
-        BorderStroke(0.6.dp, Color.White.copy(alpha = 0.14f))
+    val bubbleBorder = when {
+        item.isGift -> BorderStroke(0.8.dp, GiftGold.copy(alpha = 0.65f))
+        item.isJoin -> BorderStroke(0.7.dp, TikTokCyan.copy(alpha = 0.50f))
+        else -> BorderStroke(0.6.dp, Color.White.copy(alpha = 0.14f))
     }
+    val avatarBorderColor = when {
+        item.isGift -> GiftGold
+        item.isJoin -> TikTokCyan
+        else -> LightGoldUsername.copy(alpha = 0.55f)
+    }
+    val avatarBgColor = when {
+        item.isGift -> Color(0xFF4B3800)
+        item.isJoin -> Color(0xFF134857)
+        else -> Color(0xFF204A34)
+    }
+    val context = LocalContext.current
 
     Surface(
         shape = RoundedCornerShape(7.dp),
@@ -262,32 +282,96 @@ private fun RaceLiveCommentBubble(item: TikTokComment) {
         border = bubbleBorder,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Text(
-            text = buildAnnotatedString {
-                withStyle(
-                    SpanStyle(
-                        color = LightGoldUsername,
-                        fontWeight = FontWeight.ExtraBold
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.5.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(avatarBgColor)
+                    .border(0.8.dp, avatarBorderColor, CircleShape)
+            ) {
+                if (initialChar != null && initialChar.isLetterOrDigit()) {
+                    Text(
+                        text = initialChar.toString(),
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        maxLines = 1
                     )
-                ) {
-                    append("@")
-                    append(cleanUser)
-                    append(": ")
-                }
-                withStyle(
-                    SpanStyle(
-                        color = if (item.isGift) Color(0xFFFFF8E1) else Color.White,
-                        fontWeight = FontWeight.Medium
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Person,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(11.dp)
                     )
-                ) {
-                    append(item.comment)
                 }
-            },
-            fontSize = 8.6.sp,
-            lineHeight = 11.sp,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.5.dp)
-        )
+                if (item.avatarUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(item.avatarUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = stringResource(R.string.cd_user_avatar),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                    )
+                }
+            }
+
+            Text(
+                text = buildAnnotatedString {
+                    if (item.isJoin) {
+                        withStyle(
+                            SpanStyle(
+                                color = TikTokCyan,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        ) {
+                            append(cleanUser)
+                        }
+                        withStyle(
+                            SpanStyle(
+                                color = Color(0xFFD9F7FA),
+                                fontWeight = FontWeight.Medium
+                            )
+                        ) {
+                            append(" ")
+                            append(item.comment.ifBlank { "bergabung" })
+                        }
+                    } else {
+                        withStyle(
+                            SpanStyle(
+                                color = LightGoldUsername,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        ) {
+                            append(cleanUser)
+                            append(": ")
+                        }
+                        withStyle(
+                            SpanStyle(
+                                color = if (item.isGift) Color(0xFFFFF8E1) else Color.White,
+                                fontWeight = FontWeight.Medium
+                            )
+                        ) {
+                            append(item.comment)
+                        }
+                    }
+                },
+                fontSize = 8.4.sp,
+                lineHeight = 10.6.sp,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
 }

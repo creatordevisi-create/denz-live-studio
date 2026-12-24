@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.StayCurrentLandscape
@@ -127,6 +128,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -140,6 +142,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.model.CameraEffect
 import com.example.model.LiveSettingField
@@ -446,6 +449,7 @@ fun LiveStudioScreen(
 
                                         JoinGreetingBanner(
                                             viewerName = uiState.activeJoinGreeting,
+                                            avatarUrl = uiState.activeJoinAvatarUrl,
                                             modifier = Modifier.fillMaxWidth()
                                         )
 
@@ -612,6 +616,7 @@ fun LiveStudioScreen(
                             ) {
                                 JoinGreetingBanner(
                                     viewerName = uiState.activeJoinGreeting,
+                                    avatarUrl = uiState.activeJoinAvatarUrl,
                                     modifier = Modifier.align(Alignment.Start)
                                 )
 
@@ -1294,16 +1299,20 @@ private fun TikTokCommentOverlay(
 
 @Composable
 private fun CommentCapsuleItem(item: TikTokComment) {
-    val backgroundColor = if (item.isGift) {
-        Color(0xFF2B1D06).copy(alpha = 0.72f)
-    } else {
-        Color.Black.copy(alpha = 0.4f)
+    val cleanUser = item.username.trim().removePrefix("@").ifBlank { "Penonton" }
+    val initialChar = cleanUser.firstOrNull()?.uppercaseChar()
+    val context = LocalContext.current
+
+    val backgroundColor = when {
+        item.isGift -> Color(0xFF2B1D06).copy(alpha = 0.72f)
+        item.isJoin -> Color(0xFF0E2C36).copy(alpha = 0.72f)
+        else -> Color.Black.copy(alpha = 0.44f)
     }
 
-    val borderStroke = if (item.isGift) {
-        BorderStroke(1.dp, GiftGold.copy(alpha = 0.65f))
-    } else {
-        null
+    val borderStroke = when {
+        item.isGift -> BorderStroke(1.dp, GiftGold.copy(alpha = 0.65f))
+        item.isJoin -> BorderStroke(0.9.dp, TikTokCyan.copy(alpha = 0.52f))
+        else -> null
     }
 
     Surface(
@@ -1320,54 +1329,91 @@ private fun CommentCapsuleItem(item: TikTokComment) {
                 modifier = Modifier
                     .size(24.dp)
                     .clip(CircleShape)
-                    .background(if (item.isGift) GiftAmber else StudioSurfaceElevated)
+                    .background(
+                        when {
+                            item.isGift -> GiftAmber
+                            item.isJoin -> Color(0xFF134857)
+                            else -> StudioSurfaceElevated
+                        }
+                    )
                     .border(
                         width = 1.dp,
-                        color = if (item.isGift) GiftGold else Color.White.copy(alpha = 0.25f),
+                        color = when {
+                            item.isGift -> GiftGold
+                            item.isJoin -> TikTokCyan
+                            else -> Color.White.copy(alpha = 0.25f)
+                        },
                         shape = CircleShape
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = item.username.firstOrNull()?.uppercase() ?: "?",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (item.isGift) StudioObsidian else TextPrimary,
-                    fontSize = 10.sp
-                )
-                AsyncImage(
-                    model = item.avatarUrl,
-                    contentDescription = stringResource(R.string.cd_user_avatar),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+                if (initialChar != null && initialChar.isLetterOrDigit()) {
+                    Text(
+                        text = initialChar.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (item.isGift) StudioObsidian else TextPrimary,
+                        fontSize = 10.sp
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Person,
+                        contentDescription = null,
+                        tint = if (item.isGift) StudioObsidian else TextPrimary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                if (item.avatarUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(item.avatarUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = stringResource(R.string.cd_user_avatar),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                    )
+                }
             }
 
-            Column(modifier = Modifier.weight(1f, fill = false)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = item.username,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = if (item.isGift) GiftGold else CommentUsernameGray,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (item.isGift) {
-                        Icon(
-                            imageVector = Icons.Rounded.CardGiftcard,
-                            contentDescription = stringResource(R.string.cd_gift_icon),
-                            tint = GiftGold,
-                            modifier = Modifier.size(13.dp)
-                        )
-                    }
-                }
+            if (item.isJoin) {
                 Text(
-                    text = item.comment,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (item.isGift) Color(0xFFFFF8E1) else Color.White
+                    text = "$cleanUser ${item.comment.ifBlank { "bergabung" }}",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    color = Color(0xFFD9F7FA),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
+            } else {
+                Column(modifier = Modifier.weight(1f, fill = false)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = cleanUser,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (item.isGift) GiftGold else CommentUsernameGray,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (item.isGift) {
+                            Icon(
+                                imageVector = Icons.Rounded.CardGiftcard,
+                                contentDescription = stringResource(R.string.cd_gift_icon),
+                                tint = GiftGold,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = item.comment,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (item.isGift) Color(0xFFFFF8E1) else Color.White
+                    )
+                }
             }
         }
     }
@@ -1848,6 +1894,7 @@ private fun ShareScreenStudioLayout(
                 // 2) Kartu status komentar & greeting penonton masuk
                 JoinGreetingBanner(
                     viewerName = uiState.activeJoinGreeting,
+                    avatarUrl = uiState.activeJoinAvatarUrl,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Surface(
