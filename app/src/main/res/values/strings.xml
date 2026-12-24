@@ -225,4 +225,12 @@
     <string name="share_screen_card_desc">Tekan GO LIVE lalu buka game Anda. Tombol STOP LIVE &amp; komentar melayang tampil di atas layar.</string>
     <string name="share_screen_switch_to_camera">Ganti ke Mode Kamera</string>
     <string name="share_screen_test_section_title">Simulasi &amp; Pengujian</string>
+    <string name="ws_diag_card_title">Status &amp; Log Koneksi</string>
+    <string name="ws_diag_clear_logs">Hapus Log</string>
+    <string name="ws_diag_empty_logs">Belum ada log koneksi.</string>
+    <string name="ws_diag_status_disconnected">Terputus</string>
+    <string name="ws_diag_status_connecting">Menghubungkan…</string>
+    <string name="ws_diag_status_connected">Terhubung ke @%1$s</string>
+    <string name="ws_diag_status_connected_plain">Terhubung</string>
+    <string name="ws_diag_status_error">Gagal</string>
 </resources>

@@ -39,6 +39,7 @@ class ScreenCaptureService : Service() {
     private var streamIsLandscape: Boolean = false
     private var streamWidthPx: Int = 1080
     private var streamHeightPx: Int = 1920
+    private val voiceCleanupEffect = VoiceCleanupAudioEffect()
 
     private val connectChecker = object : ConnectChecker {
         override fun onConnectionStarted(url: String) {
@@ -213,10 +214,10 @@ class ScreenCaptureService : Service() {
                 }
             })
 
-            val audioOk = display.prepareAudio(128 * 1024, 44100, true)
+            val audioOk = RtmpAudioConfig.prepareDisplayAudio(display, voiceCleanupEffect)
             if (!audioOk) {
                 StreamStateBridge.updateScreenStreamState(StreamConnectionState.ERROR)
-                StreamStateBridge.emitScreenStatus("Gagal menyiapkan audio mikrofon untuk Mode Game")
+                StreamStateBridge.emitScreenStatus("Gagal menyiapkan audio mikrofon (44100 Hz / Mono / 128 kbps)")
                 stopSelfAndCleanup()
                 return
             }

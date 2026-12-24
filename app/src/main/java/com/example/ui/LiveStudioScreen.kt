@@ -99,6 +99,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -139,6 +140,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.CameraEffect
+import com.example.model.LiveSettingField
 import com.example.model.LiveStudioUiState
 import com.example.model.ShareScreenOrientation
 import com.example.model.StreamConnectionState
@@ -204,8 +206,10 @@ fun LiveStudioScreen(
     onOpenSettings: () -> Unit,
     onCloseSettings: () -> Unit,
     onSaveSettings: (String, String, String, String, String, Boolean, Boolean, Boolean) -> Unit,
+    onLiveSettingFieldChanged: (LiveSettingField, String) -> Unit = { _, _ -> },
     onConnectWebSocket: (String, String) -> Unit,
     onDisconnectWebSocket: () -> Unit,
+    onClearWsLogs: () -> Unit = {},
     onClearStatusMessage: () -> Unit,
     onOpenCameraEffects: () -> Unit = {},
     onCloseCameraEffects: () -> Unit = {},
@@ -653,8 +657,10 @@ fun LiveStudioScreen(
                 onRequestOverlayPermission = onRequestOverlayPermission,
                 onDismiss = onCloseSettings,
                 onSave = onSaveSettings,
+                onFieldChanged = onLiveSettingFieldChanged,
                 onConnectWs = onConnectWebSocket,
-                onDisconnectWs = onDisconnectWebSocket
+                onDisconnectWs = onDisconnectWebSocket,
+                onClearWsLogs = onClearWsLogs
             )
         }
 
@@ -2263,8 +2269,10 @@ internal fun StreamSettingsBottomSheet(
     onRequestOverlayPermission: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (String, String, String, String, String, Boolean, Boolean, Boolean) -> Unit,
+    onFieldChanged: (LiveSettingField, String) -> Unit = { _, _ -> },
     onConnectWs: (String, String) -> Unit,
-    onDisconnectWs: () -> Unit
+    onDisconnectWs: () -> Unit,
+    onClearWsLogs: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var rtmpUrl by rememberSaveable { mutableStateOf(uiState.config.rtmpUrl) }
@@ -2313,7 +2321,10 @@ internal fun StreamSettingsBottomSheet(
 
             OutlinedTextField(
                 value = rtmpUrl,
-                onValueChange = { rtmpUrl = it },
+                onValueChange = {
+                    rtmpUrl = it
+                    onFieldChanged(LiveSettingField.RTMP_URL, it)
+                },
                 label = { Text(stringResource(R.string.label_rtmp_url)) },
                 singleLine = true,
                 colors = fieldColors,
@@ -2324,7 +2335,10 @@ internal fun StreamSettingsBottomSheet(
 
             OutlinedTextField(
                 value = streamKey,
-                onValueChange = { streamKey = it },
+                onValueChange = {
+                    streamKey = it
+                    onFieldChanged(LiveSettingField.STREAM_KEY, it)
+                },
                 label = { Text(stringResource(R.string.label_stream_key)) },
                 singleLine = true,
                 visualTransformation = if (showStreamKey) {
@@ -2356,7 +2370,10 @@ internal fun StreamSettingsBottomSheet(
 
             OutlinedTextField(
                 value = tiktokUsername,
-                onValueChange = { tiktokUsername = it },
+                onValueChange = {
+                    tiktokUsername = it
+                    onFieldChanged(LiveSettingField.TIKTOK_USERNAME, it)
+                },
                 label = { Text(stringResource(R.string.label_tiktok_username)) },
                 placeholder = { Text(stringResource(R.string.placeholder_tiktok_username)) },
                 leadingIcon = {
@@ -2375,7 +2392,10 @@ internal fun StreamSettingsBottomSheet(
 
             OutlinedTextField(
                 value = wsUrl,
-                onValueChange = { wsUrl = it },
+                onValueChange = {
+                    wsUrl = it
+                    onFieldChanged(LiveSettingField.WS_URL, it)
+                },
                 label = { Text(stringResource(R.string.label_ws_url)) },
                 singleLine = true,
                 colors = fieldColors,
@@ -2425,9 +2445,133 @@ internal fun StreamSettingsBottomSheet(
                 }
             }
 
+            // Kartu Diagnosa Status & Log Koneksi WebSocket
+            val wsStatusColor = when (uiState.wsStatus) {
+                WebSocketStatus.DISCONNECTED -> TextSecondary
+                WebSocketStatus.CONNECTING -> ConnectingAmber
+                WebSocketStatus.CONNECTED -> ConnectedGreen
+                WebSocketStatus.ERROR -> LiveRed
+            }
+            val cleanConnectedUser = uiState.wsConnectedUsername
+                .trim()
+                .trimStart { it == '@' || it.isWhitespace() }
+            val wsStatusLabel = when (uiState.wsStatus) {
+                WebSocketStatus.DISCONNECTED -> stringResource(R.string.ws_diag_status_disconnected)
+                WebSocketStatus.CONNECTING -> stringResource(R.string.ws_diag_status_connecting)
+                WebSocketStatus.CONNECTED -> {
+                    if (cleanConnectedUser.isNotBlank()) {
+                        stringResource(R.string.ws_diag_status_connected, cleanConnectedUser)
+                    } else {
+                        stringResource(R.string.ws_diag_status_connected_plain)
+                    }
+                }
+                WebSocketStatus.ERROR -> stringResource(R.string.ws_diag_status_error)
+            }
+            val logScrollState = rememberScrollState()
+            LaunchedEffect(uiState.wsLogs.size) {
+                logScrollState.animateScrollTo(logScrollState.maxValue)
+            }
+
+            Surface(
+                color = StudioObsidian.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, wsStatusColor.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ws_diagnostics_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.ws_diag_card_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = onClearWsLogs,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("clear_ws_logs_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.ws_diag_clear_logs),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TikTokCyan
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(wsStatusColor)
+                        )
+                        Text(
+                            text = wsStatusLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = wsStatusColor,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("ws_status_indicator_text")
+                        )
+                    }
+
+                    HorizontalDivider(color = StudioOutline.copy(alpha = 0.5f))
+
+                    if (uiState.wsLogs.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.ws_diag_empty_logs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 148.dp)
+                                .verticalScroll(logScrollState),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            uiState.wsLogs.forEach { entry ->
+                                key(entry.id) {
+                                    Text(
+                                        text = "${entry.time} • ${entry.message}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 11.sp,
+                                            lineHeight = 14.sp
+                                        ),
+                                        color = if (entry.isError) LiveRed else TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             OutlinedTextField(
                 value = overlayText,
-                onValueChange = { overlayText = it },
+                onValueChange = {
+                    overlayText = it
+                    onFieldChanged(LiveSettingField.OVERLAY_TEXT, it)
+                },
                 label = { Text(stringResource(R.string.label_overlay_text)) },
                 singleLine = true,
                 colors = fieldColors,

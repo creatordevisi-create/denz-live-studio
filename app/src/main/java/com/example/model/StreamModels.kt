@@ -17,8 +17,8 @@ data class TikTokComment(
 data class StreamConfig(
     val rtmpUrl: String = "rtmp://push.tiktokv.com/live/",
     val streamKey: String = "",
-    val wsUrl: String = "wss://echo.websocket.events",
-    val tiktokUsername: String = "",
+    val wsUrl: String = "wss://tiktok-ws-bridge-production.up.railway.app",
+    val tiktokUsername: String = "deni.ginanjar",
     val overlayText: String = "DenzLiveStudio • LIVE",
     val isTextOverlayEnabled: Boolean = false,
     val isGiftOverlayEnabled: Boolean = true,
@@ -56,6 +56,21 @@ enum class WebSocketStatus {
     CONNECTED,
     ERROR
 }
+
+enum class LiveSettingField {
+    RTMP_URL,
+    STREAM_KEY,
+    TIKTOK_USERNAME,
+    WS_URL,
+    OVERLAY_TEXT
+}
+
+data class WsLogEntry(
+    val id: String = UUID.randomUUID().toString(),
+    val time: String,
+    val message: String,
+    val isError: Boolean = false
+)
 
 data class TikTokJoinEvent(
     val id: String = UUID.randomUUID().toString(),
@@ -119,6 +134,8 @@ data class LiveStudioUiState(
     val isGiftMappingSheetOpen: Boolean = false,
     val streamState: StreamConnectionState = StreamConnectionState.OFFLINE,
     val wsStatus: WebSocketStatus = WebSocketStatus.DISCONNECTED,
+    val wsConnectedUsername: String = "",
+    val wsLogs: List<WsLogEntry> = emptyList(),
     val wsRawMessageCount: Int = 0,
     val wsParsedEventCount: Int = 0,
     val wsLastEventLabel: String = "",

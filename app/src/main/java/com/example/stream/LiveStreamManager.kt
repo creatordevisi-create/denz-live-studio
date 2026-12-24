@@ -142,6 +142,7 @@ class LiveStreamManager(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var clearGiftRunnable: Runnable? = null
+    private val voiceCleanupEffect = VoiceCleanupAudioEffect()
 
     private val connectChecker = object : ConnectChecker {
         override fun onConnectionStarted(url: String) {}
@@ -371,9 +372,9 @@ class LiveStreamManager(
         if (camera.isStreaming) return true
 
         val rotation = CameraHelper.getCameraOrientation(context)
-        val audioPrepared = camera.prepareAudio(128 * 1024, 44100, true)
+        val audioPrepared = RtmpAudioConfig.prepareCameraAudio(camera, voiceCleanupEffect)
         if (!audioPrepared) {
-            onConnectionFailed("Gagal menyiapkan encoder audio (44100 Hz / 128 kbps)")
+            onConnectionFailed("Gagal menyiapkan encoder audio (44100 Hz / Mono / 128 kbps)")
             return false
         }
 

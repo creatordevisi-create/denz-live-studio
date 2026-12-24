@@ -17,6 +17,7 @@ import com.example.game.RaceSoundManager
 import com.example.game.RaceStatus
 import com.example.model.CameraEffect
 import com.example.model.GiftVideoMapping
+import com.example.model.LiveSettingField
 import com.example.model.LiveStudioUiState
 import com.example.model.QueuedGiftVideo
 import com.example.model.ShareScreenOrientation
@@ -61,6 +62,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     private val liveStreamManager = LiveStreamManager(
         context = application.applicationContext,
         onConnectionSuccess = {
+            webSocketManager.setLiveActive(true)
             _uiState.update { state ->
                 state.copy(
                     streamState = StreamConnectionState.LIVE,
@@ -71,6 +73,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             startLiveTimer()
         },
         onConnectionFailed = { reason ->
+            webSocketManager.setLiveActive(false)
             StreamForegroundService.stop(getApplication())
             stopLiveTimer()
             _uiState.update { state ->
@@ -83,6 +86,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             }
         },
         onDisconnect = {
+            webSocketManager.setLiveActive(false)
             StreamForegroundService.stop(getApplication())
             stopLiveTimer()
             _uiState.update { state ->
@@ -112,7 +116,24 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         Context.MODE_PRIVATE
     )
 
+    private val livePrefs = application.applicationContext.getSharedPreferences(
+        LIVE_PREFS_NAME,
+        Context.MODE_PRIVATE
+    )
+
     init {
+        val savedRtmpUrl = loadLivePrefString(KEY_RTMP_URL, DEFAULT_RTMP_URL)
+        val savedStreamKey = loadLivePrefString(KEY_STREAM_KEY, DEFAULT_STREAM_KEY)
+        val savedTikTokUsername = loadLivePrefString(KEY_TIKTOK_USERNAME, DEFAULT_TIKTOK_USERNAME)
+        val savedWsUrl = loadLivePrefString(KEY_WS_URL, DEFAULT_WS_URL)
+        val savedOverlayText = loadLivePrefString(KEY_OVERLAY_TEXT, DEFAULT_OVERLAY_TEXT)
+        val savedFloatingInteraction = if (livePrefs.contains(KEY_FLOATING_INTERACTION)) {
+            livePrefs.getBoolean(KEY_FLOATING_INTERACTION, true)
+        } else {
+            true
+        }
+        StreamStateBridge.updateFloatingInteractionEnabled(savedFloatingInteraction)
+
         val savedOrientationName = studioPrefs.getString(
             KEY_SHARE_SCREEN_ORIENTATION,
             ShareScreenOrientation.LANDSCAPE.name
@@ -122,6 +143,14 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         }.getOrDefault(ShareScreenOrientation.LANDSCAPE)
         _uiState.update { state ->
             state.copy(
+                config = state.config.copy(
+                    rtmpUrl = savedRtmpUrl,
+                    streamKey = savedStreamKey,
+                    tiktokUsername = savedTikTokUsername,
+                    wsUrl = savedWsUrl,
+                    overlayText = savedOverlayText,
+                    isFloatingInteractionEnabled = savedFloatingInteraction
+                ),
                 shareScreenOrientation = savedOrientation,
                 resolutionLabel = if (state.streamMode == StreamMode.GAME_SCREEN) {
                     savedOrientation.resolutionLabel
@@ -162,11 +191,18 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             ) { rawCount, parsedCount, lastLabel ->
                 Triple(rawCount, parsedCount, lastLabel)
             }
-            combine(baseWsFlow, wsStatsFlow) { snapshot, stats ->
-                snapshot to stats
-            }.collect { (snapshot, stats) ->
+            val wsDiagFlow = combine(
+                webSocketManager.connectedUsername,
+                webSocketManager.logs
+            ) { connectedUser, logs ->
+                connectedUser to logs
+            }
+            combine(baseWsFlow, wsStatsFlow, wsDiagFlow) { snapshot, stats, diag ->
+                Triple(snapshot, stats, diag)
+            }.collect { (snapshot, stats, diag) ->
                 val (comments, wsStatus, viewers, likes, wsError) = snapshot
                 val (rawCount, parsedCount, lastLabel) = stats
+                val (connectedUser, logs) = diag
                 _uiState.update { state ->
                     state.copy(
                         comments = comments,
@@ -174,6 +210,8 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                         wsRawMessageCount = rawCount,
                         wsParsedEventCount = parsedCount,
                         wsLastEventLabel = lastLabel,
+                        wsConnectedUsername = connectedUser,
+                        wsLogs = logs,
                         viewerCount = viewers,
                         likeCount = likes,
                         statusMessage = wsError ?: state.statusMessage
@@ -296,8 +334,12 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 val wasActive = _uiState.value.streamState == StreamConnectionState.LIVE ||
                     _uiState.value.streamState == StreamConnectionState.CONNECTING
                 when (screenState) {
-                    StreamConnectionState.LIVE -> startLiveTimer()
+                    StreamConnectionState.LIVE -> {
+                        webSocketManager.setLiveActive(true)
+                        startLiveTimer()
+                    }
                     StreamConnectionState.OFFLINE, StreamConnectionState.ERROR -> {
+                        webSocketManager.setLiveActive(false)
                         stopLiveTimer()
                         FloatingOverlayService.stop(getApplication())
                         // Jaga koneksi WebSocket TikTok tetap hidup agar komentar/member/gift tetap masuk ke game
@@ -305,7 +347,9 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                             // Hanya tampilkan status bila layanan berhenti; WS diputus eksplisit oleh tombol STOP
                         }
                     }
-                    StreamConnectionState.CONNECTING -> Unit
+                    StreamConnectionState.CONNECTING -> {
+                        webSocketManager.setLiveActive(true)
+                    }
                 }
                 _uiState.update { state ->
                     state.copy(
@@ -536,11 +580,13 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             isLandscape = isLandscapeCapture
         )
         FloatingOverlayService.start(app)
+        webSocketManager.setLiveActive(true)
         autoConnectTikTokWebSocket()
     }
 
     fun stopGameModeLive() {
         val app = getApplication<Application>()
+        webSocketManager.setLiveActive(false)
         ScreenCaptureService.stop(app)
         FloatingOverlayService.stop(app)
         webSocketManager.disconnect()
@@ -575,6 +621,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         if (current.streamState == StreamConnectionState.LIVE ||
             current.streamState == StreamConnectionState.CONNECTING
         ) {
+            webSocketManager.setLiveActive(false)
             liveStreamManager.stopStream()
             StreamForegroundService.stop(getApplication())
             webSocketManager.disconnect()
@@ -608,9 +655,11 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             StreamForegroundService.start(getApplication())
             val started = liveStreamManager.startStream(fullUrl)
             if (!started) {
+                webSocketManager.setLiveActive(false)
                 StreamForegroundService.stop(getApplication())
                 _uiState.update { it.copy(streamState = StreamConnectionState.ERROR) }
             } else {
+                webSocketManager.setLiveActive(true)
                 autoConnectTikTokWebSocket()
             }
         }
@@ -790,6 +839,39 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update { it.copy(isSettingsSheetOpen = false) }
     }
 
+    private fun loadLivePrefString(key: String, defaultValue: String): String {
+        return if (livePrefs.contains(key)) {
+            livePrefs.getString(key, defaultValue) ?: defaultValue
+        } else {
+            defaultValue
+        }
+    }
+
+    fun onLiveSettingFieldChanged(field: LiveSettingField, value: String) {
+        val prefKey = when (field) {
+            LiveSettingField.RTMP_URL -> KEY_RTMP_URL
+            LiveSettingField.STREAM_KEY -> KEY_STREAM_KEY
+            LiveSettingField.TIKTOK_USERNAME -> KEY_TIKTOK_USERNAME
+            LiveSettingField.WS_URL -> KEY_WS_URL
+            LiveSettingField.OVERLAY_TEXT -> KEY_OVERLAY_TEXT
+        }
+        livePrefs.edit().putString(prefKey, value).apply()
+        _uiState.update { state ->
+            val updatedConfig = when (field) {
+                LiveSettingField.RTMP_URL -> state.config.copy(rtmpUrl = value)
+                LiveSettingField.STREAM_KEY -> state.config.copy(streamKey = value)
+                LiveSettingField.TIKTOK_USERNAME -> state.config.copy(tiktokUsername = value)
+                LiveSettingField.WS_URL -> state.config.copy(wsUrl = value)
+                LiveSettingField.OVERLAY_TEXT -> state.config.copy(overlayText = value)
+            }
+            state.copy(config = updatedConfig)
+        }
+    }
+
+    fun clearWebSocketLogs() {
+        webSocketManager.clearLogs()
+    }
+
     fun saveSettings(
         rtmpUrl: String,
         streamKey: String,
@@ -800,7 +882,10 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         gameModeEnabled: Boolean,
         floatingInteractionEnabled: Boolean
     ) {
-        val cleanText = overlayText.ifBlank { "DenzLiveStudio • LIVE" }
+        val cleanRtmpUrl = rtmpUrl.trim()
+        val cleanStreamKey = streamKey.trim()
+        val cleanWsUrl = wsUrl.trim()
+        val cleanText = overlayText.ifBlank { DEFAULT_OVERLAY_TEXT }
         val cleanUsername = tiktokUsername.trim()
         val currentState = _uiState.value
         val desiredMode = if (gameModeEnabled) StreamMode.GAME_SCREEN else StreamMode.CAMERA
@@ -808,14 +893,23 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         val isBroadcastActive = currentState.streamState == StreamConnectionState.LIVE ||
             currentState.streamState == StreamConnectionState.CONNECTING
 
+        livePrefs.edit()
+            .putString(KEY_RTMP_URL, cleanRtmpUrl)
+            .putString(KEY_STREAM_KEY, cleanStreamKey)
+            .putString(KEY_TIKTOK_USERNAME, cleanUsername)
+            .putString(KEY_WS_URL, cleanWsUrl)
+            .putString(KEY_OVERLAY_TEXT, cleanText)
+            .putBoolean(KEY_FLOATING_INTERACTION, floatingInteractionEnabled)
+            .apply()
+
         StreamStateBridge.updateFloatingInteractionEnabled(floatingInteractionEnabled)
 
         _uiState.update { state ->
             state.copy(
                 config = state.config.copy(
-                    rtmpUrl = rtmpUrl.trim(),
-                    streamKey = streamKey.trim(),
-                    wsUrl = wsUrl.trim(),
+                    rtmpUrl = cleanRtmpUrl,
+                    streamKey = cleanStreamKey,
+                    wsUrl = cleanWsUrl,
                     tiktokUsername = cleanUsername,
                     overlayText = cleanText,
                     isFloatingInteractionEnabled = floatingInteractionEnabled
@@ -843,22 +937,27 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         if (_uiState.value.config.isTextOverlayEnabled) {
             liveStreamManager.setTextOverlay(true, cleanText)
         }
-        if (connectWsNow && wsUrl.isNotBlank()) {
-            webSocketManager.connect(wsUrl, cleanUsername)
+        if (connectWsNow && cleanWsUrl.isNotBlank()) {
+            webSocketManager.connect(cleanWsUrl, cleanUsername)
         }
     }
 
     fun connectWebSocket(wsUrl: String, tiktokUsername: String = _uiState.value.config.tiktokUsername) {
+        val cleanWsUrl = wsUrl.trim()
         val cleanUsername = tiktokUsername.trim()
+        livePrefs.edit()
+            .putString(KEY_WS_URL, cleanWsUrl)
+            .putString(KEY_TIKTOK_USERNAME, cleanUsername)
+            .apply()
         _uiState.update { state ->
             state.copy(
                 config = state.config.copy(
-                    wsUrl = wsUrl.trim(),
+                    wsUrl = cleanWsUrl,
                     tiktokUsername = cleanUsername
                 )
             )
         }
-        webSocketManager.connect(wsUrl, cleanUsername)
+        webSocketManager.connect(cleanWsUrl, cleanUsername)
     }
 
     fun disconnectWebSocket() {
@@ -1015,10 +1114,22 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         private const val JOIN_BANNER_DURATION_MS = 3000L
         private const val RACE_AUDIO_PREFS_NAME = "denz_race_audio_prefs"
         private const val STUDIO_PREFS_NAME = "denz_studio_prefs"
+        private const val LIVE_PREFS_NAME = "denz_live_prefs"
         private const val KEY_SHARE_SCREEN_ORIENTATION = "share_screen_orientation"
         private const val KEY_BGM_VOLUME = "bgm_volume"
         private const val KEY_SFX_VOLUME = "sfx_volume"
         private const val KEY_TTS_VOLUME = "tts_volume"
         private const val KEY_SOUND_MUTED = "sound_muted"
+        private const val KEY_RTMP_URL = "rtmp_url"
+        private const val KEY_STREAM_KEY = "stream_key"
+        private const val KEY_TIKTOK_USERNAME = "tiktok_username"
+        private const val KEY_WS_URL = "ws_url"
+        private const val KEY_OVERLAY_TEXT = "overlay_text"
+        private const val KEY_FLOATING_INTERACTION = "floating_interaction_enabled"
+        private const val DEFAULT_RTMP_URL = "rtmp://push.tiktokv.com/live/"
+        private const val DEFAULT_STREAM_KEY = ""
+        private const val DEFAULT_TIKTOK_USERNAME = "deni.ginanjar"
+        private const val DEFAULT_WS_URL = "wss://tiktok-ws-bridge-production.up.railway.app"
+        private const val DEFAULT_OVERLAY_TEXT = "DenzLiveStudio • LIVE"
     }
 }
