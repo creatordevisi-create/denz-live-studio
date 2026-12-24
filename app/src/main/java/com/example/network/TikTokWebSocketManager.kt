@@ -122,6 +122,9 @@ class TikTokWebSocketManager {
     private val _connectedUsername = MutableStateFlow("")
     val connectedUsername: StateFlow<String> = _connectedUsername.asStateFlow()
 
+    private val _hostAvatarUrl = MutableStateFlow("")
+    val hostAvatarUrl: StateFlow<String> = _hostAvatarUrl.asStateFlow()
+
     private val _logs = MutableStateFlow<List<WsLogEntry>>(emptyList())
     val logs: StateFlow<List<WsLogEntry>> = _logs.asStateFlow()
 
@@ -781,6 +784,7 @@ class TikTokWebSocketManager {
                         }
                     }
                     _errorMessage.value = null
+                    updateHostAvatarIfSenderMatches(user, uniqueId, avatar)
                     val chatComment = TikTokComment(
                         username = user,
                         avatarUrl = avatar,
@@ -828,6 +832,7 @@ class TikTokWebSocketManager {
             event == "join" || event == "member" || event == "user_join" ||
                 event == "joined" || event == "viewer_join" || event == "room_enter" ||
                 event == "enter" || event == "webcast_member_message" -> {
+                updateHostAvatarIfSenderMatches(user, uniqueId, avatar)
                 val joinEvent = TikTokJoinEvent(
                     username = user,
                     uniqueId = uniqueId,
@@ -844,7 +849,7 @@ class TikTokWebSocketManager {
                 appendComment(joinComment)
                 StreamStateBridge.emitJoin(joinEvent)
                 _joinEvents.tryEmit(joinEvent)
-                val memberCount = optFirstInt(searchObjs, listOf("memberCount", "viewerCount"), -1)
+                val memberCount = optFirstInt(searchObjs, listOf("memberCount", "viewerCount", "viewer_count"), -1)
                 if (memberCount >= 0) {
                     _viewerCount.value = memberCount
                 } else if (_viewerCount.value == 0) {
@@ -900,7 +905,16 @@ class TikTokWebSocketManager {
                 event == "viewers" || event == "room" || event == "stats" || event == "room_stats" -> {
                 val count = optFirstInt(
                     objs = searchObjs,
-                    keys = listOf("viewerCount", "viewer_count", "count", "viewers"),
+                    keys = listOf(
+                        "viewerCount",
+                        "viewer_count",
+                        "count",
+                        "viewers",
+                        "userCount",
+                        "user_count",
+                        "memberCount",
+                        "member_count"
+                    ),
                     default = -1
                 )
                 if (count >= 0) {
@@ -958,6 +972,14 @@ class TikTokWebSocketManager {
                 ).ifBlank { pendingTikTokUsername }
                 if (connectedUser.isNotBlank()) {
                     _connectedUsername.value = connectedUser
+                }
+                val incomingHostAvatar = optKeyFirstString(
+                    objs = allUserSearchObjs,
+                    keys = listOf("hostAvatarUrl", "host_avatar_url", "hostAvatar", "host_avatar")
+                ).let { normalizeAvatarUrl(it) }
+                    .ifBlank { avatar }
+                if (incomingHostAvatar.isNotBlank()) {
+                    _hostAvatarUrl.value = incomingHostAvatar
                 }
                 val isOfflineStatus = statusMsg.contains("offline", ignoreCase = true)
                 synchronized(connectionLock) {
@@ -1138,6 +1160,19 @@ class TikTokWebSocketManager {
             val next = (current + item).takeLast(MAX_COMMENTS)
             StreamStateBridge.updateComments(next)
             next
+        }
+    }
+
+    private fun updateHostAvatarIfSenderMatches(user: String, uniqueId: String, avatar: String) {
+        if (avatar.isBlank()) return
+        val normalizedHost = sanitizeUsername(pendingTikTokUsername).lowercase()
+        val senderUser = sanitizeUsername(user).lowercase()
+        val senderUid = sanitizeUsername(uniqueId).lowercase()
+        val matchesPending = normalizedHost.isNotBlank() &&
+            (senderUser == normalizedHost || senderUid == normalizedHost)
+        val matchesDefaultHost = senderUser == "deni.ginanjar" || senderUid == "deni.ginanjar"
+        if (matchesPending || matchesDefaultHost) {
+            _hostAvatarUrl.value = avatar
         }
     }
 

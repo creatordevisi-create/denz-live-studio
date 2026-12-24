@@ -60,7 +60,7 @@ private val CommentGiftCardBg = Color(0xFF2B230A)
 private val CommentJoinCardBg = Color(0xFF0E2C36)
 private val LightGoldUsername = Color(0xFFFFE082)
 
-private const val MAX_VISIBLE_RACE_COMMENTS = 8
+private const val MAX_VISIBLE_RACE_COMMENTS = 15
 
 /**
  * Panel khusus "KOMENTAR LIVE" di kolom kanan area lomba agar komentar penonton TikTok

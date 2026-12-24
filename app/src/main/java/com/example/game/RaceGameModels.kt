@@ -137,7 +137,8 @@ data class RaceParticipant(
     val finishTimeMs: Long? = null,
     val effectPopupText: String? = null,
     val effectPopupKind: RunnerEffectPopupKind = RunnerEffectPopupKind.NONE,
-    val effectPopupRemainingSeconds: Float = 0f
+    val effectPopupRemainingSeconds: Float = 0f,
+    val lastActiveTimeMs: Long = System.currentTimeMillis()
 ) {
     val isBoosted: Boolean get() = boostRemainingSeconds > 0.05f
     val isCrowdBoosted: Boolean get() = crowdBoostRemainingSeconds > 0.05f
@@ -219,6 +220,8 @@ const val TRIBUNE_REENTRY_TAP_TARGET: Int = 300
 const val RACE_HOST_USERNAME: String = "@deni.ginanjar"
 const val RACE_HOST_UNIQUE_ID: String = "deni.ginanjar"
 const val RACE_HOST_USER_KEY: String = "host_deni.ginanjar"
+const val RACE_INACTIVITY_TIMEOUT_MS: Long = 60_000L
+const val RACE_MAX_ACTIVE_TRIBUNE_DISPLAY: Int = 20
 const val RACE_MAX_TRAILING_DOTS: Int = 50
 const val RACE_TOTAL_LAPS: Int = 5
 const val RACE_TRACK_METERS: Int = 2000 // Lintasan lurus panjang 2000m (penanda tiap 50m)

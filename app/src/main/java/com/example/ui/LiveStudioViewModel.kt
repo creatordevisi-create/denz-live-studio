@@ -170,9 +170,23 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             ttsVolume = savedTts,
             isSoundMuted = savedMuted
         )
+        val savedHostAvatarUrl = loadLivePrefString(KEY_HOST_AVATAR_URL, "")
+        if (savedHostAvatarUrl.isNotBlank()) {
+            raceGameController.updateHostAvatar(savedHostAvatarUrl)
+        }
         neuralTtsEngine.setVolume(savedTts)
         neuralTtsEngine.setMuted(savedMuted)
         indonesianTtsManager.setCommentaryMuted(savedMuted)
+
+        viewModelScope.launch {
+            webSocketManager.hostAvatarUrl.collect { avatarUrl ->
+                val clean = avatarUrl.trim()
+                if (clean.isNotBlank()) {
+                    livePrefs.edit().putString(KEY_HOST_AVATAR_URL, clean).apply()
+                    raceGameController.updateHostAvatar(clean)
+                }
+            }
+        }
 
         viewModelScope.launch {
             val baseWsFlow = combine(
@@ -1140,6 +1154,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_WS_URL = "ws_url"
         private const val KEY_OVERLAY_TEXT = "overlay_text"
         private const val KEY_FLOATING_INTERACTION = "floating_interaction_enabled"
+        private const val KEY_HOST_AVATAR_URL = "host_avatar_url"
         private const val DEFAULT_RTMP_URL = "rtmp://push.tiktokv.com/live/"
         private const val DEFAULT_STREAM_KEY = ""
         private const val DEFAULT_TIKTOK_USERNAME = "deni.ginanjar"

@@ -53,7 +53,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 
-internal const val MAX_TRIBUNE_SUPPORTERS = 14
+internal const val MAX_TRIBUNE_SUPPORTERS = 20
 
 private val tribuneRailColor = Color(0xFFF5F7FA)
 private val tribuneBenchDark = Color(0xFF233827)
@@ -267,7 +267,9 @@ internal fun RaceTopSpectatorStand(
         list
     }
     val visibleSlots = remember(combinedSlots) {
-        combinedSlots.take(MAX_TRIBUNE_SUPPORTERS)
+        combinedSlots
+            .sortedByDescending { it.supporter.lastActiveTimeMs }
+            .take(MAX_TRIBUNE_SUPPORTERS)
     }
     val overflowCount = (combinedSlots.size - visibleSlots.size).coerceAtLeast(0)
 
