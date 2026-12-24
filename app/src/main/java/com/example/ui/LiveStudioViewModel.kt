@@ -832,11 +832,20 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         neuralTtsEngine.setMuted(isMuted)
     }
     fun toggleNeuralTts(enabled: Boolean) = indonesianTtsManager.setNeuralTtsEnabled(enabled)
-    fun downloadNeuralTtsModel() = neuralTtsEngine.startModelDownload()
+    fun downloadNeuralTtsModel() = neuralTtsEngine.startModelDownload(forceRedownload = false)
+    fun redownloadNeuralTtsModel() = neuralTtsEngine.startModelDownload(forceRedownload = true)
     fun cancelNeuralTtsDownload() = neuralTtsEngine.cancelModelDownload()
     fun deleteNeuralTtsModel() = neuralTtsEngine.deleteDownloadedModel()
+    fun updateNeuralTtsVolumeLive(volume: Float) {
+        val cleanTts = volume.coerceIn(0f, 1f)
+        audioPrefs.edit().putFloat(KEY_TTS_VOLUME, cleanTts).apply()
+        indonesianTtsManager.setTtsVolume(cleanTts)
+    }
     fun testNeuralTtsVoice(volume: Float) {
-        neuralTtsEngine.speakTestVoice(volumeOverride = volume)
+        val cleanTts = volume.coerceIn(0f, 1f)
+        audioPrefs.edit().putFloat(KEY_TTS_VOLUME, cleanTts).apply()
+        indonesianTtsManager.setTtsVolume(cleanTts)
+        neuralTtsEngine.speakTestVoice(volumeOverride = cleanTts)
     }
     fun toggleRaceRegistrationMode() = raceGameController.toggleRegistrationMode()
 
@@ -861,7 +870,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             .putFloat(KEY_TTS_VOLUME, cleanTts)
             .putBoolean(KEY_SOUND_MUTED, settings.isSoundMuted)
             .apply()
-        neuralTtsEngine.setVolume(cleanTts)
+        indonesianTtsManager.setTtsVolume(cleanTts)
         neuralTtsEngine.setMuted(settings.isSoundMuted)
         indonesianTtsManager.setCommentaryMuted(settings.isSoundMuted)
         raceGameController.saveSettings(

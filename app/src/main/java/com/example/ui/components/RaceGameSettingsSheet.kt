@@ -100,9 +100,11 @@ fun RaceGameSettingsSheet(
     neuralTtsStatus: NeuralTtsStatus = NeuralTtsStatus(),
     onToggleNeuralTts: (Boolean) -> Unit = {},
     onDownloadNeuralModel: () -> Unit = {},
+    onRedownloadNeuralModel: () -> Unit = {},
     onCancelNeuralDownload: () -> Unit = {},
     onDeleteNeuralModel: () -> Unit = {},
-    onTestNeuralTts: (Float) -> Unit = {}
+    onTestNeuralTts: (Float) -> Unit = {},
+    onNeuralTtsVolumeChange: (Float) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -602,7 +604,10 @@ fun RaceGameSettingsSheet(
 
                     Slider(
                         value = ttsVolume,
-                        onValueChange = { ttsVolume = it },
+                        onValueChange = {
+                            ttsVolume = it
+                            onNeuralTtsVolumeChange(it)
+                        },
                         enabled = !isSoundMuted,
                         valueRange = 0f..1f,
                         colors = SliderDefaults.colors(
@@ -739,7 +744,7 @@ fun RaceGameSettingsSheet(
                     NeuralTtsModelState.READY -> {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
@@ -748,6 +753,28 @@ fun RaceGameSettingsSheet(
                                 color = TextPrimary,
                                 modifier = Modifier.weight(1f)
                             )
+                            if (neuralTtsStatus.hasEngineError) {
+                                OutlinedButton(
+                                    onClick = onRedownloadNeuralModel,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, TikTokCyan),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TikTokCyan),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("race_btn_redownload_tts_model")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.race_btn_redownload_tts_model),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
                             OutlinedButton(
                                 onClick = onDeleteNeuralModel,
                                 shape = RoundedCornerShape(8.dp),

@@ -249,9 +249,11 @@ class MainActivity : ComponentActivity() {
                     neuralTtsStatus = neuralTtsStatus,
                     onToggleNeuralTts = studioViewModel::toggleNeuralTts,
                     onDownloadNeuralModel = studioViewModel::downloadNeuralTtsModel,
+                    onRedownloadNeuralModel = studioViewModel::redownloadNeuralTtsModel,
                     onCancelNeuralDownload = studioViewModel::cancelNeuralTtsDownload,
                     onDeleteNeuralModel = studioViewModel::deleteNeuralTtsModel,
-                    onTestNeuralTts = studioViewModel::testNeuralTtsVoice
+                    onTestNeuralTts = studioViewModel::testNeuralTtsVoice,
+                    onNeuralTtsVolumeChange = studioViewModel::updateNeuralTtsVolumeLive
                 )
             }
         }

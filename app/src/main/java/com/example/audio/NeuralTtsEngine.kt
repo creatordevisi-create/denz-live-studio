@@ -117,6 +117,7 @@ class NeuralTtsEngine(context: Context) {
     private var sherpaLastRuntimeError: String? = null
     private var activeAudioTrack: AudioTrack? = null
     private var activePlaybackJob: Job? = null
+    private var testVoiceJob: Job? = null
     private var downloadJob: Job? = null
 
     private val isSherpaLibraryAvailable: Boolean by lazy { detectSherpaLibrary() }
@@ -193,27 +194,29 @@ class NeuralTtsEngine(context: Context) {
             }
             return
         }
+        testVoiceJob?.cancel()
         stop()
         _status.update {
             it.copy(
                 isTestPlaying = true,
                 isTestError = false,
                 testStatusMessage = if (isNeuralEnabled) {
-                    "Menyiapkan Sherpa-ONNX..."
+                    "Menyiapkan ulang Sherpa-ONNX (re-init)…"
                 } else {
                     "Memutar via: TTS Bawaan HP"
                 }
             )
         }
-        engineScope.launch {
+        val cleanTestText = text.trim().ifEmpty { DEFAULT_EMPTY_FALLBACK_TEXT }
+        testVoiceJob = engineScope.launch {
             if (isNeuralEnabled) {
                 sherpaInitError = null
                 sherpaLastRuntimeError = null
-                ensureSherpaInitialized()
+                ensureSherpaInitialized(forceReinit = true)
                 refreshModelState()
             }
             enqueueSpeech(
-                text = text,
+                text = cleanTestText,
                 isCommentator = false,
                 isTestUtterance = true,
                 onComplete = null
@@ -227,10 +230,14 @@ class NeuralTtsEngine(context: Context) {
         isTestUtterance: Boolean,
         onComplete: (() -> Unit)?
     ) {
-        val cleanText = text.trim()
-        if (cleanText.isEmpty()) {
-            onComplete?.invoke()
-            return
+        val trimmed = text.trim()
+        val cleanText = if (trimmed.isEmpty()) {
+            if (isTestUtterance) DEFAULT_EMPTY_FALLBACK_TEXT else {
+                onComplete?.invoke()
+                return
+            }
+        } else {
+            trimmed
         }
         synchronized(lock) {
             if (isShutdown || isMuted) {
@@ -328,6 +335,7 @@ class NeuralTtsEngine(context: Context) {
         val modelFiles = findOnnxModelFiles()
         val totalBytes = if (modelDir.exists()) calculateDirSize(modelDir) else 0L
         val currentState = _status.value.modelState
+        val isEspeakComplete = isEspeakDataComplete(modelFiles?.dataDir)
 
         val nextModelState = when {
             currentState == NeuralTtsModelState.DOWNLOADING -> NeuralTtsModelState.DOWNLOADING
@@ -362,6 +370,8 @@ class NeuralTtsEngine(context: Context) {
                 "Belum diunduh • Menggunakan TTS bawaan HP"
             nextModelState == NeuralTtsModelState.ERROR ->
                 _status.value.statusDetail
+            usingNeuralNow && !isEspeakComplete ->
+                "Aktif (Neural) • Peringatan: espeak-ng-data hanya ${countFilesInDir(modelFiles?.dataDir)} file (disarankan Unduh Ulang)"
             usingNeuralNow ->
                 "Aktif (Neural) • ${formatSizeMb(totalBytes)} tersimpan di perangkat"
             !isSherpaLibraryAvailable ->
@@ -372,6 +382,8 @@ class NeuralTtsEngine(context: Context) {
                 "Fallback TTS HP! Error: $sherpaInitError"
             sherpaLastRuntimeError != null && isNeuralEnabled ->
                 "Fallback TTS HP! Error: $sherpaLastRuntimeError"
+            modelFiles != null && !isEspeakComplete ->
+                "espeak-ng-data tidak lengkap (${countFilesInDir(modelFiles.dataDir)} file) • Tekan Unduh Ulang Model"
             isNeuralEnabled ->
                 "Model siap (${formatSizeMb(totalBytes)}) • Menyiapkan mesin neural…"
             else ->
@@ -384,7 +396,9 @@ class NeuralTtsEngine(context: Context) {
                 isNeuralEnabled = isNeuralEnabled,
                 isSherpaLibraryAvailable = isSherpaLibraryAvailable,
                 isNeuralActive = usingNeuralNow,
-                hasEngineError = activeError != null || (isNeuralEnabled && nextModelState == NeuralTtsModelState.READY && !isSherpaLibraryAvailable),
+                hasEngineError = activeError != null ||
+                    (isNeuralEnabled && nextModelState == NeuralTtsModelState.READY && !isSherpaLibraryAvailable) ||
+                    (nextModelState == NeuralTtsModelState.READY && !isEspeakComplete),
                 modelSizeBytes = totalBytes,
                 activeEngineLabel = engineLabel,
                 statusDetail = detail,
@@ -413,7 +427,8 @@ class NeuralTtsEngine(context: Context) {
             return
         }
 
-        if (!forceRedownload && findOnnxModelFiles() != null) {
+        val existingModel = findOnnxModelFiles()
+        if (!forceRedownload && existingModel != null && isEspeakDataComplete(existingModel.dataDir)) {
             isNeuralEnabled = true
             prefs.edit().putBoolean(KEY_NEURAL_ENABLED, true).apply()
             _status.update { prev ->
@@ -424,7 +439,7 @@ class NeuralTtsEngine(context: Context) {
             }
             if (isSherpaLibraryAvailable) {
                 engineScope.launch {
-                    initializeSherpaEngineIfPossible()
+                    initializeSherpaEngineIfPossible(forceReinit = false)
                     refreshModelState()
                 }
             } else {
@@ -528,7 +543,7 @@ class NeuralTtsEngine(context: Context) {
 
                 isNeuralEnabled = true
                 prefs.edit().putBoolean(KEY_NEURAL_ENABLED, true).apply()
-                initializeSherpaEngineIfPossible()
+                ensureSherpaInitialized(forceReinit = true)
                 _status.update { prev ->
                     prev.copy(
                         modelState = NeuralTtsModelState.READY,
@@ -572,6 +587,7 @@ class NeuralTtsEngine(context: Context) {
     fun deleteDownloadedModel() {
         downloadJob?.cancel()
         downloadJob = null
+        testVoiceJob?.cancel()
         stop()
         releaseSherpaInstance()
         clearDirectoryContents(modelDir)
@@ -590,6 +606,7 @@ class NeuralTtsEngine(context: Context) {
         synchronized(lock) {
             isShutdown = true
         }
+        testVoiceJob?.cancel()
         downloadJob?.cancel()
         stop()
         releaseSherpaInstance()
@@ -934,40 +951,57 @@ class NeuralTtsEngine(context: Context) {
         }
     }
 
-    private fun ensureSherpaInitialized() {
+    private fun ensureSherpaInitialized(forceReinit: Boolean = false) {
         synchronized(sherpaInitLock) {
-            initializeSherpaEngineIfPossible()
+            initializeSherpaEngineIfPossible(forceReinit = forceReinit)
         }
     }
 
-    private fun initializeSherpaEngineIfPossible() {
+    private fun cleanAbsolutePath(file: File): String {
+        val raw = file.absolutePath
+        return if (raw.length > 1) raw.trimEnd('/', '\\') else raw
+    }
+
+    private fun initializeSherpaEngineIfPossible(forceReinit: Boolean = false) {
         if (!isSherpaLibraryAvailable) return
         val files = findOnnxModelFiles()
         if (files == null) {
+            releaseSherpaInstance()
             sherpaInitError = describeMissingModelFiles()
             return
         }
-        synchronized(lock) {
-            if (sherpaOfflineTts != null && sherpaGenerateMethod != null) return
+        val shouldReinit = forceReinit || synchronized(lock) {
+            sherpaOfflineTts == null ||
+                sherpaGenerateMethod == null ||
+                activeSherpaModelFiles != files
         }
+        if (!shouldReinit) return
+        releaseSherpaInstance()
         try {
             sherpaInitError = null
+            sherpaLastRuntimeError = null
             val vitsConfigClass = Class.forName(SHERPA_VITS_CONFIG_CLASS)
             val modelConfigClass = Class.forName(SHERPA_MODEL_CONFIG_CLASS)
             val ttsConfigClass = Class.forName(SHERPA_TTS_CONFIG_CLASS)
             val offlineTtsClass = Class.forName(SHERPA_OFFLINE_TTS_CLASS)
 
-            val modelAbsPath = files.modelFile.takeIf { it.isFile && it.length() > 0L }?.absolutePath
+            val modelFile = files.modelFile.takeIf { it.isFile && it.length() > 0L }
                 ?: throw IllegalStateException("File model .onnx tidak valid atau kosong di ${modelDir.absolutePath}")
-            val tokensAbsPath = files.tokensFile?.takeIf { it.isFile && it.length() > 0L }?.absolutePath
+            val tokensFile = files.tokensFile?.takeIf { it.isFile && it.length() > 0L }
                 ?: throw IllegalStateException("File tokens.txt tidak ditemukan atau kosong di ${modelDir.absolutePath}")
             val dataDirFile = files.dataDir?.takeIf { it.isDirectory && countFilesInDir(it) > 0 }
                 ?: throw IllegalStateException("Folder espeak-ng-data tidak ditemukan atau kosong di ${modelDir.absolutePath}")
-            val dataDirAbsPath = dataDirFile.absolutePath
+
+            val modelAbsPath = cleanAbsolutePath(modelFile)
+            val tokensAbsPath = cleanAbsolutePath(tokensFile)
+            val dataDirAbsPath = cleanAbsolutePath(dataDirFile)
+            val lexiconAbsPath = files.lexiconFile?.takeIf { it.isFile && it.length() > 0L }
+                ?.let { cleanAbsolutePath(it) }
+                ?: ""
 
             Log.i(
                 TAG,
-                "Inisialisasi Sherpa-ONNX OfflineTts -> onnx=$modelAbsPath, " +
+                "Inisialisasi Sherpa-ONNX OfflineTts -> onnx=$modelAbsPath (${formatSizeMb(modelFile.length())}), " +
                     "tokens=$tokensAbsPath, dataDir=$dataDirAbsPath (${countFilesInDir(dataDirFile)} file)"
             )
 
@@ -975,7 +1009,7 @@ class NeuralTtsEngine(context: Context) {
             setRequiredField(vitsConfig, "model", modelAbsPath)
             setRequiredField(vitsConfig, "tokens", tokensAbsPath)
             setRequiredField(vitsConfig, "dataDir", dataDirAbsPath)
-            setFieldIfExists(vitsConfig, "lexicon", files.lexiconFile?.takeIf { it.isFile }?.absolutePath ?: "")
+            setFieldIfExists(vitsConfig, "lexicon", lexiconAbsPath)
             setFieldIfExists(vitsConfig, "dictDir", "")
             setFieldIfExists(vitsConfig, "noiseScale", 0.667f)
             setFieldIfExists(vitsConfig, "noiseScaleW", 0.8f)
@@ -984,7 +1018,7 @@ class NeuralTtsEngine(context: Context) {
             val modelConfig = instantiateConfigClass(modelConfigClass)
             setRequiredField(modelConfig, "vits", vitsConfig)
             setFieldIfExists(modelConfig, "numThreads", 2)
-            setFieldIfExists(modelConfig, "debug", false)
+            setFieldIfExists(modelConfig, "debug", true)
             setFieldIfExists(modelConfig, "provider", "cpu")
 
             val ttsConfig = instantiateConfigClass(ttsConfigClass)
@@ -1025,17 +1059,28 @@ class NeuralTtsEngine(context: Context) {
                 m.name == "release" && m.parameterCount == 0
             }
 
+            val ttsSr = querySherpaIntMethod(instance, "sampleRate", "getSampleRate")
+            val ttsSpeakers = querySherpaIntMethod(instance, "numSpeakers", "getNumSpeakers")
+
             synchronized(lock) {
                 sherpaOfflineTts = instance
                 sherpaGenerateMethod = genMethod
                 sherpaReleaseMethod = relMethod
                 activeSherpaModelFiles = files
             }
-            Log.i(TAG, "Sherpa-ONNX OfflineTts siap dengan model $modelAbsPath")
+            Log.i(
+                TAG,
+                "Sherpa-ONNX OfflineTts siap: model=$modelAbsPath, ttsSampleRate=$ttsSr, ttsNumSpeakers=$ttsSpeakers"
+            )
         } catch (t: Throwable) {
             val root = unwrapThrowable(t)
-            sherpaInitError = "${root.javaClass.simpleName}: ${root.message ?: "gagal inisialisasi OfflineTts"}"
-            Log.e(TAG, "Gagal inisialisasi Sherpa-ONNX: $sherpaInitError", root)
+            val diag = buildEmptySamplesDiagnostic(
+                sampleRate = null,
+                ttsInstance = null,
+                originalError = root
+            )
+            sherpaInitError = diag
+            Log.e(TAG, "Gagal inisialisasi Sherpa-ONNX: $diag", root)
             releaseSherpaInstance()
         }
     }
@@ -1080,38 +1125,79 @@ class NeuralTtsEngine(context: Context) {
         val genMethod: java.lang.reflect.Method
         synchronized(lock) {
             instance = sherpaOfflineTts
-                ?: return SherpaPlayResult.Failure(sherpaInitError ?: "Instance OfflineTts belum siap")
+                ?: return SherpaPlayResult.Failure(
+                    sherpaInitError ?: buildEmptySamplesDiagnostic(
+                        sampleRate = null,
+                        ttsInstance = null,
+                        originalError = IllegalStateException("Instance OfflineTts belum siap")
+                    )
+                )
             genMethod = sherpaGenerateMethod
                 ?: return SherpaPlayResult.Failure("Method OfflineTts.generate tidak ditemukan")
         }
-        val cleanText = text.trim()
-        if (cleanText.isEmpty()) {
-            return SherpaPlayResult.Failure("Teks TTS kosong setelah di-trim")
+        val cleanText = text.trim().ifEmpty { DEFAULT_EMPTY_FALLBACK_TEXT }
+        val safeSpeed = if (isTestUtterance) {
+            1.0f
+        } else if (speed.isFinite() && speed > 0f) {
+            speed
+        } else {
+            1.0f
         }
-        val safeSpeed = if (speed.isFinite() && speed > 0f) speed else 1.0f
         return try {
-            val audioObj = if (genMethod.parameterCount == 3) {
-                genMethod.invoke(instance, cleanText, 0, safeSpeed)
-            } else {
-                genMethod.invoke(instance, cleanText)
-            } ?: return SherpaPlayResult.Failure("tts.generate() mengembalikan null")
+            val audioObj = try {
+                if (genMethod.parameterCount == 3) {
+                    genMethod.invoke(instance, cleanText, 0, safeSpeed)
+                } else {
+                    genMethod.invoke(instance, cleanText)
+                }
+            } catch (t: Throwable) {
+                val root = unwrapThrowable(t)
+                return SherpaPlayResult.Failure(
+                    buildEmptySamplesDiagnostic(
+                        sampleRate = null,
+                        ttsInstance = instance,
+                        originalError = root
+                    )
+                )
+            } ?: return SherpaPlayResult.Failure(
+                buildEmptySamplesDiagnostic(
+                    sampleRate = null,
+                    ttsInstance = instance,
+                    originalError = IllegalStateException("tts.generate() mengembalikan null")
+                )
+            )
 
             val samplesMethod = audioObj.javaClass.methods.firstOrNull { it.name == "getSamples" }
             val sampleRateMethod = audioObj.javaClass.methods.firstOrNull { it.name == "getSampleRate" }
             val samples = (samplesMethod?.invoke(audioObj)
                 ?: getFieldIfExists(audioObj, "samples")) as? FloatArray
-                ?: return SherpaPlayResult.Failure("Data FloatArray samples tidak ditemukan")
+                ?: return SherpaPlayResult.Failure(
+                    buildEmptySamplesDiagnostic(
+                        sampleRate = null,
+                        ttsInstance = instance,
+                        originalError = IllegalStateException("Data FloatArray samples tidak ditemukan")
+                    )
+                )
             val sampleRate = (sampleRateMethod?.invoke(audioObj)
                 ?: getFieldIfExists(audioObj, "sampleRate")) as? Int
-                ?: return SherpaPlayResult.Failure("Nilai sampleRate tidak ditemukan")
+                ?: return SherpaPlayResult.Failure(
+                    buildEmptySamplesDiagnostic(
+                        sampleRate = null,
+                        ttsInstance = instance,
+                        originalError = IllegalStateException("Nilai sampleRate tidak ditemukan")
+                    )
+                )
 
             Log.d(TAG, "Sherpa generated samples=${samples.size}, sampleRate=$sampleRate")
 
-            if (samples.isEmpty()) {
-                return SherpaPlayResult.Failure(buildEmptySamplesDiagnostic(sampleRate))
-            }
-            if (sampleRate <= 0) {
-                return SherpaPlayResult.Failure("Sample rate tidak valid ($sampleRate)")
+            if (samples.isEmpty() || sampleRate <= 0) {
+                return SherpaPlayResult.Failure(
+                    buildEmptySamplesDiagnostic(
+                        sampleRate = sampleRate,
+                        ttsInstance = instance,
+                        originalError = null
+                    )
+                )
             }
             if (isMuted || isShutdown) {
                 return SherpaPlayResult.Failure("Audio sedang dimatikan")
@@ -1133,9 +1219,13 @@ class NeuralTtsEngine(context: Context) {
             throw ce
         } catch (t: Throwable) {
             val root = unwrapThrowable(t)
-            val msg = "${root.javaClass.simpleName}: ${root.message ?: "gagal inferensi/pemutaran"}"
-            Log.e(TAG, "Inferensi/pemutaran Sherpa-ONNX gagal: $msg", root)
-            SherpaPlayResult.Failure(msg)
+            val diag = buildEmptySamplesDiagnostic(
+                sampleRate = null,
+                ttsInstance = instance,
+                originalError = root
+            )
+            Log.e(TAG, "Inferensi/pemutaran Sherpa-ONNX gagal: $diag", root)
+            SherpaPlayResult.Failure(diag)
         }
     }
 
@@ -1393,8 +1483,8 @@ class NeuralTtsEngine(context: Context) {
         )
     }
 
-    private fun countFilesInDir(dir: File): Int {
-        if (!dir.exists() || !dir.isDirectory) return 0
+    private fun countFilesInDir(dir: File?): Int {
+        if (dir == null || !dir.exists() || !dir.isDirectory) return 0
         return dir.walkTopDown().filter { it.isFile }.count()
     }
 
@@ -1407,6 +1497,18 @@ class NeuralTtsEngine(context: Context) {
         }
     }
 
+    private fun hasEspeakLangDir(dir: File?): Boolean {
+        if (dir == null || !dir.exists() || !dir.isDirectory) return false
+        return dir.walkTopDown().any { it.isDirectory && it.name.equals("lang", ignoreCase = true) }
+    }
+
+    private fun isEspeakDataComplete(dir: File?): Boolean {
+        if (dir == null || !dir.exists() || !dir.isDirectory) return false
+        return countFilesInDir(dir) >= MIN_COMPLETE_ESPEAK_FILES &&
+            hasEspeakLangDir(dir) &&
+            CORE_ESPEAK_FILES.all { req -> hasEspeakFile(dir, req) }
+    }
+
     private fun hasPhontabOrPhonindex(dir: File): Boolean {
         if (!dir.exists() || !dir.isDirectory) return false
         return dir.walkTopDown().any {
@@ -1417,42 +1519,100 @@ class NeuralTtsEngine(context: Context) {
         }
     }
 
-    private fun buildEmptySamplesDiagnostic(sampleRate: Int?): String {
+    private fun querySherpaIntMethod(instance: Any?, vararg methodNames: String): Int? {
+        if (instance == null) return null
+        for (name in methodNames) {
+            try {
+                val method = instance.javaClass.methods.firstOrNull {
+                    it.name == name && it.parameterCount == 0
+                }
+                if (method != null) {
+                    val result = method.invoke(instance)
+                    if (result is Int) return result
+                    if (result is Number) return result.toInt()
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return null
+    }
+
+    private fun countLinesInFile(file: File?): Int {
+        if (file == null || !file.isFile) return 0
+        return try {
+            file.bufferedReader().useLines { lines -> lines.count() }
+        } catch (_: Throwable) {
+            0
+        }
+    }
+
+    private fun buildEmptySamplesDiagnostic(
+        sampleRate: Int?,
+        ttsInstance: Any? = synchronized(lock) { sherpaOfflineTts },
+        originalError: Throwable? = null
+    ): String {
         val resolved = synchronized(lock) { activeSherpaModelFiles } ?: findOnnxModelFiles()
         val modelFile = resolved?.modelFile
         val tokensFile = resolved?.tokensFile
         val dataDirFile = resolved?.dataDir
 
         val modelDesc = if (modelFile != null && modelFile.isFile && modelFile.length() > 0L) {
-            "ditemukan (${modelFile.absolutePath})"
+            "ditemukan (${cleanAbsolutePath(modelFile)}, ${formatSizeMb(modelFile.length())})"
         } else {
             "TIDAK ditemukan (${modelFile?.absolutePath ?: "null"})"
         }
         val tokensDesc = if (tokensFile != null && tokensFile.isFile && tokensFile.length() > 0L) {
-            "ditemukan (${tokensFile.absolutePath})"
+            "ditemukan (${cleanAbsolutePath(tokensFile)}, ${countLinesInFile(tokensFile)} baris)"
         } else {
             "TIDAK ditemukan (${tokensFile?.absolutePath ?: "null"})"
         }
-        val fileCount = if (dataDirFile != null && dataDirFile.isDirectory) {
-            countFilesInDir(dataDirFile)
-        } else {
-            0
-        }
-        val hasPhontab = dataDirFile != null && hasEspeakFile(dataDirFile, "phontab")
-        val hasPhonindex = dataDirFile != null && hasEspeakFile(dataDirFile, "phonindex")
-        val keyStatus = "phontab=${if (hasPhontab) "ada" else "tidak"}, phonindex=${if (hasPhonindex) "ada" else "tidak"}"
-        val dataDirDesc = if (dataDirFile != null && dataDirFile.isDirectory && fileCount > 0) {
-            "ditemukan (${dataDirFile.absolutePath}, $fileCount file, $keyStatus)"
-        } else if (dataDirFile != null && dataDirFile.isDirectory) {
-            "KOSONG (${dataDirFile.absolutePath}, 0 file, $keyStatus)"
+        val dataDirDesc = if (dataDirFile != null && dataDirFile.isDirectory) {
+            val allEntries = dataDirFile.walkTopDown()
+                .filter { it != dataDirFile }
+                .map { f ->
+                    val rel = f.relativeTo(dataDirFile).path.replace('\\', '/')
+                    if (f.isDirectory) "$rel/" else rel
+                }
+                .sorted()
+                .toList()
+            val fileCount = countFilesInDir(dataDirFile)
+            val langDir = dataDirFile.walkTopDown().firstOrNull {
+                it.isDirectory && it.name.equals("lang", ignoreCase = true)
+            }
+            val langFiles = countFilesInDir(langDir)
+            val checks = "phontab=${if (hasEspeakFile(dataDirFile, "phontab")) "ada" else "tidak"}, " +
+                "phonindex=${if (hasEspeakFile(dataDirFile, "phonindex")) "ada" else "tidak"}, " +
+                "phondata=${if (hasEspeakFile(dataDirFile, "phondata")) "ada" else "tidak"}, " +
+                "intonations=${if (hasEspeakFile(dataDirFile, "intonations")) "ada" else "tidak"}, " +
+                "lang=${if (langDir != null) "ada ($langFiles file)" else "tidak"}"
+            val previewLimit = 40
+            val contentList = if (allEntries.isEmpty()) {
+                "kosong"
+            } else if (allEntries.size <= previewLimit) {
+                allEntries.joinToString(", ")
+            } else {
+                allEntries.take(previewLimit).joinToString(", ") + ", ... (+${allEntries.size - previewLimit} lainnya)"
+            }
+            "ditemukan (${cleanAbsolutePath(dataDirFile)}, $fileCount file, $checks, isi=[$contentList])"
         } else {
             "TIDAK ditemukan (${dataDirFile?.absolutePath ?: "null"}, 0 file)"
         }
+
+        val ttsSr = querySherpaIntMethod(ttsInstance, "sampleRate", "getSampleRate")
+        val ttsSpeakers = querySherpaIntMethod(ttsInstance, "numSpeakers", "getNumSpeakers")
+        val errText = originalError?.let { err ->
+            val root = unwrapThrowable(err)
+            "${root.javaClass.simpleName}: ${root.message ?: "tanpa pesan"}"
+        } ?: "tidak ada"
+
         return "Sampel audio kosong (0 samples) • " +
             "modelPath=$modelDesc • " +
             "tokensPath=$tokensDesc • " +
             "dataDir=$dataDirDesc • " +
-            "sampleRate=${sampleRate ?: "null"}"
+            "audioSampleRate=${sampleRate ?: "null"} • " +
+            "tts.sampleRate=${ttsSr ?: "N/A"} • " +
+            "tts.numSpeakers=${ttsSpeakers ?: "N/A"} • " +
+            "exception=$errText"
     }
 
     private fun describeMissingModelFiles(): String {
@@ -1744,10 +1904,12 @@ class NeuralTtsEngine(context: Context) {
         private const val KEY_TTS_VOLUME = "neural_tts_volume"
         const val DEFAULT_TTS_VOLUME = 0.80f
         const val DEFAULT_TEST_PHRASE = "Halo, ini adalah tes suara AI neural offline di Denz Live Studio."
+        const val DEFAULT_EMPTY_FALLBACK_TEXT = "Halo penonton, selamat datang di balap lari live."
         const val TEST_STATUS_NEURAL_ACTIVE = "Memutar via: NEURAL OFFLINE (Sherpa-ONNX)"
         const val MODEL_DIR_NAME = "tts_model"
         const val EXPECTED_ONNX_FILE_NAME = "id_ID-news_tts-medium.onnx"
         const val EXPECTED_ONNX_JSON_NAME = "id_ID-news_tts-medium.onnx.json"
+        private const val MIN_COMPLETE_ESPEAK_FILES = 20
         private val CORE_ESPEAK_FILES = listOf(
             "intonations",
             "phondata",

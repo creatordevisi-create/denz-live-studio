@@ -218,4 +218,5 @@
     <string name="race_comments_empty">Menunggu komentar live…</string>
     <string name="race_comments_support_hint">Ketik angka untuk mendukung!</string>
     <string name="race_ticker_empty">Menunggu pelari…</string>
+    <string name="race_btn_redownload_tts_model">Unduh Ulang</string>
 </resources>

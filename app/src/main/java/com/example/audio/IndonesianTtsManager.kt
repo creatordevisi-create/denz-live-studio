@@ -223,6 +223,10 @@ class IndonesianTtsManager(
         }
     }
 
+    fun setTtsVolume(volume: Float) {
+        neuralTtsEngine.setVolume(volume.coerceIn(0f, 1f))
+    }
+
     fun hasQueuedOrSpeaking(): Boolean = synchronized(lock) {
         isSpeaking || pendingQueue.isNotEmpty()
     }
