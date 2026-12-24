@@ -541,6 +541,8 @@ class NeuralTtsEngine(context: Context) {
                     )
                 }
 
+                found.dataDir?.let { ensureIndonesianEspeakLangFiles(it) }
+
                 isNeuralEnabled = true
                 prefs.edit().putBoolean(KEY_NEURAL_ENABLED, true).apply()
                 ensureSherpaInitialized(forceReinit = true)
@@ -991,6 +993,10 @@ class NeuralTtsEngine(context: Context) {
                 ?: throw IllegalStateException("File tokens.txt tidak ditemukan atau kosong di ${modelDir.absolutePath}")
             val dataDirFile = files.dataDir?.takeIf { it.isDirectory && countFilesInDir(it) > 0 }
                 ?: throw IllegalStateException("Folder espeak-ng-data tidak ditemukan atau kosong di ${modelDir.absolutePath}")
+
+            // Pastikan definisi bahasa Indonesia espeak-ng (lang/id & lang/poz/id) selalu ada
+            // sebelum membuat OfflineTts agar user tidak perlu download ulang model 60 MB.
+            ensureIndonesianEspeakLangFiles(dataDirFile)
 
             val modelAbsPath = cleanAbsolutePath(modelFile)
             val tokensAbsPath = cleanAbsolutePath(tokensFile)
@@ -1502,10 +1508,36 @@ class NeuralTtsEngine(context: Context) {
         return dir.walkTopDown().any { it.isDirectory && it.name.equals("lang", ignoreCase = true) }
     }
 
+    private fun hasIndonesianLangFile(dir: File?): Boolean {
+        if (dir == null || !dir.exists() || !dir.isDirectory) return false
+        val langDir = File(dir, "lang")
+        val directId = File(langDir, "id")
+        val pozId = File(File(langDir, "poz"), "id")
+        return (directId.isFile && directId.length() > 0L) || (pozId.isFile && pozId.length() > 0L)
+    }
+
+    private fun ensureIndonesianEspeakLangFiles(espeakDir: File) {
+        if (!espeakDir.exists() || !espeakDir.isDirectory) return
+        val langTargets = listOf(
+            File(File(espeakDir, "lang"), "id"),
+            File(File(File(espeakDir, "lang"), "poz"), "id")
+        )
+        for (target in langTargets) {
+            if (target.isFile && target.length() > 0L) continue
+            try {
+                target.parentFile?.mkdirs()
+                target.writeText(ESPEAK_INDONESIAN_LANG_DEF, Charsets.UTF_8)
+                Log.i(TAG, "Membuat file bahasa espeak-ng Indonesia otomatis: ${target.absolutePath}")
+            } catch (t: Throwable) {
+                Log.w(TAG, "Gagal menulis file bahasa espeak-ng: ${target.absolutePath}", t)
+            }
+        }
+    }
+
     private fun isEspeakDataComplete(dir: File?): Boolean {
         if (dir == null || !dir.exists() || !dir.isDirectory) return false
-        return countFilesInDir(dir) >= MIN_COMPLETE_ESPEAK_FILES &&
-            hasEspeakLangDir(dir) &&
+        return hasEspeakLangDir(dir) &&
+            hasIndonesianLangFile(dir) &&
             CORE_ESPEAK_FILES.all { req -> hasEspeakFile(dir, req) }
     }
 
@@ -1909,7 +1941,8 @@ class NeuralTtsEngine(context: Context) {
         const val MODEL_DIR_NAME = "tts_model"
         const val EXPECTED_ONNX_FILE_NAME = "id_ID-news_tts-medium.onnx"
         const val EXPECTED_ONNX_JSON_NAME = "id_ID-news_tts-medium.onnx.json"
-        private const val MIN_COMPLETE_ESPEAK_FILES = 20
+        private const val ESPEAK_INDONESIAN_LANG_DEF =
+            "name Indonesian\nlanguage id\nphonemes id\ndictionary id\nstressRule 2\n"
         private val CORE_ESPEAK_FILES = listOf(
             "intonations",
             "phondata",
