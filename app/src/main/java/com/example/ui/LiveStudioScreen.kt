@@ -1307,7 +1307,10 @@ private fun TikTokCommentOverlay(
 
 @Composable
 private fun CommentCapsuleItem(item: TikTokComment) {
-    val cleanUser = item.username.trim().removePrefix("@").ifBlank { "Penonton" }
+    val cleanUser = item.username.trim().removePrefix("@")
+        .takeIf { it.isNotBlank() && !it.equals("Penonton", ignoreCase = true) }
+        ?: item.uniqueId.trim().removePrefix("@").takeIf { it.isNotBlank() && !it.equals("Penonton", ignoreCase = true) }
+        ?: "User"
     val initialChar = cleanUser.firstOrNull()?.uppercaseChar()
     val context = LocalContext.current
 

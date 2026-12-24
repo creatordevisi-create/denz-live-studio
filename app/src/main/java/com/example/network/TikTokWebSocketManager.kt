@@ -128,8 +128,22 @@ class TikTokWebSocketManager {
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
+    private val connectionLock = Any()
+
+    @Volatile
+    private var isOpeningSocket = false
+
+    @Volatile
+    private var isSubscribeInFlight = false
+
+    @Volatile
+    private var subscribedUsername: String = ""
+
     private var simIndex = 0
     private var pendingTikTokUsername: String = ""
+
+    private fun normalizeWsUrl(raw: String): String =
+        raw.trim().trimEnd('/')
 
     fun setLiveActive(active: Boolean) {
         isLiveActive = active
@@ -157,6 +171,7 @@ class TikTokWebSocketManager {
 
     fun connect(wsUrl: String, tiktokUsername: String = "") {
         val trimmedUrl = wsUrl.trim()
+        val normalizedUrl = normalizeWsUrl(trimmedUrl)
         val cleanUser = sanitizeUsername(tiktokUsername)
         if (trimmedUrl.isBlank() || (!trimmedUrl.startsWith("ws://") && !trimmedUrl.startsWith("wss://"))) {
             _status.value = WebSocketStatus.ERROR
@@ -165,30 +180,60 @@ class TikTokWebSocketManager {
             return
         }
 
-        val targetChanged = trimmedUrl != activeWsUrl || cleanUser != pendingTikTokUsername
-        if (!targetChanged && webSocket != null &&
-            (_status.value == WebSocketStatus.CONNECTED || _status.value == WebSocketStatus.CONNECTING)
-        ) {
+        var existingOpenSocket: WebSocket? = null
+        val shouldOpenNewSocket = synchronized(connectionLock) {
+            val sameUrl = normalizedUrl.equals(normalizeWsUrl(activeWsUrl), ignoreCase = true)
+            val sameUser = cleanUser.equals(pendingTikTokUsername, ignoreCase = true)
+            val targetChanged = !sameUrl || !sameUser
+            val currentStatus = _status.value
+            val currentSocket = webSocket
+            val alreadyConnectingOrConnected = isOpeningSocket ||
+                isSubscribeInFlight ||
+                (currentSocket != null &&
+                    (currentStatus == WebSocketStatus.CONNECTED || currentStatus == WebSocketStatus.CONNECTING))
+
+            // Jangan kirim ulang "connect" atau memutus koneksi bila masih connecting/connected ke username yang sama
+            if (!targetChanged && alreadyConnectingOrConnected) {
+                isManualDisconnect = false
+                Log.d(TAG, "WS skip duplicate connect (status=$currentStatus, user=$cleanUser)")
+                return@synchronized false
+            }
+
             isManualDisconnect = false
+            reconnectAttempt = 0
+            reconnectJob?.cancel()
+            reconnectJob = null
+            retrySubscribeJob?.cancel()
+            retrySubscribeJob = null
+
+            if (targetChanged) {
+                _rawMessageCount.value = 0
+                _parsedEventCount.value = 0
+                _lastEventLabel.value = ""
+            }
+
+            activeWsUrl = trimmedUrl
+            pendingTikTokUsername = cleanUser
+            _connectedUsername.value = cleanUser
+
+            // Bila URL sama & socket sudah terbuka tetapi username berbeda, kirim subscribe baru tanpa memutus socket
+            if (sameUrl && !sameUser && currentSocket != null && currentStatus == WebSocketStatus.CONNECTED) {
+                subscribedUsername = ""
+                isSubscribeInFlight = false
+                existingOpenSocket = currentSocket
+                return@synchronized false
+            }
+            true
+        }
+
+        val reuseSocket = existingOpenSocket
+        if (reuseSocket != null) {
+            sendConnectPayload(reuseSocket)
             return
         }
-        if (targetChanged) {
-            _rawMessageCount.value = 0
-            _parsedEventCount.value = 0
-            _lastEventLabel.value = ""
+        if (shouldOpenNewSocket) {
+            openSocket(trimmedUrl)
         }
-
-        isManualDisconnect = false
-        reconnectAttempt = 0
-        reconnectJob?.cancel()
-        reconnectJob = null
-        retrySubscribeJob?.cancel()
-        retrySubscribeJob = null
-        activeWsUrl = trimmedUrl
-        pendingTikTokUsername = cleanUser
-        _connectedUsername.value = cleanUser
-
-        openSocket(trimmedUrl)
     }
 
     private fun sendConnectPayload(socket: WebSocket) {
@@ -197,7 +242,18 @@ class TikTokWebSocketManager {
             appendLog("Username TikTok kosong, menunggu event dari server")
             return
         }
-        pendingTikTokUsername = cleanUser
+        val shouldSend = synchronized(connectionLock) {
+            if (socket !== webSocket) return@synchronized false
+            if (isSubscribeInFlight || subscribedUsername.equals(cleanUser, ignoreCase = true)) {
+                Log.d(TAG, "WS skip duplicate sendConnectPayload for @$cleanUser")
+                return@synchronized false
+            }
+            pendingTikTokUsername = cleanUser
+            isSubscribeInFlight = true
+            true
+        }
+        if (!shouldSend) return
+
         val connectPayload = JSONObject().apply {
             put("action", "connect")
             put("event", "connect")
@@ -206,6 +262,13 @@ class TikTokWebSocketManager {
             put("uniqueId", cleanUser)
         }.toString()
         val sent = socket.send(connectPayload)
+        if (!sent) {
+            synchronized(connectionLock) {
+                if (socket === webSocket) {
+                    isSubscribeInFlight = false
+                }
+            }
+        }
         Log.i(TAG, "Sent connect payload (sent=$sent): $connectPayload")
         appendLog(
             if (sent) "Kirim connect ke @$cleanUser" else "Gagal kirim connect ke @$cleanUser",
@@ -214,10 +277,16 @@ class TikTokWebSocketManager {
     }
 
     private fun openSocket(trimmedUrl: String) {
-        val previous = webSocket
-        webSocket = null
+        val previous = synchronized(connectionLock) {
+            val prev = webSocket
+            webSocket = null
+            isOpeningSocket = true
+            isSubscribeInFlight = false
+            subscribedUsername = ""
+            prev
+        }
         try {
-            previous?.cancel()
+            previous?.close(1000, "Switching target")
         } catch (_: Exception) {
         }
 
@@ -237,7 +306,15 @@ class TikTokWebSocketManager {
 
         val socketRef = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (this@TikTokWebSocketManager.webSocket !== webSocket) return
+                val isActiveSocket = synchronized(connectionLock) {
+                    if (this@TikTokWebSocketManager.webSocket !== webSocket) {
+                        false
+                    } else {
+                        isOpeningSocket = false
+                        true
+                    }
+                }
+                if (!isActiveSocket) return
                 reconnectAttempt = 0
                 _status.value = WebSocketStatus.CONNECTED
                 _connectedUsername.value = pendingTikTokUsername
@@ -259,7 +336,17 @@ class TikTokWebSocketManager {
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                if (this@TikTokWebSocketManager.webSocket !== webSocket) return
+                val isActiveSocket = synchronized(connectionLock) {
+                    if (this@TikTokWebSocketManager.webSocket !== webSocket) {
+                        false
+                    } else {
+                        isOpeningSocket = false
+                        isSubscribeInFlight = false
+                        subscribedUsername = ""
+                        true
+                    }
+                }
+                if (!isActiveSocket) return
                 webSocket.close(1000, null)
                 if (isManualDisconnect) {
                     _status.value = WebSocketStatus.DISCONNECTED
@@ -273,7 +360,18 @@ class TikTokWebSocketManager {
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (this@TikTokWebSocketManager.webSocket !== webSocket) return
+                val isActiveSocket = synchronized(connectionLock) {
+                    if (this@TikTokWebSocketManager.webSocket !== webSocket) {
+                        false
+                    } else {
+                        this@TikTokWebSocketManager.webSocket = null
+                        isOpeningSocket = false
+                        isSubscribeInFlight = false
+                        subscribedUsername = ""
+                        true
+                    }
+                }
+                if (!isActiveSocket) return
                 if (isManualDisconnect) {
                     _status.value = WebSocketStatus.DISCONNECTED
                 } else {
@@ -285,7 +383,18 @@ class TikTokWebSocketManager {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (this@TikTokWebSocketManager.webSocket !== webSocket) return
+                val isActiveSocket = synchronized(connectionLock) {
+                    if (this@TikTokWebSocketManager.webSocket !== webSocket) {
+                        false
+                    } else {
+                        this@TikTokWebSocketManager.webSocket = null
+                        isOpeningSocket = false
+                        isSubscribeInFlight = false
+                        subscribedUsername = ""
+                        true
+                    }
+                }
+                if (!isActiveSocket) return
                 if (isManualDisconnect) {
                     _status.value = WebSocketStatus.DISCONNECTED
                     return
@@ -299,7 +408,9 @@ class TikTokWebSocketManager {
                 scheduleReconnect(delayMsOverride = LIVE_AUTO_RETRY_MS)
             }
         })
-        webSocket = socketRef
+        synchronized(connectionLock) {
+            webSocket = socketRef
+        }
     }
 
     private fun scheduleReconnect(delayMsOverride: Long? = null) {
@@ -312,7 +423,11 @@ class TikTokWebSocketManager {
                 _status.value = WebSocketStatus.CONNECTING
             }
             delay(delayMs)
-            if (!isManualDisconnect && activeWsUrl.isNotBlank()) {
+            val shouldOpen = synchronized(connectionLock) {
+                !isManualDisconnect && activeWsUrl.isNotBlank() &&
+                    !isOpeningSocket && webSocket == null
+            }
+            if (shouldOpen) {
                 _status.value = WebSocketStatus.CONNECTING
                 Log.i(TAG, "Reconnecting WS attempt #$reconnectAttempt -> $activeWsUrl")
                 appendLog("Auto-retry #$reconnectAttempt ke $activeWsUrl")
@@ -323,11 +438,21 @@ class TikTokWebSocketManager {
 
     private fun scheduleSubscribeRetry() {
         if (isManualDisconnect || pendingTikTokUsername.isBlank()) return
+        if (isOpeningSocket || isSubscribeInFlight ||
+            subscribedUsername.equals(pendingTikTokUsername, ignoreCase = true)
+        ) {
+            return
+        }
         if (retrySubscribeJob?.isActive == true) return
         retrySubscribeJob = scope.launch {
             delay(LIVE_AUTO_RETRY_MS)
             if (isManualDisconnect || pendingTikTokUsername.isBlank()) return@launch
-            val currentSocket = webSocket
+            if (isOpeningSocket || isSubscribeInFlight ||
+                subscribedUsername.equals(pendingTikTokUsername, ignoreCase = true)
+            ) {
+                return@launch
+            }
+            val currentSocket = synchronized(connectionLock) { webSocket }
             if (currentSocket != null) {
                 _status.value = WebSocketStatus.CONNECTING
                 appendLog("Auto-retry subscribe @$pendingTikTokUsername (5 dtk)")
@@ -339,14 +464,20 @@ class TikTokWebSocketManager {
     }
 
     fun disconnect() {
-        isManualDisconnect = true
-        reconnectJob?.cancel()
-        reconnectJob = null
-        retrySubscribeJob?.cancel()
-        retrySubscribeJob = null
-        reconnectAttempt = 0
-        val existing = webSocket
-        webSocket = null
+        val existing = synchronized(connectionLock) {
+            isManualDisconnect = true
+            isOpeningSocket = false
+            isSubscribeInFlight = false
+            subscribedUsername = ""
+            reconnectJob?.cancel()
+            reconnectJob = null
+            retrySubscribeJob?.cancel()
+            retrySubscribeJob = null
+            reconnectAttempt = 0
+            val prev = webSocket
+            webSocket = null
+            prev
+        }
         try {
             existing?.close(1000, "Client disconnected")
         } catch (_: Exception) {
@@ -510,35 +641,58 @@ class TikTokWebSocketManager {
             root.optJSONObject("user_info")
         ).distinct()
 
-        val rawUniqueId = optFirstNonPlaceholder(
-            objs = searchObjs,
-            keys = listOf("uniqueId", "unique_id", "username", "handle")
-        ).ifBlank {
-            optFirstNonPlaceholder(
-                objs = nestedUserObjs,
-                keys = listOf("uniqueId", "unique_id", "username", "handle")
-            )
+        val allUserSearchObjs = (searchObjs + nestedUserObjs).distinct()
+
+        fun optKeyFirstString(objs: List<JSONObject>, keys: List<String>, skipPenonton: Boolean = false): String {
+            for (k in keys) {
+                for (obj in objs) {
+                    val v = optNonObjectString(obj, k)
+                    if (v.isNotEmpty() && (!skipPenonton || !v.equals("penonton", ignoreCase = true))) {
+                        return v
+                    }
+                }
+            }
+            return ""
         }
 
-        // Prioritas nama asli: nickname -> uniqueId -> username -> user.nickname -> user.uniqueId -> "Penonton"
-        val rawUser = optFirstNonPlaceholder(
-            objs = searchObjs,
-            keys = listOf("nickname", "displayName", "display_name")
+        val rawUniqueId = optKeyFirstString(
+            objs = allUserSearchObjs,
+            keys = listOf("uniqueId", "unique_id", "username", "handle"),
+            skipPenonton = true
         )
-            .ifBlank { optFirstNonPlaceholder(searchObjs, listOf("uniqueId", "unique_id")) }
-            .ifBlank { optFirstNonPlaceholder(searchObjs, listOf("username", "handle", "user")) }
-            .ifBlank { optFirstNonPlaceholder(nestedUserObjs, listOf("nickname", "displayName", "display_name")) }
-            .ifBlank { optFirstNonPlaceholder(nestedUserObjs, listOf("uniqueId", "unique_id", "username", "handle")) }
+
+        // Prioritas nama asli: nickname -> uniqueId -> username (jangan hardcode "Penonton")
+        val rawUser = optKeyFirstString(
+            objs = allUserSearchObjs,
+            keys = listOf(
+                "nickname",
+                "displayName",
+                "display_name",
+                "uniqueId",
+                "unique_id",
+                "username",
+                "handle",
+                "user"
+            ),
+            skipPenonton = true
+        )
             .ifBlank { rawUniqueId }
-            .ifBlank { "Penonton" }
+            .ifBlank {
+                val uid = optKeyFirstString(allUserSearchObjs, listOf("userId", "user_id", "uid"))
+                if (uid.isNotBlank()) "user_$uid" else ""
+            }
 
         val user = rawUser
         val uniqueId = rawUniqueId.ifBlank { user }
 
-        fun extractProfileUrl(obj: JSONObject?): String {
-            if (obj == null) return ""
-            val direct = optFirstString(
-                objs = listOf(obj),
+        fun normalizeAvatarUrl(rawUrl: String): String {
+            val trimmed = rawUrl.trim()
+            return if (trimmed.startsWith("//")) "https:$trimmed" else trimmed
+        }
+
+        fun extractProfileUrlByPriority(objs: List<JSONObject>): String {
+            val direct = optKeyFirstString(
+                objs = objs,
                 keys = listOf(
                     "profilePictureUrl",
                     "profile_picture_url",
@@ -551,7 +705,7 @@ class TikTokWebSocketManager {
                     "photoUrl"
                 )
             )
-            if (direct.isNotBlank()) return direct
+            if (direct.isNotBlank()) return normalizeAvatarUrl(direct)
             val nestedPicKeys = listOf(
                 "profilePicture",
                 "profile_picture",
@@ -562,21 +716,21 @@ class TikTokWebSocketManager {
                 "avatarLarger"
             )
             for (picKey in nestedPicKeys) {
-                val picObj = obj.optJSONObject(picKey) ?: continue
-                val urls = picObj.optJSONArray("urlList")
-                    ?: picObj.optJSONArray("url_list")
-                    ?: picObj.optJSONArray("urls")
-                    ?: continue
-                val first = cleanRawString(urls.opt(0))
-                if (first.isNotBlank()) return first
+                for (obj in objs) {
+                    val picObj = obj.optJSONObject(picKey) ?: continue
+                    val urls = picObj.optJSONArray("urlList")
+                        ?: picObj.optJSONArray("url_list")
+                        ?: picObj.optJSONArray("urls")
+                        ?: continue
+                    val first = cleanRawString(urls.opt(0))
+                    if (first.isNotBlank()) return normalizeAvatarUrl(first)
+                }
             }
             return ""
         }
 
-        // Prioritas foto profil: profilePictureUrl -> avatarUrl -> user.profilePictureUrl
-        val avatar = searchObjs.firstNotNullOfOrNull { extractProfileUrl(it).takeIf(String::isNotBlank) }
-            ?: nestedUserObjs.firstNotNullOfOrNull { extractProfileUrl(it).takeIf(String::isNotBlank) }
-            ?: ""
+        // Prioritas foto profil: profilePictureUrl -> avatarUrl -> nested avatar
+        val avatar = extractProfileUrlByPriority(allUserSearchObjs)
 
         val displayType = optFirstString(
             objs = searchObjs,
@@ -597,11 +751,36 @@ class TikTokWebSocketManager {
                     ?: root.optJSONObject("message")
                     ?: payload.optJSONObject("comment")
                     ?: root.optJSONObject("comment")
-                val commentText = optFirstString(
-                    objs = searchObjs + listOfNotNull(nestedMsgObj),
-                    keys = listOf("comment", "text", "message", "content", "msg", "body")
-                )
+                val commentSearchObjs = (searchObjs + listOfNotNull(nestedMsgObj)).distinct()
+                val commentText = optKeyFirstString(
+                    objs = commentSearchObjs,
+                    keys = listOf(
+                        "comment",
+                        "text",
+                        "message",
+                        "content",
+                        "msg",
+                        "body",
+                        "commentText",
+                        "comment_text",
+                        "chatMessage",
+                        "chat_message",
+                        "caption"
+                    )
+                ).ifBlank {
+                    val displayPattern = root.optJSONObject("common")
+                        ?.optJSONObject("displayText")
+                        ?.opt("defaultPattern")
+                    cleanRawString(displayPattern)
+                }
                 if (commentText.isNotBlank()) {
+                    synchronized(connectionLock) {
+                        isSubscribeInFlight = false
+                        if (pendingTikTokUsername.isNotBlank()) {
+                            subscribedUsername = pendingTikTokUsername
+                        }
+                    }
+                    _errorMessage.value = null
                     val chatComment = TikTokComment(
                         username = user,
                         avatarUrl = avatar,
@@ -735,20 +914,38 @@ class TikTokWebSocketManager {
                     searchObjs,
                     listOf("message", "error", "msg", "reason", "detail")
                 ).ifBlank { root.toString().take(120) }
-                _errorMessage.value = msg
-                _lastEventLabel.value = "error"
-                _status.value = WebSocketStatus.ERROR
+                val isCancelledByDisconnect = msg.contains("cancelled by disconnect", ignoreCase = true) ||
+                    msg.contains("canceled by disconnect", ignoreCase = true)
+                synchronized(connectionLock) {
+                    isSubscribeInFlight = false
+                    if (!isCancelledByDisconnect) {
+                        subscribedUsername = ""
+                    }
+                }
                 Log.w(TAG, "WS bridge error event: $msg")
-                val shouldRetry = isLiveActive ||
-                    msg.contains("offline", ignoreCase = true) ||
-                    msg.contains("useroffline", ignoreCase = true) ||
-                    msg.contains("disconnect", ignoreCase = true) ||
-                    msg.contains("timeout", ignoreCase = true)
-                if (shouldRetry && !isManualDisconnect) {
-                    appendLog("Server error: $msg • retry 5 dtk", isError = true)
-                    scheduleSubscribeRetry()
+                if (isCancelledByDisconnect) {
+                    // Jangan tampilkan toast/error atau retry loop saat server membatalkan percobaan connect ganda
+                    if (_errorMessage.value?.contains("cancelled by disconnect", ignoreCase = true) == true ||
+                        _errorMessage.value?.contains("canceled by disconnect", ignoreCase = true) == true
+                    ) {
+                        _errorMessage.value = null
+                    }
+                    appendLog("Info WS: percobaan connect ganda dibatalkan server")
                 } else {
-                    appendLog("Server error: $msg", isError = true)
+                    _errorMessage.value = msg
+                    _lastEventLabel.value = "error"
+                    _status.value = WebSocketStatus.ERROR
+                    val shouldRetry = isLiveActive ||
+                        msg.contains("offline", ignoreCase = true) ||
+                        msg.contains("useroffline", ignoreCase = true) ||
+                        msg.contains("disconnect", ignoreCase = true) ||
+                        msg.contains("timeout", ignoreCase = true)
+                    if (shouldRetry && !isManualDisconnect) {
+                        appendLog("Server error: $msg • retry 5 dtk", isError = true)
+                        scheduleSubscribeRetry()
+                    } else {
+                        appendLog("Server error: $msg", isError = true)
+                    }
                 }
             }
 
@@ -762,8 +959,22 @@ class TikTokWebSocketManager {
                 if (connectedUser.isNotBlank()) {
                     _connectedUsername.value = connectedUser
                 }
-                if (_status.value != WebSocketStatus.CONNECTED) {
-                    _status.value = WebSocketStatus.CONNECTED
+                val isOfflineStatus = statusMsg.contains("offline", ignoreCase = true)
+                synchronized(connectionLock) {
+                    isSubscribeInFlight = false
+                    if (isOfflineStatus) {
+                        subscribedUsername = ""
+                    } else if (connectedUser.isNotBlank()) {
+                        subscribedUsername = connectedUser
+                        retrySubscribeJob?.cancel()
+                        retrySubscribeJob = null
+                    }
+                }
+                if (!isOfflineStatus) {
+                    _errorMessage.value = null
+                    if (_status.value != WebSocketStatus.CONNECTED) {
+                        _status.value = WebSocketStatus.CONNECTED
+                    }
                 }
                 val summary = buildString {
                     append("Server [$event]")
@@ -772,7 +983,7 @@ class TikTokWebSocketManager {
                 }
                 _lastEventLabel.value = event.take(12)
                 appendLog(summary)
-                if (statusMsg.contains("offline", ignoreCase = true) && !isManualDisconnect) {
+                if (isOfflineStatus && !isManualDisconnect) {
                     _status.value = WebSocketStatus.ERROR
                     _errorMessage.value = statusMsg
                     scheduleSubscribeRetry()
@@ -782,6 +993,10 @@ class TikTokWebSocketManager {
             event == "disconnected" || event == "disconnect" -> {
                 val reason = optFirstString(searchObjs, listOf("message", "reason", "msg"))
                     .ifBlank { "TikTok bridge terputus" }
+                synchronized(connectionLock) {
+                    isSubscribeInFlight = false
+                    subscribedUsername = ""
+                }
                 _lastEventLabel.value = "disconnect"
                 _status.value = WebSocketStatus.ERROR
                 appendLog("Server disconnect: $reason • retry 5 dtk", isError = true)

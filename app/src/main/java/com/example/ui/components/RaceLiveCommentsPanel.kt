@@ -252,7 +252,10 @@ fun RaceLiveCommentsPanel(
 
 @Composable
 private fun RaceLiveCommentBubble(item: TikTokComment) {
-    val cleanUser = item.username.trim().removePrefix("@").ifBlank { "Penonton" }
+    val cleanUser = item.username.trim().removePrefix("@")
+        .takeIf { it.isNotBlank() && !it.equals("Penonton", ignoreCase = true) }
+        ?: item.uniqueId.trim().removePrefix("@").takeIf { it.isNotBlank() && !it.equals("Penonton", ignoreCase = true) }
+        ?: "User"
     val initialChar = cleanUser.firstOrNull()?.uppercaseChar()
     val bubbleBg = when {
         item.isGift -> CommentGiftCardBg.copy(alpha = 0.88f)
@@ -312,11 +315,15 @@ private fun RaceLiveCommentBubble(item: TikTokComment) {
                     )
                 }
                 if (item.avatarUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
+                    val avatarRequest = remember(item.avatarUrl, context) {
+                        ImageRequest.Builder(context)
                             .data(item.avatarUrl)
+                            .size(64)
                             .crossfade(true)
-                            .build(),
+                            .build()
+                    }
+                    AsyncImage(
+                        model = avatarRequest,
                         contentDescription = stringResource(R.string.cd_user_avatar),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier

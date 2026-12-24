@@ -204,6 +204,10 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 val (rawCount, parsedCount, lastLabel) = stats
                 val (connectedUser, logs) = diag
                 _uiState.update { state ->
+                    val clearedStaleCancelMsg = state.statusMessage?.takeIf {
+                        !it.contains("cancelled by disconnect", ignoreCase = true) &&
+                            !it.contains("canceled by disconnect", ignoreCase = true)
+                    }
                     state.copy(
                         comments = comments,
                         wsStatus = wsStatus,
@@ -214,7 +218,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                         wsLogs = logs,
                         viewerCount = viewers,
                         likeCount = likes,
-                        statusMessage = wsError ?: state.statusMessage
+                        statusMessage = wsError ?: clearedStaleCancelMsg
                     )
                 }
             }
