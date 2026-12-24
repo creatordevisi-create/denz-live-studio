@@ -55,6 +55,8 @@ class RaceGameController(
     // Anti-cheat level sesi: ID penonton yang sudah memakai 1x tiket gratis & progres tap Tribun (di-reset HANYA saat Reset Sesi)
     private val usedFreeTicketIds: MutableSet<String> = mutableSetOf()
     private val tribuneProgress: MutableMap<String, Int> = mutableMapOf()
+    private val crowdSupportCooldownMs: MutableMap<String, Long> = mutableMapOf()
+    private var lastCrowdSupportSoundMs: Long = 0L
 
     init {
         if (_state.value.settings.includeHostRunner) {
@@ -74,6 +76,24 @@ class RaceGameController(
                     leaderboardSnapshot = leaderboard
                 )
             }
+        }
+    }
+
+    fun setInitialAudioSettings(
+        bgmVolume: Float,
+        sfxVolume: Float,
+        ttsVolume: Float,
+        isSoundMuted: Boolean
+    ) {
+        _state.update { current ->
+            current.copy(
+                settings = current.settings.copy(
+                    bgmVolume = bgmVolume.coerceIn(0f, 1f),
+                    sfxVolume = sfxVolume.coerceIn(0f, 1f),
+                    ttsVolume = ttsVolume.coerceIn(0f, 1f),
+                    isSoundMuted = isSoundMuted
+                )
+            )
         }
     }
 
@@ -165,7 +185,8 @@ class RaceGameController(
                 rawSettings.maxParticipantsPerRound.coerceIn(1, 10_000)
             },
             bgmVolume = rawSettings.bgmVolume.coerceIn(0f, 1f),
-            sfxVolume = rawSettings.sfxVolume.coerceIn(0f, 1f)
+            sfxVolume = rawSettings.sfxVolume.coerceIn(0f, 1f),
+            ttsVolume = rawSettings.ttsVolume.coerceIn(0f, 1f)
         )
         _state.update { current ->
             val updatedRemaining = if (current.status == RaceStatus.LOBBY) {
@@ -267,6 +288,7 @@ class RaceGameController(
                 boostRemainingSeconds = 0f,
                 boostMultiplier = 1f,
                 boostKind = 0,
+                crowdBoostRemainingSeconds = 0f,
                 shieldRemainingSeconds = 0f,
                 stunRemainingSeconds = 0f,
                 totalLikes = 0,
@@ -282,6 +304,7 @@ class RaceGameController(
 
         val totalSeconds = current.settings.raceDurationMinutes * 60
         nextFinishOrder = 1
+        crowdSupportCooldownMs.clear()
         lastLeaderKey = preparedRunners.firstOrNull()?.userKey
         lastLeaderIsHost = preparedRunners.firstOrNull()?.isHost == true
         hasPlayedFinalStretchCheer = false
@@ -391,6 +414,7 @@ class RaceGameController(
         }
         usedFreeTicketIds.clear()
         tribuneProgress.clear()
+        crowdSupportCooldownMs.clear()
         lastLeaderKey = null
         lastLeaderIsHost = false
         boomBannerJob?.cancel()
@@ -433,6 +457,7 @@ class RaceGameController(
                 boostRemainingSeconds = 0f,
                 boostMultiplier = 1f,
                 boostKind = 0,
+                crowdBoostRemainingSeconds = 0f,
                 shieldRemainingSeconds = 0f,
                 stunRemainingSeconds = 0f,
                 totalLikes = 0,
@@ -446,6 +471,7 @@ class RaceGameController(
                 finishTimeMs = null
             )
         }
+        crowdSupportCooldownMs.clear()
         val snapshot = computeRenderSnapshot(promoted, RaceStatus.LOBBY)
         val leaderboard = buildLeaderboardSnapshot(promoted, RaceStatus.LOBBY)
         val nextRound = current.roundNumber + 1
@@ -613,21 +639,100 @@ class RaceGameController(
         )
     }
 
-    fun onChat(username: String, avatarUrl: String = "", uniqueId: String = "") {
+    fun onChat(
+        username: String,
+        avatarUrl: String = "",
+        uniqueId: String = "",
+        comment: String = ""
+    ) {
         val current = _state.value
-        if (current.settings.registrationMode != RaceRegistrationMode.AUTO_JOIN) return
         val cleanName = username.trim().ifBlank { "Penonton" }
         val key = resolveUserKey(cleanName, uniqueId)
-        val safeAvatar = avatarUrl.ifBlank {
-            "https://api.dicebear.com/9.x/avataaars/png?seed=${key}"
+
+        if (current.settings.registrationMode == RaceRegistrationMode.AUTO_JOIN) {
+            val safeAvatar = avatarUrl.ifBlank {
+                "https://api.dicebear.com/9.x/avataaars/png?seed=${key}"
+            }
+            registerParticipantIfAbsent(
+                key = key,
+                cleanName = cleanName,
+                uniqueId = uniqueId,
+                avatarUrl = safeAvatar,
+                noticeOnJoin = "@$cleanName komen & otomatis ikut balap!"
+            )
         }
-        registerParticipantIfAbsent(
-            key = key,
-            cleanName = cleanName,
-            uniqueId = uniqueId,
-            avatarUrl = safeAvatar,
-            noticeOnJoin = "@$cleanName komen & otomatis ikut balap!"
-        )
+
+        // Dukungan Penonton (Crowd Support): angka komentar HANYA mengikuti nomor urut posisi klasemen saat ini (sortedStandings[angka - 1])
+        val trimmedComment = comment.trim()
+        val isExactNumber = trimmedComment.isNotEmpty() && trimmedComment.all { it in '0'..'9' }
+        val requestedRank = if (isExactNumber) trimmedComment.toIntOrNull() else null
+        if (requestedRank == null || requestedRank < 1) return
+
+        val latest = _state.value
+        if (latest.status != RaceStatus.RUNNING || latest.participants.isEmpty()) return
+
+        val nowMs = System.currentTimeMillis()
+        val lastSupportAt = crowdSupportCooldownMs[key] ?: 0L
+        if (nowMs - lastSupportAt < CROWD_SUPPORT_COOLDOWN_MS) return
+
+        var boostedUsername: String? = null
+        _state.update { state ->
+            if (state.status != RaceStatus.RUNNING || state.participants.isEmpty()) return@update state
+            val sortedStandings = state.participants.sortedWith(raceRankingComparator)
+            val targetIdx = requestedRank - 1
+            if (targetIdx !in sortedStandings.indices) return@update state
+
+            val targetRunner = sortedStandings[targetIdx]
+            if (targetRunner.isFinished || targetRunner.isStunned) return@update state
+
+            val participantIdx = state.participants.indexOfFirst { it.userKey == targetRunner.userKey }
+            if (participantIdx < 0) return@update state
+
+            val runner = state.participants[participantIdx]
+            val boostedProgress = if (runner.progress < 0.998f) {
+                (runner.progress + CROWD_SUPPORT_INSTANT_STEP).coerceAtMost(0.998f)
+            } else {
+                runner.progress
+            }
+            val boostedSpeed = maxOf(
+                runner.currentSpeed + CROWD_SUPPORT_SPEED_IMPULSE,
+                BOOST_BASE_SPEED_PER_SEC * CROWD_BOOST_MULTIPLIER
+            ).coerceAtMost(MAX_TAP_SPEED * 1.45f)
+
+            val updated = state.participants.toMutableList()
+            updated[participantIdx] = runner.copy(
+                progress = boostedProgress,
+                crowdBoostRemainingSeconds = maxOf(
+                    runner.crowdBoostRemainingSeconds,
+                    CROWD_SUPPORT_DURATION_SEC
+                ),
+                currentSpeed = boostedSpeed,
+                tapIntensity = maxOf(runner.tapIntensity, 1.25f),
+                jogCooldownSeconds = maxOf(runner.jogCooldownSeconds, 2.2f)
+            )
+            boostedUsername = runner.username
+            val snapshot = computeRenderSnapshot(updated, state.status)
+            state.copy(
+                participants = updated,
+                top10Participants = snapshot.top10,
+                trailingDotSamples = snapshot.trailingDots,
+                trailingRunnerCount = snapshot.trailingCount
+            )
+        }
+
+        val supportedName = boostedUsername
+        if (supportedName != null) {
+            if (crowdSupportCooldownMs.size > 500) {
+                val cutoff = nowMs - CROWD_SUPPORT_COOLDOWN_MS
+                crowdSupportCooldownMs.entries.removeAll { it.value < cutoff }
+            }
+            crowdSupportCooldownMs[key] = nowMs
+            if (nowMs - lastCrowdSupportSoundMs >= CROWD_SUPPORT_SOUND_THROTTLE_MS) {
+                lastCrowdSupportSoundMs = nowMs
+                _soundEvents.tryEmit(RaceSoundEvent.BoostPowerUp)
+            }
+            showNotice("⚡ @$cleanName dukung #$requestedRank (@${supportedName.removePrefix("@")}) +BOOST!")
+        }
     }
 
     fun onFollow(username: String, avatarUrl: String = "", uniqueId: String = "") {
@@ -1394,16 +1499,18 @@ class RaceGameController(
                 val nextParticipants = current.participants.map { runner ->
                     val hitByRocket = impactedTargets.contains(runner.userKey) && !runner.isFinished
                     val hadBoost = runner.boostRemainingSeconds > 0.05f
+                    val hadCrowdBoost = runner.crowdBoostRemainingSeconds > 0.05f
                     val hadShield = runner.shieldRemainingSeconds > 0.05f
                     val hadStun = runner.stunRemainingSeconds > 0.05f
                     val hadJog = runner.jogCooldownSeconds > 0.05f
 
                     if (runner.isFinished) {
-                        if (hadBoost || hadShield || hadStun || hadJog || runner.currentSpeed > 0f || runner.tapIntensity > 0f) {
+                        if (hadBoost || hadCrowdBoost || hadShield || hadStun || hadJog || runner.currentSpeed > 0f || runner.tapIntensity > 0f) {
                             anyParticipantChanged = true
                             runner.copy(
                                 boostRemainingSeconds = 0f,
                                 boostMultiplier = 1f,
+                                crowdBoostRemainingSeconds = 0f,
                                 shieldRemainingSeconds = 0f,
                                 stunRemainingSeconds = 0f,
                                 currentSpeed = 0f,
@@ -1417,6 +1524,7 @@ class RaceGameController(
                         var boostLeft = (runner.boostRemainingSeconds - dtSec).coerceAtLeast(0f)
                         var boostMult = if (boostLeft > 0.05f) runner.boostMultiplier else 1f
                         var activeBoostKind = if (boostLeft > 0.05f) runner.boostKind else 0
+                        var crowdBoostLeft = (runner.crowdBoostRemainingSeconds - dtSec).coerceAtLeast(0f)
                         val shieldLeft = (runner.shieldRemainingSeconds - dtSec).coerceAtLeast(0f)
                         var stunLeft = (runner.stunRemainingSeconds - dtSec).coerceAtLeast(0f)
                         var jogLeft = (runner.jogCooldownSeconds - dtSec).coerceAtLeast(0f)
@@ -1436,6 +1544,7 @@ class RaceGameController(
                                 boostLeft = 0f
                                 boostMult = 1f
                                 activeBoostKind = 0
+                                crowdBoostLeft = 0f
                                 jogLeft = 0f
                             }
                         }
@@ -1447,6 +1556,7 @@ class RaceGameController(
                                 boostRemainingSeconds = boostLeft,
                                 boostMultiplier = boostMult,
                                 boostKind = activeBoostKind,
+                                crowdBoostRemainingSeconds = crowdBoostLeft,
                                 shieldRemainingSeconds = shieldLeft,
                                 stunRemainingSeconds = stunLeft,
                                 currentSpeed = 0f,
@@ -1459,6 +1569,7 @@ class RaceGameController(
                             // berhenti total (idle) jika > 4 detik tanpa tap-tap dan tidak sedang boost gift.
                             val sinceTapMs = if (runner.lastTapTimeMs > 0L) nowMs - runner.lastTapTimeMs else Long.MAX_VALUE
                             val isBoostingNow = boostLeft > 0.05f
+                            val isCrowdBoostingNow = crowdBoostLeft > 0.05f
                             val decayedTapSpeed = when {
                                 sinceTapMs >= TAP_STOP_TIMEOUT_MS -> 0f
                                 sinceTapMs > TAP_COAST_HOLD_MS -> {
@@ -1469,7 +1580,7 @@ class RaceGameController(
                             }
                             val nextIntensity = (decayedTapSpeed / MAX_TAP_SPEED).coerceIn(0f, 1.8f)
 
-                            if (isBoostingNow) {
+                            if (isBoostingNow || isCrowdBoostingNow) {
                                 jogLeft = maxOf(jogLeft, JOG_COOLDOWN_SECONDS * 0.6f)
                             } else if (sinceTapMs >= TAP_STOP_TIMEOUT_MS) {
                                 jogLeft = 0f
@@ -1479,6 +1590,11 @@ class RaceGameController(
                                     if (runner.isHost) hostBossPace else BASE_RUN_SPEED_PER_SEC,
                                     decayedTapSpeed,
                                     BOOST_BASE_SPEED_PER_SEC * boostMult
+                                ) * (if (isCrowdBoostingNow) 1.15f else 1f)
+                                isCrowdBoostingNow -> maxOf(
+                                    if (runner.isHost) hostBossPace else BASE_RUN_SPEED_PER_SEC,
+                                    decayedTapSpeed,
+                                    BOOST_BASE_SPEED_PER_SEC * CROWD_BOOST_MULTIPLIER
                                 )
                                 runner.isHost -> maxOf(hostBossPace, decayedTapSpeed)
                                 else -> maxOf(BASE_RUN_SPEED_PER_SEC, decayedTapSpeed)
@@ -1488,6 +1604,7 @@ class RaceGameController(
                             val activeStrideIntensity = (effectiveSpeed / MAX_TAP_SPEED).coerceIn(BASE_STRIDE_INTENSITY, 1.85f)
                             val phaseSpeedRad = when {
                                 isBoostingNow -> 48f + (boostMult * 5.0f)
+                                isCrowdBoostingNow -> 44f
                                 effectiveSpeed > BASE_RUN_SPEED_PER_SEC * 1.15f -> 24f + (activeStrideIntensity * 30f)
                                 else -> 22f + (activeStrideIntensity * 26f)
                             }
@@ -1500,6 +1617,7 @@ class RaceGameController(
                                     boostRemainingSeconds = boostLeft,
                                     boostMultiplier = boostMult,
                                     boostKind = activeBoostKind,
+                                    crowdBoostRemainingSeconds = 0f,
                                     shieldRemainingSeconds = shieldLeft,
                                     stunRemainingSeconds = stunLeft,
                                     currentSpeed = 0f,
@@ -1515,6 +1633,7 @@ class RaceGameController(
                                     boostRemainingSeconds = boostLeft,
                                     boostMultiplier = boostMult,
                                     boostKind = activeBoostKind,
+                                    crowdBoostRemainingSeconds = crowdBoostLeft,
                                     shieldRemainingSeconds = shieldLeft,
                                     stunRemainingSeconds = stunLeft,
                                     currentSpeed = if (runner.isHost) effectiveSpeed else maxOf(decayedTapSpeed, BASE_RUN_SPEED_PER_SEC),
@@ -1679,6 +1798,7 @@ class RaceGameController(
                         boostRemainingSeconds = 0f,
                         boostMultiplier = 1f,
                         boostKind = 0,
+                        crowdBoostRemainingSeconds = 0f,
                         shieldRemainingSeconds = 0f,
                         stunRemainingSeconds = 0f,
                         currentSpeed = 0f,
@@ -1985,6 +2105,29 @@ class RaceGameController(
             return
         }
         if (current.status == RaceStatus.FINISHED) return
+        val leaderIdx = current.participants.indices.maxByOrNull { current.participants[it].progress } ?: 0
+        val nowElapsed = (System.currentTimeMillis() - raceStartElapsedMs).coerceAtLeast(1000L)
+        _state.update { state ->
+            val updated = state.participants.toMutableList()
+            val leader = updated[leaderIdx]
+            if (!leader.isFinished) {
+                updated[leaderIdx] = leader.copy(
+                    progress = 1f,
+                    currentSpeed = 0f,
+                    tapIntensity = 0f,
+                    jogCooldownSeconds = 0f,
+                    finishOrder = nextFinishOrder++,
+                    finishTimeMs = nowElapsed
+                )
+            }
+            val snapshot = computeRenderSnapshot(updated, state.status)
+            state.copy(
+                participants = updated,
+                top10Participants = snapshot.top10,
+                trailingDotSamples = snapshot.trailingDots,
+                trailingRunnerCount = snapshot.trailingCount
+            )
+        }
         finishRace()
     }
 
@@ -2079,5 +2222,11 @@ class RaceGameController(
         private const val NOTICE_DURATION_MS = 3200L
         private const val PERIODIC_HYPE_INTERVAL_MS = 13_500L
         private const val FINAL_STRETCH_METERS = 250
+        private const val CROWD_SUPPORT_COOLDOWN_MS = 2500L
+        private const val CROWD_SUPPORT_DURATION_SEC = 1.8f
+        private const val CROWD_BOOST_MULTIPLIER = 1.55f
+        private const val CROWD_SUPPORT_SPEED_IMPULSE = 0.0022f
+        private const val CROWD_SUPPORT_INSTANT_STEP = 0.0014f
+        private const val CROWD_SUPPORT_SOUND_THROTTLE_MS = 1200L
     }
 }

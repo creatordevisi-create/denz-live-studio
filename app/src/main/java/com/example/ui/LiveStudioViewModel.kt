@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -100,7 +101,26 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         }
     )
 
+    private val audioPrefs = application.applicationContext.getSharedPreferences(
+        RACE_AUDIO_PREFS_NAME,
+        Context.MODE_PRIVATE
+    )
+
     init {
+        val savedBgm = audioPrefs.getFloat(KEY_BGM_VOLUME, 0.35f).coerceIn(0f, 1f)
+        val savedSfx = audioPrefs.getFloat(KEY_SFX_VOLUME, 0.65f).coerceIn(0f, 1f)
+        val savedTts = audioPrefs.getFloat(KEY_TTS_VOLUME, 0.80f).coerceIn(0f, 1f)
+        val savedMuted = audioPrefs.getBoolean(KEY_SOUND_MUTED, false)
+        raceGameController.setInitialAudioSettings(
+            bgmVolume = savedBgm,
+            sfxVolume = savedSfx,
+            ttsVolume = savedTts,
+            isSoundMuted = savedMuted
+        )
+        neuralTtsEngine.setVolume(savedTts)
+        neuralTtsEngine.setMuted(savedMuted)
+        indonesianTtsManager.setCommentaryMuted(savedMuted)
+
         viewModelScope.launch {
             combine(
                 webSocketManager.comments,
@@ -204,7 +224,8 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 raceGameController.onChat(
                     username = chatEvent.username,
                     avatarUrl = chatEvent.avatarUrl,
-                    uniqueId = chatEvent.uniqueId
+                    uniqueId = chatEvent.uniqueId,
+                    comment = chatEvent.comment
                 )
             }
         }
@@ -312,6 +333,8 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             raceGameController.state.collect { raceState ->
                 indonesianTtsManager.setCommentaryMuted(raceState.settings.isSoundMuted)
+                neuralTtsEngine.setMuted(raceState.settings.isSoundMuted)
+                neuralTtsEngine.setVolume(raceState.settings.ttsVolume)
                 raceSoundManager.updateAudioState(
                     bgmVolume = raceState.settings.bgmVolume,
                     sfxVolume = raceState.settings.sfxVolume,
@@ -804,6 +827,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     fun toggleRaceSoundMute() {
         raceGameController.toggleSoundMute()
         val isMuted = raceGameController.state.value.settings.isSoundMuted
+        audioPrefs.edit().putBoolean(KEY_SOUND_MUTED, isMuted).apply()
         indonesianTtsManager.setCommentaryMuted(isMuted)
         neuralTtsEngine.setMuted(isMuted)
     }
@@ -811,6 +835,9 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     fun downloadNeuralTtsModel() = neuralTtsEngine.startModelDownload()
     fun cancelNeuralTtsDownload() = neuralTtsEngine.cancelModelDownload()
     fun deleteNeuralTtsModel() = neuralTtsEngine.deleteDownloadedModel()
+    fun testNeuralTtsVoice(volume: Float) {
+        neuralTtsEngine.speakTestVoice(volumeOverride = volume)
+    }
     fun toggleRaceRegistrationMode() = raceGameController.toggleRegistrationMode()
 
     fun startRaceGame() {
@@ -824,7 +851,27 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     fun startNewRaceRound() = raceGameController.startNewRound()
     fun openRaceGameSettings() = raceGameController.openSettings()
     fun closeRaceGameSettings() = raceGameController.closeSettings()
-    fun saveRaceGameSettings(settings: RaceGameSettings) = raceGameController.saveSettings(settings)
+    fun saveRaceGameSettings(settings: RaceGameSettings) {
+        val cleanBgm = settings.bgmVolume.coerceIn(0f, 1f)
+        val cleanSfx = settings.sfxVolume.coerceIn(0f, 1f)
+        val cleanTts = settings.ttsVolume.coerceIn(0f, 1f)
+        audioPrefs.edit()
+            .putFloat(KEY_BGM_VOLUME, cleanBgm)
+            .putFloat(KEY_SFX_VOLUME, cleanSfx)
+            .putFloat(KEY_TTS_VOLUME, cleanTts)
+            .putBoolean(KEY_SOUND_MUTED, settings.isSoundMuted)
+            .apply()
+        neuralTtsEngine.setVolume(cleanTts)
+        neuralTtsEngine.setMuted(settings.isSoundMuted)
+        indonesianTtsManager.setCommentaryMuted(settings.isSoundMuted)
+        raceGameController.saveSettings(
+            settings.copy(
+                bgmVolume = cleanBgm,
+                sfxVolume = cleanSfx,
+                ttsVolume = cleanTts
+            )
+        )
+    }
     fun simulateRaceFollowOnly() = raceGameController.simulateFollowOnly()
     fun simulateRaceRunnerJoin() = raceGameController.simulateRunnerJoin()
     fun simulateRaceTapLike() = raceGameController.simulateTapLikeForRandom()
@@ -873,5 +920,10 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     companion object {
         private const val GIFT_DURATION_MS = 4000L
         private const val JOIN_BANNER_DURATION_MS = 3000L
+        private const val RACE_AUDIO_PREFS_NAME = "denz_race_audio_prefs"
+        private const val KEY_BGM_VOLUME = "bgm_volume"
+        private const val KEY_SFX_VOLUME = "sfx_volume"
+        private const val KEY_TTS_VOLUME = "tts_volume"
+        private const val KEY_SOUND_MUTED = "sound_muted"
     }
 }

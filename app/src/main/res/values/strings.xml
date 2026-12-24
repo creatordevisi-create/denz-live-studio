@@ -211,4 +211,7 @@
     <string name="race_btn_play_again">Mulai Lagi</string>
     <string name="race_winner_show_ranks">Peringkat #4–#%1$d (%2$d)</string>
     <string name="race_winner_hide_ranks">Tutup Daftar</string>
+    <string name="race_label_tts_volume">Volume Suara AI (TTS): %1$d%%</string>
+    <string name="race_btn_test_voice">Tes Suara</string>
+    <string name="race_tts_test_phrase">Halo, ini adalah tes suara AI neural offline di Denz Live Studio.</string>
 </resources>

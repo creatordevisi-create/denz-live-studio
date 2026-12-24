@@ -101,7 +101,8 @@ fun RaceGameSettingsSheet(
     onToggleNeuralTts: (Boolean) -> Unit = {},
     onDownloadNeuralModel: () -> Unit = {},
     onCancelNeuralDownload: () -> Unit = {},
-    onDeleteNeuralModel: () -> Unit = {}
+    onDeleteNeuralModel: () -> Unit = {},
+    onTestNeuralTts: (Float) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -123,6 +124,7 @@ fun RaceGameSettingsSheet(
     var isSoundMuted by rememberSaveable(settings) { mutableStateOf(settings.isSoundMuted) }
     var bgmVolume by rememberSaveable(settings) { mutableFloatStateOf(settings.bgmVolume) }
     var sfxVolume by rememberSaveable(settings) { mutableFloatStateOf(settings.sfxVolume) }
+    var ttsVolume by rememberSaveable(settings) { mutableFloatStateOf(settings.ttsVolume) }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = TikTokCyan,
@@ -552,6 +554,90 @@ fun RaceGameSettingsSheet(
                     )
                 }
 
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.race_label_tts_volume,
+                                (ttsVolume * 100f).roundToInt()
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isSoundMuted) TextSecondary else TextPrimary,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        )
+                        OutlinedButton(
+                            onClick = { onTestNeuralTts(ttsVolume) },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, ConnectedGreen.copy(alpha = 0.85f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = ConnectedGreen.copy(alpha = 0.14f),
+                                contentColor = ConnectedGreen
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("race_btn_test_tts_voice")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.RecordVoiceOver,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.race_btn_test_voice),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Slider(
+                        value = ttsVolume,
+                        onValueChange = { ttsVolume = it },
+                        enabled = !isSoundMuted,
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = ConnectedGreen,
+                            activeTrackColor = ConnectedGreen
+                        ),
+                        modifier = Modifier.testTag("race_slider_tts_volume")
+                    )
+
+                    val testMsg = neuralTtsStatus.testStatusMessage
+                    if (!testMsg.isNullOrBlank()) {
+                        val statusColor = when {
+                            neuralTtsStatus.isTestError -> LiveRed
+                            neuralTtsStatus.isTestPlaying -> TikTokCyan
+                            else -> ConnectedGreen
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = statusColor.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, statusColor.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("race_tts_test_status")
+                        ) {
+                            Text(
+                                text = testMsg,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = statusColor,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
                 Text(
                     text = stringResource(R.string.race_audio_raw_hint),
                     style = MaterialTheme.typography.labelSmall,
@@ -719,6 +805,7 @@ fun RaceGameSettingsSheet(
                             showLeaderboardTicker = showLeaderboardTicker,
                             bgmVolume = bgmVolume,
                             sfxVolume = sfxVolume,
+                            ttsVolume = ttsVolume,
                             isSoundMuted = isSoundMuted
                         )
                     )

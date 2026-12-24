@@ -36,6 +36,7 @@ data class RaceGameSettings(
     val showLeaderboardTicker: Boolean = true,
     val bgmVolume: Float = 0.35f,
     val sfxVolume: Float = 0.65f,
+    val ttsVolume: Float = 0.80f,
     val isSoundMuted: Boolean = false
 )
 
@@ -89,6 +90,7 @@ data class RaceParticipant(
     val boostRemainingSeconds: Float = 0f,
     val boostMultiplier: Float = 1f,
     val boostKind: Int = 0, // 0 = none, 1 = Mawar, 2 = Rosa
+    val crowdBoostRemainingSeconds: Float = 0f,
     val shieldRemainingSeconds: Float = 0f,
     val stunRemainingSeconds: Float = 0f,
     val totalLikes: Int = 0,
@@ -103,15 +105,17 @@ data class RaceParticipant(
     val finishTimeMs: Long? = null
 ) {
     val isBoosted: Boolean get() = boostRemainingSeconds > 0.05f
+    val isCrowdBoosted: Boolean get() = crowdBoostRemainingSeconds > 0.05f
     val isShielded: Boolean get() = shieldRemainingSeconds > 0.05f
     val isStunned: Boolean get() = stunRemainingSeconds > 0.05f
     val isFinished: Boolean get() = finishOrder != null || progress >= 1f
     val isJogging: Boolean get() = !isStunned && !isFinished && jogCooldownSeconds > 0.05f
-    val isMoving: Boolean get() = !isStunned && !isFinished && (currentSpeed > 0.0003f || isBoosted || isJogging)
+    val isMoving: Boolean get() = !isStunned && !isFinished && (currentSpeed > 0.0003f || isBoosted || isCrowdBoosted || isJogging)
     val strideIntensity: Float
         get() = when {
             isStunned || isFinished -> 0f
             isBoosted -> maxOf(1.35f, tapIntensity)
+            isCrowdBoosted -> maxOf(1.18f, tapIntensity)
             currentSpeed > 0.0003f -> tapIntensity.coerceIn(0.55f, 1.8f)
             isJogging -> (jogCooldownSeconds / 4.0f).coerceIn(0.32f, 0.58f)
             else -> 0f

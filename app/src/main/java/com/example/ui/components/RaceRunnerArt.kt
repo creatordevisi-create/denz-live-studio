@@ -151,6 +151,7 @@ internal fun DrawScope.drawCartoonRunnerSprite(
     isBoosted: Boolean,
     isStunned: Boolean,
     isShielded: Boolean = false,
+    isCrowdBoosted: Boolean = false,
     boostKind: Int = 0,
     strideIntensity: Float,
     compactMode: Boolean = false,
@@ -180,6 +181,7 @@ internal fun DrawScope.drawCartoonRunnerSprite(
     val activePower = when {
         isStunned -> 0f
         isBoosted -> 1.35f
+        isCrowdBoosted -> maxOf(1.18f, strideIntensity.coerceIn(0.32f, 1.35f))
         isMoving -> strideIntensity.coerceIn(0.32f, 1.22f)
         else -> 0f
     }
@@ -215,16 +217,17 @@ internal fun DrawScope.drawCartoonRunnerSprite(
         size = Size(w * 0.56f * shadowScale, h * 0.095f)
     )
 
-    // Efek bayangan gerak (motion trail / afterimages) saat lari kencang atau Boost
-    if (!isStunned && (isBoosted || activePower >= 0.45f)) {
-        val trailCount = if (isBoosted) 3 else 2
+    // Efek bayangan gerak (motion trail / afterimages) saat lari kencang, Boost, atau Crowd Boost
+    if (!isStunned && (isBoosted || isCrowdBoosted || activePower >= 0.45f)) {
+        val trailCount = if (isBoosted || isCrowdBoosted) 3 else 2
         val trailColor = when {
             isBoosted && boostKind == 2 -> Color(0xFFFF4081)
             isBoosted -> Color(0xFFFF9100)
+            isCrowdBoosted -> Color(0xFFFFD54F)
             else -> jerseyColor
         }
         for (t in trailCount downTo 1) {
-            val trailAlpha = ((if (isBoosted) 0.34f else 0.22f) / t.toFloat())
+            val trailAlpha = ((if (isBoosted || isCrowdBoosted) 0.34f else 0.22f) / t.toFloat())
             val tx = cx - w * (0.17f * t)
             val ty = shoulderY + h * 0.02f
             drawOval(
@@ -241,7 +244,7 @@ internal fun DrawScope.drawCartoonRunnerSprite(
     }
 
     // Mode padat (120+ pelari non-Top-10): ringan 60fps tetapi tetap punya ayunan kaki/lengan lebar, lean, debu & garis angin yang sama!
-    if (compactMode && !isBoosted && !isStunned) {
+    if (compactMode && !isBoosted && !isCrowdBoosted && !isStunned) {
         if (isVisiblyRunning) {
             drawRunningDustAndSpeedLines(
                 cx = cx,
@@ -338,11 +341,24 @@ internal fun DrawScope.drawCartoonRunnerSprite(
         )
     }
 
+    // Percikan api & hembusan angin kencang saat mendapat dukungan komentar (Crowd Boost)
+    if (isCrowdBoosted && !isStunned) {
+        drawCrowdBoostSparksAndWind(
+            cx = cx,
+            shoulderY = shoulderY,
+            baseFootY = baseFootY,
+            w = w,
+            h = h,
+            phase = effectivePhase
+        )
+    }
+
     val stunnedShakeX = if (isStunned) sin(effectivePhase * 4.5f) * (w * 0.045f) else 0f
     // Kemiringan badan ke depan (forward lean) lebih condong saat lari cepat / Boost
     val tiltAngle = when {
         isStunned -> -72f + sin(effectivePhase * 2.4f) * 6f
         isBoosted -> 34f + sin(effectivePhase * 2.5f) * 3.0f
+        isCrowdBoosted -> 30f + sin(effectivePhase * 2.3f) * 2.5f
         activePower >= 0.42f -> 24f + (activePower * 6.5f).coerceAtMost(9.0f)
         isVisiblyRunning -> 18f
         else -> 0f
@@ -934,6 +950,58 @@ private fun DrawScope.drawBoostFlameAura(
         strokeWidth = 2.1f,
         cap = StrokeCap.Round
     )
+}
+
+private fun DrawScope.drawCrowdBoostSparksAndWind(
+    cx: Float,
+    shoulderY: Float,
+    baseFootY: Float,
+    w: Float,
+    h: Float,
+    phase: Float
+) {
+    // Garis hembusan angin cepat (cyan & putih berkilau)
+    for (i in 0..3) {
+        val cycle = (((phase * 0.45f) + i * 0.25f) % 1f + 1f) % 1f
+        val yOff = shoulderY - h * 0.24f + i * (h * 0.19f)
+        val xEnd = cx - w * (0.20f + cycle * 0.40f)
+        val xStart = xEnd - w * (0.48f - cycle * 0.18f)
+        val alpha = (1f - cycle * 0.7f).coerceIn(0.25f, 0.95f)
+        drawLine(
+            color = if (i % 2 == 0) Color(0xFF80F2FF).copy(alpha = alpha) else Color.White.copy(alpha = alpha),
+            start = Offset(xStart, yOff),
+            end = Offset(xEnd, yOff),
+            strokeWidth = (h * 0.048f).coerceIn(1.8f, 3.4f),
+            cap = StrokeCap.Round
+        )
+    }
+
+    // Percikan api emas-oranye melesat di belakang pelari
+    for (s in 0..6) {
+        val cycle = (((phase * 0.62f) + s * 0.143f) % 1f + 1f) % 1f
+        val sx = cx - w * (0.16f + cycle * 0.74f)
+        val baseY = if (s % 2 == 0) shoulderY + h * 0.05f else baseFootY - h * 0.12f
+        val sy = baseY + sin(phase * 2.4f + s * 1.7f) * (h * 0.16f)
+        val alpha = (1f - cycle).coerceIn(0.15f, 0.98f)
+        val r = (h * (0.068f - cycle * 0.036f)).coerceAtLeast(1.8f)
+        val sparkColor = when (s % 3) {
+            0 -> Color(0xFFFFEA00)
+            1 -> Color(0xFFFF6D00)
+            else -> Color(0xFFFFF59D)
+        }
+        drawCircle(
+            color = sparkColor.copy(alpha = alpha),
+            radius = r,
+            center = Offset(sx, sy)
+        )
+        drawLine(
+            color = Color(0xFFFFAB40).copy(alpha = alpha * 0.85f),
+            start = Offset(sx - r * 1.9f, sy),
+            end = Offset(sx + r * 0.5f, sy),
+            strokeWidth = (r * 0.9f).coerceAtLeast(1.4f),
+            cap = StrokeCap.Round
+        )
+    }
 }
 
 private fun DrawScope.drawStarShape(

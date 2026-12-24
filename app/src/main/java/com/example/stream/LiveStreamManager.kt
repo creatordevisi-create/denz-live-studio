@@ -9,12 +9,16 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.opengl.EGL14
+import android.opengl.EGLContext
 import android.os.Handler
 import android.os.Looper
 import android.util.Size
+import android.view.Surface
 import android.view.SurfaceHolder
 import com.example.model.CameraEffect
 import com.pedro.common.ConnectChecker
+import com.pedro.encoder.input.gl.SurfaceManager
 import com.pedro.encoder.input.gl.render.filters.BaseFilterRender
 import com.pedro.encoder.input.gl.render.filters.BeautyFilterRender
 import com.pedro.encoder.input.gl.render.filters.BrightnessFilterRender
@@ -34,24 +38,69 @@ import com.pedro.library.view.OpenGlView
 import java.io.InputStream
 import kotlin.math.abs
 
+private class SafeSurfaceManager : SurfaceManager() {
+    override fun release() {
+        val display = eglDisplay
+        if (isReady || (display != null && display != EGL14.EGL_NO_DISPLAY)) {
+            runCatching { super.release() }
+        }
+    }
+
+    override fun eglSetup(
+        width: Int,
+        height: Int,
+        surface: Surface?,
+        eglContext: EGLContext?
+    ) {
+        if (isReady) return
+        if (surface != null && !surface.isValid) return
+        super.eglSetup(width, height, surface, eglContext)
+    }
+}
+
 class SafeOpenGlView(context: Context) : OpenGlView(context) {
+    private val glStateLock = Any()
+
     @Volatile
     private var glSessionActive = false
 
+    init {
+        installSafeSurfaceManagers()
+    }
+
+    private fun installSafeSurfaceManagers() {
+        val fieldNames = arrayOf("surfaceManager", "surfaceManagerPhoto", "surfaceManagerEncoder")
+        for (name in fieldNames) {
+            runCatching {
+                val field = OpenGlView::class.java.getDeclaredField(name)
+                field.isAccessible = true
+                field.set(this, SafeSurfaceManager())
+            }
+        }
+    }
+
     override fun start() {
-        if (isRunning || glSessionActive) return
-        glSessionActive = true
+        synchronized(glStateLock) {
+            if (isRunning || glSessionActive) return
+            val surface = holder.surface
+            if (surface == null || !surface.isValid) return
+            glSessionActive = true
+        }
         try {
             super.start()
         } catch (t: Throwable) {
-            glSessionActive = false
+            synchronized(glStateLock) {
+                glSessionActive = false
+            }
             throw t
         }
     }
 
     override fun stop() {
-        if (!isRunning && !glSessionActive) return
-        glSessionActive = false
+        synchronized(glStateLock) {
+            if (!isRunning && !glSessionActive) return
+            glSessionActive = false
+        }
         try {
             super.stop()
         } catch (_: Exception) {
@@ -59,12 +108,12 @@ class SafeOpenGlView(context: Context) : OpenGlView(context) {
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
-        if (!isRunning && !glSessionActive) return
-        glSessionActive = false
-        try {
-            super.surfaceDestroyed(holder)
-        } catch (_: Exception) {
-        }
+        stop()
+    }
+
+    override fun onDetachedFromWindow() {
+        stop()
+        super.onDetachedFromWindow()
     }
 }
 
@@ -133,6 +182,7 @@ class LiveStreamManager(
             detachOpenGlView(prevView)
         }
         openGlView = view
+        isSurfaceReady = view.holder.surface?.isValid == true
         applyPreviewAspectRatio(view)
         rtmpCamera2 = RtmpCamera2(view, connectChecker)
 

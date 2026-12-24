@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Build
+import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -13,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,7 +44,11 @@ data class NeuralTtsStatus(
     val isSherpaLibraryAvailable: Boolean = false,
     val modelSizeBytes: Long = 0L,
     val activeEngineLabel: String = "TTS Bawaan HP",
-    val statusDetail: String = "Belum diunduh • Menggunakan TTS bawaan perangkat"
+    val statusDetail: String = "Belum diunduh • Menggunakan TTS bawaan perangkat",
+    val ttsVolume: Float = 0.80f,
+    val testStatusMessage: String? = null,
+    val isTestPlaying: Boolean = false,
+    val isTestError: Boolean = false
 )
 
 /**
@@ -78,6 +84,9 @@ class NeuralTtsEngine(context: Context) {
     private var isMuted = false
 
     @Volatile
+    private var ttsVolume = prefs.getFloat(KEY_TTS_VOLUME, DEFAULT_TTS_VOLUME).coerceIn(0f, 1f)
+
+    @Volatile
     private var isNeuralEnabled = prefs.getBoolean(KEY_NEURAL_ENABLED, false)
 
     @Volatile
@@ -89,12 +98,16 @@ class NeuralTtsEngine(context: Context) {
     private var androidTts: TextToSpeech? = null
     private var isAndroidTtsReady = false
     private var activeCompletionCallback: (() -> Unit)? = null
+    private var activeAndroidTestUtterance = false
+    private var activeAndroidTestFallbackReason: String? = null
 
     private var sherpaOfflineTts: Any? = null
     private var sherpaGenerateMethod: java.lang.reflect.Method? = null
     private var sherpaReleaseMethod: java.lang.reflect.Method? = null
     @Volatile
     private var sherpaInitError: String? = null
+    @Volatile
+    private var sherpaLastRuntimeError: String? = null
     private var activeAudioTrack: AudioTrack? = null
     private var activePlaybackJob: Job? = null
     private var downloadJob: Job? = null
@@ -104,7 +117,8 @@ class NeuralTtsEngine(context: Context) {
     private val _status = MutableStateFlow(
         NeuralTtsStatus(
             isNeuralEnabled = isNeuralEnabled,
-            isSherpaLibraryAvailable = false
+            isSherpaLibraryAvailable = false,
+            ttsVolume = ttsVolume
         )
     )
     val status: StateFlow<NeuralTtsStatus> = _status.asStateFlow()
@@ -137,6 +151,69 @@ class NeuralTtsEngine(context: Context) {
         isCommentator: Boolean,
         onComplete: (() -> Unit)?
     ) {
+        enqueueSpeech(
+            text = text,
+            isCommentator = isCommentator,
+            isTestUtterance = false,
+            onComplete = onComplete
+        )
+    }
+
+    fun speakTestVoice(
+        text: String = DEFAULT_TEST_PHRASE,
+        volumeOverride: Float? = null
+    ) {
+        if (volumeOverride != null) {
+            setVolume(volumeOverride)
+        }
+        if (isMuted) {
+            _status.update {
+                it.copy(
+                    isTestPlaying = false,
+                    isTestError = true,
+                    testStatusMessage = "Audio sedang di-Mute. Matikan Mute dulu untuk tes suara."
+                )
+            }
+            return
+        }
+        if (ttsVolume <= 0.01f) {
+            _status.update {
+                it.copy(
+                    isTestPlaying = false,
+                    isTestError = true,
+                    testStatusMessage = "Volume Suara AI (TTS) 0%. Geser slider ke atas."
+                )
+            }
+            return
+        }
+        stop()
+        _status.update {
+            it.copy(
+                isTestPlaying = true,
+                isTestError = false,
+                testStatusMessage = "Memutar..."
+            )
+        }
+        engineScope.launch {
+            if (isNeuralEnabled && isSherpaLibraryAvailable && findOnnxModelFiles() != null) {
+                initializeSherpaEngineIfPossible()
+                refreshModelState()
+            }
+            enqueueSpeech(
+                text = text,
+                isCommentator = false,
+                isTestUtterance = true,
+                onComplete = null
+            )
+        }
+    }
+
+    private fun enqueueSpeech(
+        text: String,
+        isCommentator: Boolean,
+        isTestUtterance: Boolean,
+        onComplete: (() -> Unit)?
+    ) {
         val cleanText = text.trim()
         if (cleanText.isEmpty()) {
             onComplete?.invoke()
@@ -155,6 +232,7 @@ class NeuralTtsEngine(context: Context) {
                 PendingSpeech(
                     text = cleanText,
                     isCommentator = isCommentator,
+                    isTestUtterance = isTestUtterance,
                     onComplete = onComplete
                 )
             )
@@ -172,6 +250,8 @@ class NeuralTtsEngine(context: Context) {
                 callbacksToNotify += it
                 activeCompletionCallback = null
             }
+            activeAndroidTestUtterance = false
+            activeAndroidTestFallbackReason = null
             isSpeaking = false
         }
         stopActivePlaybackEngines()
@@ -187,7 +267,28 @@ class NeuralTtsEngine(context: Context) {
         }
         if (shouldStop) {
             stop()
+            _status.update {
+                if (it.isTestPlaying) {
+                    it.copy(isTestPlaying = false, testStatusMessage = "Dihentikan (Audio Mute)")
+                } else {
+                    it
+                }
+            }
         }
+    }
+
+    fun setVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        ttsVolume = clamped
+        prefs.edit().putFloat(KEY_TTS_VOLUME, clamped).apply()
+        val track = synchronized(lock) { activeAudioTrack }
+        if (track != null) {
+            try {
+                track.setVolume(if (isMuted) 0f else clamped)
+            } catch (_: Exception) {
+            }
+        }
+        _status.update { it.copy(ttsVolume = clamped) }
     }
 
     fun setNeuralEnabled(enabled: Boolean) {
@@ -240,6 +341,8 @@ class NeuralTtsEngine(context: Context) {
                 "Model terunduh (${formatSizeMb(totalBytes)}) • Tambahkan sherpa-onnx.aar di app/libs untuk aktivasi neural"
             sherpaInitError != null && isNeuralEnabled ->
                 "Gagal memuat Sherpa-ONNX (${sherpaInitError}) • Menggunakan TTS bawaan HP"
+            sherpaLastRuntimeError != null && isNeuralEnabled ->
+                "Error Neural ($sherpaLastRuntimeError) • Fallback ke TTS bawaan HP"
             isNeuralEnabled ->
                 "Model siap (${formatSizeMb(totalBytes)}) • Menyiapkan mesin neural…"
             else ->
@@ -253,7 +356,8 @@ class NeuralTtsEngine(context: Context) {
                 isSherpaLibraryAvailable = isSherpaLibraryAvailable,
                 modelSizeBytes = totalBytes,
                 activeEngineLabel = engineLabel,
-                statusDetail = detail
+                statusDetail = detail,
+                ttsVolume = ttsVolume
             )
         }
     }
@@ -473,7 +577,19 @@ class NeuralTtsEngine(context: Context) {
         synchronized(lock) {
             if (isShutdown || isMuted || isSpeaking || speechQueue.isEmpty()) return
             val hasSherpaReady = isNeuralEnabled && sherpaOfflineTts != null && sherpaGenerateMethod != null
-            if (!hasSherpaReady && !isAndroidTtsReady) return
+            if (!hasSherpaReady && !isAndroidTtsReady) {
+                val testItem = speechQueue.firstOrNull { it.isTestUtterance }
+                if (testItem != null) {
+                    _status.update {
+                        it.copy(
+                            isTestPlaying = false,
+                            isTestError = true,
+                            testStatusMessage = "Error: Mesin suara neural & TTS HP belum siap"
+                        )
+                    }
+                }
+                return
+            }
             next = speechQueue.removeFirst()
             isSpeaking = true
             activeCompletionCallback = next.onComplete
@@ -482,27 +598,100 @@ class NeuralTtsEngine(context: Context) {
 
         if (useSherpa) {
             activePlaybackJob = engineScope.launch {
-                val playedOk = synthesizeAndPlayWithSherpa(
+                val result = synthesizeAndPlayWithSherpa(
                     text = next.text,
                     speed = if (next.isCommentator) COMMENTATOR_SPEECH_RATE else GREETING_SPEECH_RATE
                 )
-                if (!playedOk && !isMuted && !isShutdown) {
-                    // Fallback aman jika inferensi Sherpa-ONNX gagal di tengah jalan
-                    speakWithAndroidTts(next.text, next.isCommentator)
-                } else {
-                    finishCurrentUtterance()
+                when (result) {
+                    is SherpaPlayResult.Success -> {
+                        sherpaLastRuntimeError = null
+                        if (next.isTestUtterance) {
+                            _status.update {
+                                it.copy(
+                                    isTestPlaying = false,
+                                    isTestError = false,
+                                    testStatusMessage = "Berhasil (Neural • ${result.sampleRate}Hz)"
+                                )
+                            }
+                        }
+                        finishCurrentUtterance()
+                    }
+                    is SherpaPlayResult.Failure -> {
+                        sherpaLastRuntimeError = result.reason
+                        Log.e(TAG, "Sherpa-ONNX TTS gagal: ${result.reason}. Fallback ke TTS bawaan HP.")
+                        refreshModelState()
+                        if (!isMuted && !isShutdown) {
+                            if (next.isTestUtterance) {
+                                _status.update {
+                                    it.copy(
+                                        isTestPlaying = true,
+                                        isTestError = false,
+                                        testStatusMessage = "Memutar (Fallback TTS HP: ${result.reason})…"
+                                    )
+                                }
+                            }
+                            speakWithAndroidTts(
+                                text = next.text,
+                                isCommentator = next.isCommentator,
+                                isTestUtterance = next.isTestUtterance,
+                                fallbackReason = result.reason
+                            )
+                        } else {
+                            if (next.isTestUtterance) {
+                                _status.update {
+                                    it.copy(
+                                        isTestPlaying = false,
+                                        isTestError = true,
+                                        testStatusMessage = "Error: ${result.reason}"
+                                    )
+                                }
+                            }
+                            finishCurrentUtterance()
+                        }
+                    }
                 }
             }
         } else {
-            speakWithAndroidTts(next.text, next.isCommentator)
+            val reason = when {
+                !isNeuralEnabled -> null
+                !isSherpaLibraryAvailable -> "sherpa-onnx.aar belum terpasang"
+                findOnnxModelFiles() == null -> "Model .onnx belum diunduh"
+                sherpaInitError != null -> sherpaInitError
+                else -> sherpaLastRuntimeError
+            }
+            speakWithAndroidTts(
+                text = next.text,
+                isCommentator = next.isCommentator,
+                isTestUtterance = next.isTestUtterance,
+                fallbackReason = reason
+            )
         }
     }
 
-    private fun speakWithAndroidTts(text: String, isCommentator: Boolean) {
+    private fun speakWithAndroidTts(
+        text: String,
+        isCommentator: Boolean,
+        isTestUtterance: Boolean = false,
+        fallbackReason: String? = null
+    ) {
         val engine = androidTts
         if (engine == null || !isAndroidTtsReady) {
+            if (isTestUtterance) {
+                _status.update {
+                    it.copy(
+                        isTestPlaying = false,
+                        isTestError = true,
+                        testStatusMessage = fallbackReason?.let { r -> "Error: $r & TTS bawaan HP belum siap" }
+                            ?: "Error: TTS bawaan HP belum siap"
+                    )
+                }
+            }
             finishCurrentUtterance()
             return
+        }
+        synchronized(lock) {
+            activeAndroidTestUtterance = isTestUtterance
+            activeAndroidTestFallbackReason = fallbackReason
         }
         val result = try {
             if (isCommentator) {
@@ -512,16 +701,37 @@ class NeuralTtsEngine(context: Context) {
                 engine.setSpeechRate(GREETING_SPEECH_RATE)
                 engine.setPitch(GREETING_PITCH)
             }
+            val params = Bundle().apply {
+                putFloat(
+                    TextToSpeech.Engine.KEY_PARAM_VOLUME,
+                    if (isMuted) 0f else ttsVolume.coerceIn(0f, 1f)
+                )
+            }
             engine.speak(
                 text,
                 TextToSpeech.QUEUE_FLUSH,
-                null,
+                params,
                 if (isCommentator) "comm_${UUID.randomUUID()}" else "join_${UUID.randomUUID()}"
             )
-        } catch (_: Exception) {
+        } catch (t: Throwable) {
+            Log.e(TAG, "Android TTS speak gagal", t)
             TextToSpeech.ERROR
         }
         if (result == TextToSpeech.ERROR) {
+            if (isTestUtterance) {
+                synchronized(lock) {
+                    activeAndroidTestUtterance = false
+                    activeAndroidTestFallbackReason = null
+                }
+                _status.update {
+                    it.copy(
+                        isTestPlaying = false,
+                        isTestError = true,
+                        testStatusMessage = fallbackReason?.let { r -> "Error: $r & TTS bawaan HP gagal" }
+                            ?: "Error: Gagal memutar TTS bawaan HP"
+                    )
+                }
+            }
             finishCurrentUtterance()
         }
     }
@@ -530,6 +740,8 @@ class NeuralTtsEngine(context: Context) {
         val callback: (() -> Unit)?
         synchronized(lock) {
             isSpeaking = false
+            activeAndroidTestUtterance = false
+            activeAndroidTestFallbackReason = null
             callback = activeCompletionCallback
             activeCompletionCallback = null
         }
@@ -570,24 +782,65 @@ class NeuralTtsEngine(context: Context) {
                     override fun onStart(utteranceId: String?) = Unit
 
                     override fun onDone(utteranceId: String?) {
+                        val wasTest: Boolean
+                        val reason: String?
+                        synchronized(lock) {
+                            wasTest = activeAndroidTestUtterance
+                            reason = activeAndroidTestFallbackReason
+                        }
+                        if (wasTest) {
+                            _status.update {
+                                it.copy(
+                                    isTestPlaying = false,
+                                    isTestError = false,
+                                    testStatusMessage = if (reason != null) {
+                                        "Berhasil (TTS HP • $reason)"
+                                    } else {
+                                        "Berhasil (TTS Bawaan HP)"
+                                    }
+                                )
+                            }
+                        }
                         finishCurrentUtterance()
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
-                        finishCurrentUtterance()
+                        handleAndroidTtsError()
                     }
 
                     override fun onError(utteranceId: String?, errorCode: Int) {
-                        finishCurrentUtterance()
+                        handleAndroidTtsError("kode $errorCode")
                     }
                 })
                 synchronized(lock) {
                     isAndroidTtsReady = true
                 }
                 drainNext()
+            } else {
+                Log.w(TAG, "Inisialisasi Android TextToSpeech gagal (status=$status)")
             }
         }
+    }
+
+    private fun handleAndroidTtsError(detail: String? = null) {
+        val wasTest: Boolean
+        val reason: String?
+        synchronized(lock) {
+            wasTest = activeAndroidTestUtterance
+            reason = activeAndroidTestFallbackReason
+        }
+        if (wasTest) {
+            val errDetail = detail?.let { "TTS HP error ($it)" } ?: "TTS HP gagal"
+            _status.update {
+                it.copy(
+                    isTestPlaying = false,
+                    isTestError = true,
+                    testStatusMessage = reason?.let { r -> "Error: $r & $errDetail" } ?: "Error: $errDetail"
+                )
+            }
+        }
+        finishCurrentUtterance()
     }
 
     private fun detectSherpaLibrary(): Boolean {
@@ -697,45 +950,68 @@ class NeuralTtsEngine(context: Context) {
         }
     }
 
-    private fun synthesizeAndPlayWithSherpa(text: String, speed: Float): Boolean {
+    private suspend fun synthesizeAndPlayWithSherpa(text: String, speed: Float): SherpaPlayResult {
         val instance: Any
         val genMethod: java.lang.reflect.Method
         synchronized(lock) {
-            instance = sherpaOfflineTts ?: return false
-            genMethod = sherpaGenerateMethod ?: return false
+            instance = sherpaOfflineTts
+                ?: return SherpaPlayResult.Failure("Instance OfflineTts belum siap")
+            genMethod = sherpaGenerateMethod
+                ?: return SherpaPlayResult.Failure("Method OfflineTts.generate tidak ditemukan")
         }
         return try {
             val audioObj = if (genMethod.parameterCount == 3) {
                 genMethod.invoke(instance, text, 0, speed)
             } else {
                 genMethod.invoke(instance, text)
-            } ?: return false
+            } ?: return SherpaPlayResult.Failure("tts.generate() mengembalikan null")
+
             val samplesMethod = audioObj.javaClass.methods.firstOrNull { it.name == "getSamples" }
             val sampleRateMethod = audioObj.javaClass.methods.firstOrNull { it.name == "getSampleRate" }
             val samples = (samplesMethod?.invoke(audioObj)
-                ?: getFieldIfExists(audioObj, "samples")) as? FloatArray ?: return false
+                ?: getFieldIfExists(audioObj, "samples")) as? FloatArray
+                ?: return SherpaPlayResult.Failure("Data FloatArray samples tidak ditemukan")
             val sampleRate = (sampleRateMethod?.invoke(audioObj)
-                ?: getFieldIfExists(audioObj, "sampleRate")) as? Int ?: 22050
+                ?: getFieldIfExists(audioObj, "sampleRate")) as? Int
+                ?: return SherpaPlayResult.Failure("Nilai sampleRate tidak ditemukan")
 
-            if (samples.isEmpty() || isMuted || isShutdown) return true
+            Log.d(TAG, "Sherpa generated samples=${samples.size}, sampleRate=$sampleRate")
+
+            if (samples.isEmpty()) {
+                return SherpaPlayResult.Failure("Sampel audio kosong (0 samples)")
+            }
+            if (sampleRate <= 0) {
+                return SherpaPlayResult.Failure("Sample rate tidak valid ($sampleRate)")
+            }
+            if (isMuted || isShutdown) {
+                return SherpaPlayResult.Failure("Audio sedang dimatikan")
+            }
+
             playFloatPcm(samples, sampleRate)
-            true
+            SherpaPlayResult.Success(sampleRate = sampleRate)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (t: Throwable) {
-            Log.w(TAG, "Inferensi Sherpa-ONNX gagal, fallback ke TTS bawaan HP", t)
-            false
+            val msg = t.cause?.message ?: t.message ?: t.javaClass.simpleName
+            Log.e(TAG, "Inferensi/pemutaran Sherpa-ONNX gagal: $msg", t)
+            SherpaPlayResult.Failure(msg)
         }
     }
 
-    private fun playFloatPcm(samples: FloatArray, sampleRate: Int) {
+    private suspend fun playFloatPcm(samples: FloatArray, sampleRate: Int) {
         val pcm16 = ShortArray(samples.size) { idx ->
             val clamped = samples[idx].coerceIn(-1f, 1f)
-            (clamped * Short.MAX_VALUE).toInt().toShort()
+            (clamped * 32767f).toInt().toShort()
         }
         val minBufBytes = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(4096)
+        )
+        if (minBufBytes <= 0) {
+            throw IllegalStateException("AudioTrack.getMinBufferSize gagal ($minBufBytes) untuk sampleRate=$sampleRate")
+        }
+        val bufferSizeBytes = maxOf(minBufBytes * 2, 8192)
 
         val audioTrack = AudioTrack.Builder()
             .setAudioAttributes(
@@ -751,26 +1027,58 @@ class NeuralTtsEngine(context: Context) {
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(minBufBytes)
+            .setBufferSizeInBytes(bufferSizeBytes)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
+
+        if (audioTrack.state != AudioTrack.STATE_INITIALIZED) {
+            runCatching { audioTrack.release() }
+            throw IllegalStateException("AudioTrack gagal diinisialisasi (state=${audioTrack.state})")
+        }
 
         synchronized(lock) {
             activeAudioTrack = audioTrack
         }
         try {
+            var lastAppliedVol = if (isMuted) 0f else ttsVolume.coerceIn(0f, 1f)
+            audioTrack.setVolume(lastAppliedVol)
             audioTrack.play()
+
             var offset = 0
             val chunkSize = 2048
             while (offset < pcm16.size && !isMuted && !isShutdown) {
+                val targetVol = if (isMuted) 0f else ttsVolume.coerceIn(0f, 1f)
+                if (targetVol != lastAppliedVol) {
+                    lastAppliedVol = targetVol
+                    audioTrack.setVolume(targetVol)
+                }
                 val count = minOf(chunkSize, pcm16.size - offset)
                 val written = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     audioTrack.write(pcm16, offset, count, AudioTrack.WRITE_BLOCKING)
                 } else {
                     audioTrack.write(pcm16, offset, count)
                 }
-                if (written <= 0) break
+                if (written < 0) {
+                    throw IllegalStateException("AudioTrack.write error ($written)")
+                }
+                if (written == 0) {
+                    delay(10L)
+                    continue
+                }
                 offset += written
+            }
+
+            // Tunggu hingga seluruh frame di ring buffer selesai diputar ke speaker sebelum stop() & release()
+            if (!isMuted && !isShutdown && offset > 0) {
+                val totalFrames = pcm16.size.toLong()
+                val expectedDurationMs = ((totalFrames * 1000L) / sampleRate.coerceAtLeast(8000)).coerceAtLeast(120L)
+                val drainDeadlineMs = System.currentTimeMillis() + expectedDurationMs + 900L
+                while (!isMuted && !isShutdown && audioTrack.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                    val playedFrames = audioTrack.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                    if (playedFrames >= totalFrames) break
+                    if (System.currentTimeMillis() >= drainDeadlineMs) break
+                    delay(20L)
+                }
             }
         } finally {
             synchronized(lock) {
@@ -779,7 +1087,12 @@ class NeuralTtsEngine(context: Context) {
                 }
             }
             try {
-                audioTrack.stop()
+                if (audioTrack.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                    audioTrack.stop()
+                }
+            } catch (_: Exception) {
+            }
+            try {
                 audioTrack.release()
             } catch (_: Exception) {
             }
@@ -1002,9 +1315,15 @@ class NeuralTtsEngine(context: Context) {
         return String.format(Locale.US, "%.1f MB", mb)
     }
 
+    private sealed class SherpaPlayResult {
+        data class Success(val sampleRate: Int) : SherpaPlayResult()
+        data class Failure(val reason: String) : SherpaPlayResult()
+    }
+
     private data class PendingSpeech(
         val text: String,
         val isCommentator: Boolean,
+        val isTestUtterance: Boolean = false,
         val onComplete: (() -> Unit)?
     )
 
@@ -1019,6 +1338,9 @@ class NeuralTtsEngine(context: Context) {
         private const val TAG = "NeuralTtsEngine"
         private const val PREFS_NAME = "denz_neural_tts_prefs"
         private const val KEY_NEURAL_ENABLED = "neural_tts_enabled"
+        private const val KEY_TTS_VOLUME = "neural_tts_volume"
+        const val DEFAULT_TTS_VOLUME = 0.80f
+        const val DEFAULT_TEST_PHRASE = "Halo, ini adalah tes suara AI neural offline di Denz Live Studio."
         const val MODEL_DIR_NAME = "tts_model"
         const val EXPECTED_ONNX_FILE_NAME = "id_ID-news_tts-medium.onnx"
         const val EXPECTED_ONNX_JSON_NAME = "id_ID-news_tts-medium.onnx.json"

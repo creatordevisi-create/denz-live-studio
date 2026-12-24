@@ -231,7 +231,8 @@ fun LiveStudioScreen(
     onToggleNeuralTts: (Boolean) -> Unit = {},
     onDownloadNeuralModel: () -> Unit = {},
     onCancelNeuralDownload: () -> Unit = {},
-    onDeleteNeuralModel: () -> Unit = {}
+    onDeleteNeuralModel: () -> Unit = {},
+    onTestNeuralTts: (Float) -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -691,7 +692,8 @@ fun LiveStudioScreen(
                 onToggleNeuralTts = onToggleNeuralTts,
                 onDownloadNeuralModel = onDownloadNeuralModel,
                 onCancelNeuralDownload = onCancelNeuralDownload,
-                onDeleteNeuralModel = onDeleteNeuralModel
+                onDeleteNeuralModel = onDeleteNeuralModel,
+                onTestNeuralTts = onTestNeuralTts
             )
         }
     }

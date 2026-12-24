@@ -250,7 +250,8 @@ class MainActivity : ComponentActivity() {
                     onToggleNeuralTts = studioViewModel::toggleNeuralTts,
                     onDownloadNeuralModel = studioViewModel::downloadNeuralTtsModel,
                     onCancelNeuralDownload = studioViewModel::cancelNeuralTtsDownload,
-                    onDeleteNeuralModel = studioViewModel::deleteNeuralTtsModel
+                    onDeleteNeuralModel = studioViewModel::deleteNeuralTtsModel,
+                    onTestNeuralTts = studioViewModel::testNeuralTtsVoice
                 )
             }
         }

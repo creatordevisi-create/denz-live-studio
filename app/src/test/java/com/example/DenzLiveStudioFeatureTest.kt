@@ -241,4 +241,55 @@ class DenzLiveStudioFeatureTest {
         assertTrue(savedGameMode)
         assertFalse(savedFloating)
     }
+
+    @Test
+    fun `race crowd support targets dynamic standings position and enforces per-viewer cooldown`() = runBlocking {
+        val testScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default
+        )
+        val controller = com.example.game.RaceGameController(testScope)
+        try {
+            controller.onJoin("ali", uniqueId = "u_ali")
+            controller.onJoin("budi", uniqueId = "u_budi")
+            controller.startRace()
+
+            val deadline = System.currentTimeMillis() + 8000L
+            while (controller.state.value.status != com.example.game.RaceStatus.RUNNING &&
+                System.currentTimeMillis() < deadline
+            ) {
+                kotlinx.coroutines.delay(50L)
+            }
+            assertEquals(com.example.game.RaceStatus.RUNNING, controller.state.value.status)
+
+            // Make "budi" lead (#1) and "ali" second (#2)
+            controller.onLike("budi", 40, uniqueId = "u_budi")
+            controller.onLike("ali", 15, uniqueId = "u_ali")
+            val standings = controller.state.value.top10Participants
+            assertEquals("u_budi", standings[0].userKey)
+            assertEquals("u_ali", standings[1].userKey)
+
+            // Comment "1" boosts current #1 (budi), not lane 1
+            controller.onChat("viewer_a", uniqueId = "va", comment = "1")
+            val afterFirstSupport = controller.state.value.participants.first { it.userKey == "u_budi" }
+            assertTrue(afterFirstSupport.isCrowdBoosted)
+
+            // Immediate spam "2" from same viewer_a should be ignored due to cooldown
+            controller.onChat("viewer_a", uniqueId = "va", comment = "2")
+            val aliAfterSpam = controller.state.value.participants.first { it.userKey == "u_ali" }
+            assertFalse(aliAfterSpam.isCrowdBoosted)
+
+            // Non-pure-numeric comment from viewer_b should NOT trigger boost
+            controller.onChat("viewer_b", uniqueId = "vb", comment = "1 semangat!")
+            val aliAfterText = controller.state.value.participants.first { it.userKey == "u_ali" }
+            assertFalse(aliAfterText.isCrowdBoosted)
+
+            // Exact numeric "2" from viewer_b boosts current #2 (ali)
+            controller.onChat("viewer_b", uniqueId = "vb", comment = " 2 ")
+            val aliAfterValid = controller.state.value.participants.first { it.userKey == "u_ali" }
+            assertTrue(aliAfterValid.isCrowdBoosted)
+        } finally {
+            controller.clear()
+            kotlinx.coroutines.cancelChildren(testScope.coroutineContext)
+        }
+    }
 }

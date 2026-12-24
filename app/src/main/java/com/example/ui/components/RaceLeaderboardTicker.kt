@@ -156,16 +156,29 @@ fun RaceLeaderboardTicker(
                                     .fillMaxWidth()
                                     .padding(horizontal = 3.5.dp, vertical = 1.5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
+                                Surface(
+                                    shape = RoundedCornerShape(3.dp),
+                                    color = accentColor,
+                                ) {
+                                    Text(
+                                        text = "#${entry.rank}",
+                                        fontSize = 7.5.sp,
+                                        lineHeight = 8.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color(0xFF10161B),
+                                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.5.dp)
+                                    )
+                                }
                                 val displayName = if (entry.isHost) {
-                                    "#${entry.rank} 👑 ${entry.username}"
+                                    "👑 ${entry.username}"
                                 } else {
-                                    "#${entry.rank} @${entry.username.removePrefix("@")}"
+                                    "@${entry.username.removePrefix("@")}"
                                 }
                                 Text(
                                     text = displayName,
-                                    fontSize = 9.sp,
+                                    fontSize = 8.8.sp,
                                     lineHeight = 10.5.sp,
                                     fontWeight = if (entry.rank == 1 || entry.isHost) FontWeight.Black else FontWeight.ExtraBold,
                                     color = if (entry.isHost) Color(0xFFFFD54F) else accentColor,
@@ -233,15 +246,29 @@ fun RaceLeaderboardTicker(
                                         .fillMaxWidth()
                                         .padding(vertical = 0.5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(3.dp),
+                                        color = Color(0xFF23323E),
+                                        border = BorderStroke(0.6.dp, GiftGold.copy(alpha = 0.50f))
+                                    ) {
+                                        Text(
+                                            text = "#${entry.rank}",
+                                            fontSize = 7.2.sp,
+                                            lineHeight = 8.5.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = GiftGold,
+                                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.5.dp)
+                                        )
+                                    }
                                     Text(
                                         text = if (entry.isHost) {
-                                            "#${entry.rank} 👑 ${entry.username}"
+                                            "👑 ${entry.username}"
                                         } else {
-                                            "#${entry.rank} @${entry.username.removePrefix("@")}"
+                                            "@${entry.username.removePrefix("@")}"
                                         },
-                                        fontSize = 8.8.sp,
+                                        fontSize = 8.6.sp,
                                         lineHeight = 10.sp,
                                         fontWeight = if (entry.isHost) FontWeight.ExtraBold else FontWeight.Medium,
                                         color = if (entry.isHost) GiftGold else Color.White.copy(alpha = 0.90f),
