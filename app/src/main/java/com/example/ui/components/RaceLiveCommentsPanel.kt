@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
@@ -26,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -39,7 +41,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.TikTokComment
+import com.example.model.WebSocketStatus
+import com.example.ui.theme.ConnectedGreen
+import com.example.ui.theme.ConnectingAmber
 import com.example.ui.theme.GiftGold
+import com.example.ui.theme.LiveRed
 
 private val CommentsPanelBgDarkGreen = Color(0xFF0D2317)
 private val CommentCardBgDarkGreen = Color(0xFF153423)
@@ -55,6 +61,10 @@ private const val MAX_VISIBLE_RACE_COMMENTS = 8
 @Composable
 fun RaceLiveCommentsPanel(
     comments: List<TikTokComment>,
+    wsStatus: WebSocketStatus = WebSocketStatus.DISCONNECTED,
+    wsRawMessageCount: Int = 0,
+    wsParsedEventCount: Int = 0,
+    wsLastEventLabel: String = "",
     modifier: Modifier = Modifier
 ) {
     val recentComments = remember(comments) {
@@ -107,6 +117,56 @@ fun RaceLiveCommentsPanel(
             HorizontalDivider(
                 thickness = 0.8.dp,
                 color = GiftGold.copy(alpha = 0.30f)
+            )
+
+            // Indikator ringkas status & jumlah event WebSocket Railway yang masuk ke game
+            val wsDotColor = when (wsStatus) {
+                WebSocketStatus.CONNECTED -> ConnectedGreen
+                WebSocketStatus.CONNECTING -> ConnectingAmber
+                WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed
+            }
+            val wsCounterText = when {
+                wsStatus == WebSocketStatus.DISCONNECTED && wsRawMessageCount == 0 -> "WS: Offline"
+                wsStatus == WebSocketStatus.ERROR && wsRawMessageCount == 0 -> "WS: Error"
+                wsStatus == WebSocketStatus.CONNECTING && wsRawMessageCount == 0 -> "WS: Menghubungkan…"
+                wsParsedEventCount > 0 -> {
+                    val tail = if (wsLastEventLabel.isNotBlank()) " • $wsLastEventLabel" else ""
+                    "WS: $wsParsedEventCount evt$tail"
+                }
+                wsRawMessageCount > 0 -> {
+                    val tail = if (wsLastEventLabel.isNotBlank()) " ($wsLastEventLabel)" else ""
+                    "WS: $wsRawMessageCount msg • 0 evt$tail"
+                }
+                else -> "WS: 0 evt (menunggu)"
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.24f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .testTag("race_ws_event_counter")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(wsDotColor)
+                )
+                Text(
+                    text = wsCounterText,
+                    fontSize = 6.8.sp,
+                    lineHeight = 8.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White.copy(alpha = 0.82f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            HorizontalDivider(
+                thickness = 0.6.dp,
+                color = Color.White.copy(alpha = 0.12f)
             )
 
             // Daftar komentar terbaru (maks 8) otomatis gulir ke komentar paling baru di bawah

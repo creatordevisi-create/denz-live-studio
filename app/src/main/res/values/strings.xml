@@ -219,4 +219,10 @@
     <string name="race_comments_support_hint">Ketik angka untuk mendukung!</string>
     <string name="race_ticker_empty">Menunggu pelari…</string>
     <string name="race_btn_redownload_tts_model">Unduh Ulang</string>
+    <string name="share_orientation_label">Orientasi Layar Stream</string>
+    <string name="share_orientation_portrait">Portrait\n9:16 • 1080x1920</string>
+    <string name="share_orientation_landscape">Landscape\n16:9 • 1920x1080</string>
+    <string name="share_screen_card_desc">Tekan GO LIVE lalu buka game Anda. Tombol STOP LIVE &amp; komentar melayang tampil di atas layar.</string>
+    <string name="share_screen_switch_to_camera">Ganti ke Mode Kamera</string>
+    <string name="share_screen_test_section_title">Simulasi &amp; Pengujian</string>
 </resources>

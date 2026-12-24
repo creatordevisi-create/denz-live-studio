@@ -206,6 +206,7 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onToggleStreamMode = studioViewModel::toggleStreamMode,
+                    onSelectShareScreenOrientation = studioViewModel::setShareScreenOrientation,
                     onSwitchCamera = studioViewModel::switchCamera,
                     onToggleTextOverlay = studioViewModel::toggleTextOverlay,
                     onToggleGiftOverlay = studioViewModel::toggleGiftOverlay,

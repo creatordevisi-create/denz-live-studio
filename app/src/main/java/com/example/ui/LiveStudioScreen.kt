@@ -62,6 +62,8 @@ import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.StayCurrentLandscape
+import androidx.compose.material.icons.rounded.StayCurrentPortrait
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Videocam
@@ -128,6 +130,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -137,6 +140,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.CameraEffect
 import com.example.model.LiveStudioUiState
+import com.example.model.ShareScreenOrientation
 import com.example.model.StreamConnectionState
 import com.example.model.StreamMode
 import com.example.model.TikTokComment
@@ -182,6 +186,7 @@ fun LiveStudioScreen(
     onHostPause: () -> Unit,
     onToggleLive: () -> Unit,
     onToggleStreamMode: () -> Unit,
+    onSelectShareScreenOrientation: (ShareScreenOrientation) -> Unit = {},
     onSwitchCamera: () -> Unit,
     onToggleTextOverlay: () -> Unit,
     onToggleGiftOverlay: () -> Unit,
@@ -323,67 +328,11 @@ fun LiveStudioScreen(
                 // 2. Layer Mode Game, Video Gift & HUD Overlay memenuhi layar penuh
                 Box(modifier = Modifier.fillMaxSize()) {
 
-                    if (uiState.streamMode == StreamMode.GAME_SCREEN && !raceGameState.isGameModeVisible) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            StudioObsidian,
-                                            StudioCharcoal,
-                                            StudioObsidian
-                                        )
-                                    )
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                color = StudioSurfaceElevated.copy(alpha = 0.88f),
-                                shape = RoundedCornerShape(22.dp),
-                                border = BorderStroke(1.dp, TikTokCyan.copy(alpha = 0.45f)),
-                                modifier = Modifier.padding(horizontal = 28.dp)
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ScreenShare,
-                                        contentDescription = null,
-                                        tint = TikTokCyan,
-                                        modifier = Modifier.size(36.dp)
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.mode_game),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = TextPrimary
-                                    )
-                                    Text(
-                                        text = "${uiState.resolutionLabel} • 30 fps • 3000 kbps (Portrait 9:16)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = TikTokCyan
-                                    )
-                                    Text(
-                                        text = "Tekan GO LIVE lalu buka aplikasi game Anda. Floating komentar & tombol STOP LIVE akan tampil di atas layar.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = TextSecondary
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // 1b. Layer Video Hantu Otomatis Full-Screen (Antrean FIFO)
-                    GiftVideoOverlay(
-                        currentVideo = uiState.currentGiftVideo,
-                        remainingQueueCount = uiState.giftVideoQueue.size,
-                        onVideoFinished = onGiftVideoFinished
-                    )
-
-                    // Scrim atas & bawah hanya saat kontrol utama tampil (Mode Portrait normal)
-                    if (!uiState.isCleanScreenMode && !raceGameState.isGameModeVisible) {
+                    // Scrim atas & bawah hanya saat kontrol utama tampil (Mode Kamera Portrait normal)
+                    if (uiState.streamMode == StreamMode.CAMERA &&
+                        !uiState.isCleanScreenMode &&
+                        !raceGameState.isGameModeVisible
+                    ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -428,6 +377,10 @@ fun LiveStudioScreen(
                             RaceGameOverlay(
                                 state = raceGameState,
                                 comments = uiState.comments,
+                                wsStatus = uiState.wsStatus,
+                                wsRawMessageCount = uiState.wsRawMessageCount,
+                                wsParsedEventCount = uiState.wsParsedEventCount,
+                                wsLastEventLabel = uiState.wsLastEventLabel,
                                 isCleanScreenMode = uiState.isCleanScreenMode,
                                 onToggleCleanScreenMode = onToggleCleanScreenMode,
                                 onStartRace = onStartRaceGame,
@@ -559,8 +512,48 @@ fun LiveStudioScreen(
                                 )
                             }
                         }
+                    } else if (uiState.streamMode == StreamMode.GAME_SCREEN) {
+                        // MODE GAME (SHARE SCREEN) — Tata letak Column scrollable rapi tanpa tumpang tindih
+                        ShareScreenStudioLayout(
+                            uiState = uiState,
+                            likeEvents = likeEvents,
+                            isRaceGameVisible = raceGameState.isGameModeVisible,
+                            onSelectOrientation = onSelectShareScreenOrientation,
+                            onSwitchCamera = onSwitchCamera,
+                            onOpenSettings = onOpenSettings,
+                            onToggleCleanScreenMode = onToggleCleanScreenMode,
+                            onToggleStreamMode = onToggleStreamMode,
+                            onToggleLive = onToggleLive,
+                            onToggleTextOverlay = onToggleTextOverlay,
+                            onToggleGiftOverlay = onToggleGiftOverlay,
+                            onOpenCameraEffects = onOpenCameraEffects,
+                            onToggleRaceGame = onToggleRaceGame,
+                            onOpenGiftMappingSheet = onOpenGiftMappingSheet,
+                            onSimulateComment = onSimulateComment,
+                            onSimulateGift = onSimulateGift,
+                            onSimulateGiftRose = onSimulateGiftRose,
+                            onSimulateJoin = onSimulateJoin,
+                            onSimulateLike = onSimulateLike
+                        )
+
+                        AnimatedVisibility(
+                            visible = uiState.activeGiftEvent != null,
+                            enter = scaleIn(
+                                initialScale = 0.85f,
+                                animationSpec = spring(dampingRatio = 0.65f)
+                            ) + fadeIn(tween(220)) + slideInVertically { -it / 2 },
+                            exit = scaleOut(targetScale = 0.9f) + fadeOut(tween(250)) + slideOutVertically { -it / 2 },
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(top = 84.dp, start = 20.dp, end = 20.dp)
+                        ) {
+                            uiState.activeGiftEvent?.let { gift ->
+                                GiftTriggerBanner(gift = gift)
+                            }
+                        }
                     } else {
-                        // MODE STUDIO NORMAL (PORTRAIT)
+                        // MODE STUDIO NORMAL (PORTRAIT KAMERA)
                         TopBroadcastBar(
                             uiState = uiState,
                             onSwitchCamera = onSwitchCamera,
@@ -642,6 +635,13 @@ fun LiveStudioScreen(
                             }
                         }
                     }
+
+                    // Layer Video Hantu Otomatis Full-Screen (Antrean FIFO) — dirender di atas konten studio & game
+                    GiftVideoOverlay(
+                        currentVideo = uiState.currentGiftVideo,
+                        remainingQueueCount = uiState.giftVideoQueue.size,
+                        onVideoFinished = onGiftVideoFinished
+                    )
                 }
             }
         }
@@ -1711,6 +1711,547 @@ internal fun BottomControlDock(
                 style = MaterialTheme.typography.labelLarge
             )
         }
+    }
+}
+
+@Composable
+private fun ShareScreenStudioLayout(
+    uiState: LiveStudioUiState,
+    likeEvents: Flow<TikTokLikeEvent>,
+    isRaceGameVisible: Boolean,
+    onSelectOrientation: (ShareScreenOrientation) -> Unit,
+    onSwitchCamera: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onToggleCleanScreenMode: () -> Unit,
+    onToggleStreamMode: () -> Unit,
+    onToggleLive: () -> Unit,
+    onToggleTextOverlay: () -> Unit,
+    onToggleGiftOverlay: () -> Unit,
+    onOpenCameraEffects: () -> Unit,
+    onToggleRaceGame: () -> Unit,
+    onOpenGiftMappingSheet: () -> Unit,
+    onSimulateComment: () -> Unit,
+    onSimulateGift: () -> Unit,
+    onSimulateGiftRose: () -> Unit,
+    onSimulateJoin: () -> Unit,
+    onSimulateLike: () -> Unit
+) {
+    val isLive = uiState.streamState == StreamConnectionState.LIVE
+    val isConnecting = uiState.streamState == StreamConnectionState.CONNECTING
+    val selectedOrientation = uiState.shareScreenOrientation
+    val orientationLabel = if (selectedOrientation.isLandscape) "Landscape 16:9" else "Portrait 9:16"
+    val targetBitrateLabel = if (selectedOrientation.isLandscape) "3500 kbps" else "3000 kbps"
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(StudioObsidian, StudioCharcoal, StudioObsidian)
+                )
+            )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .displayCutoutPadding()
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // 1) Header status (OFFLINE, Terputus/Terhubung, Resolusi aktif)
+                TopBroadcastBar(
+                    uiState = uiState,
+                    onSwitchCamera = onSwitchCamera,
+                    onOpenSettings = onOpenSettings,
+                    onToggleCleanScreenMode = onToggleCleanScreenMode
+                )
+
+                // 2) Kartu status komentar & greeting penonton masuk
+                JoinGreetingBanner(
+                    viewerName = uiState.activeJoinGreeting,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Surface(
+                    color = StudioSurfaceElevated.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, StudioOutline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("share_screen_comments_card")
+                ) {
+                    if (uiState.comments.isEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChatBubbleOutline,
+                                contentDescription = null,
+                                tint = TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.empty_comments_hint),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary
+                            )
+                        }
+                    } else {
+                        TikTokCommentOverlay(
+                            comments = uiState.comments,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(132.dp)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                // 3) Kartu "Mode Game (Share Screen)" + Pilihan Orientasi Layar
+                Surface(
+                    color = StudioSurfaceElevated.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.2.dp, TikTokCyan.copy(alpha = 0.50f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("share_screen_mode_card")
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(16.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(TikTokCyan.copy(alpha = 0.16f))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ScreenShare,
+                                    contentDescription = null,
+                                    tint = TikTokCyan,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.mode_game),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${selectedOrientation.resolutionLabel} • 30 fps • $targetBitrateLabel ($orientationLabel)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TikTokCyan,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = stringResource(R.string.share_screen_card_desc),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = stringResource(R.string.share_orientation_label),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = TextPrimary
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                OrientationOptionCard(
+                                    selected = selectedOrientation == ShareScreenOrientation.PORTRAIT,
+                                    icon = Icons.Rounded.StayCurrentPortrait,
+                                    label = stringResource(R.string.share_orientation_portrait),
+                                    onClick = { onSelectOrientation(ShareScreenOrientation.PORTRAIT) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("orientation_portrait_button")
+                                )
+                                OrientationOptionCard(
+                                    selected = selectedOrientation == ShareScreenOrientation.LANDSCAPE,
+                                    icon = Icons.Rounded.StayCurrentLandscape,
+                                    label = stringResource(R.string.share_orientation_landscape),
+                                    onClick = { onSelectOrientation(ShareScreenOrientation.LANDSCAPE) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("orientation_landscape_button")
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onToggleStreamMode,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Color.Black.copy(alpha = 0.28f),
+                                contentColor = TextPrimary
+                            ),
+                            border = BorderStroke(1.dp, StudioOutline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("toggle_stream_mode_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Videocam,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.share_screen_switch_to_camera),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
+
+                // 4) Baris tombol kontrol: Text Overlay | Gift Overlay
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    ShareControlToggleButton(
+                        selected = uiState.config.isTextOverlayEnabled,
+                        icon = Icons.Rounded.TextFields,
+                        label = stringResource(R.string.btn_overlay_text),
+                        accentColor = TikTokCyan,
+                        onClick = onToggleTextOverlay,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("toggle_text_overlay_button")
+                    )
+                    ShareControlToggleButton(
+                        selected = uiState.config.isGiftOverlayEnabled,
+                        icon = Icons.Rounded.CardGiftcard,
+                        label = stringResource(R.string.btn_overlay_gift),
+                        accentColor = GiftGold,
+                        onClick = onToggleGiftOverlay,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("toggle_gift_overlay_button")
+                    )
+                }
+
+                // 5) Baris tombol mode: Efek Kamera | Balap Lari
+                val isEffectActive = uiState.activeCameraEffect != CameraEffect.NORMAL
+                val effectShortLabel = when (uiState.activeCameraEffect) {
+                    CameraEffect.NORMAL -> stringResource(R.string.btn_camera_effects)
+                    CameraEffect.BEAUTY -> stringResource(R.string.effect_beauty_title)
+                    CameraEffect.HORROR_DARK -> stringResource(R.string.effect_horror_short)
+                    CameraEffect.SEPIA -> stringResource(R.string.effect_sepia_title)
+                    CameraEffect.BLACK_WHITE -> stringResource(R.string.effect_bw_short)
+                    CameraEffect.GLITCH_NOISE -> stringResource(R.string.effect_glitch_short)
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    ShareControlToggleButton(
+                        selected = isEffectActive,
+                        icon = Icons.Rounded.AutoFixHigh,
+                        label = effectShortLabel,
+                        accentColor = TikTokRose,
+                        onClick = onOpenCameraEffects,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("open_camera_effects_button")
+                    )
+                    ShareControlToggleButton(
+                        selected = isRaceGameVisible,
+                        icon = Icons.Rounded.DirectionsRun,
+                        label = stringResource(R.string.btn_race_game),
+                        accentColor = GiftGold,
+                        onClick = onToggleRaceGame,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("toggle_race_game_button")
+                    )
+                }
+
+                // 6) Grid tombol tes (2 kolom x 3 baris)
+                Text(
+                    text = stringResource(R.string.share_screen_test_section_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        ShareTestActionButton(
+                            label = stringResource(R.string.btn_gift_video_panel),
+                            contentColor = TikTokCyan,
+                            borderColor = TikTokCyan.copy(alpha = 0.55f),
+                            leadingIcon = Icons.Rounded.Movie,
+                            onClick = onOpenGiftMappingSheet,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("open_gift_video_panel_button")
+                        )
+                        ShareTestActionButton(
+                            label = stringResource(R.string.btn_test_comment),
+                            contentColor = TextPrimary,
+                            borderColor = StudioOutline,
+                            onClick = onSimulateComment,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("test_comment_button")
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        ShareTestActionButton(
+                            label = stringResource(R.string.btn_test_gift),
+                            contentColor = GiftGold,
+                            borderColor = GiftGold.copy(alpha = 0.55f),
+                            onClick = onSimulateGift,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("test_gift_button")
+                        )
+                        ShareTestActionButton(
+                            label = stringResource(R.string.btn_test_gift_rose),
+                            contentColor = TikTokRose,
+                            borderColor = TikTokRose.copy(alpha = 0.60f),
+                            onClick = onSimulateGiftRose,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("test_gift_rose_button")
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        ShareTestActionButton(
+                            label = stringResource(R.string.btn_test_join),
+                            contentColor = TikTokCyan,
+                            borderColor = StudioOutline,
+                            onClick = onSimulateJoin,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("test_join_viewer_button")
+                        )
+                        ShareTestActionButton(
+                            label = stringResource(R.string.btn_test_like),
+                            contentColor = TikTokRose,
+                            borderColor = TikTokRose.copy(alpha = 0.50f),
+                            onClick = onSimulateLike,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("test_like_button")
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+
+            // 7) Tombol besar GO LIVE / STOP LIVE tetap menempel di bawah
+            Surface(
+                color = StudioObsidian.copy(alpha = 0.96f),
+                shadowElevation = 8.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(thickness = 1.dp, color = StudioOutline.copy(alpha = 0.6f))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Button(
+                            onClick = onToggleLive,
+                            shape = RoundedCornerShape(28.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isLive || isConnecting) StudioSurfaceElevated else TikTokRose,
+                                contentColor = Color.White
+                            ),
+                            border = if (isLive || isConnecting) BorderStroke(1.5.dp, LiveRed) else null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp)
+                                .testTag("go_live_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isLive || isConnecting) Icons.Rounded.Stop else Icons.Rounded.Videocam,
+                                contentDescription = null,
+                                tint = if (isLive || isConnecting) LiveRed else Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isLive || isConnecting) {
+                                    stringResource(R.string.btn_stop_live)
+                                } else {
+                                    stringResource(R.string.btn_go_live)
+                                },
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        FloatingHeartsOverlay(
+            likeEvents = likeEvents,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(bottom = 84.dp, end = 8.dp)
+                .width(100.dp)
+                .height(200.dp)
+        )
+    }
+}
+
+@Composable
+private fun OrientationOptionCard(
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) TikTokCyan.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.32f),
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) TikTokCyan else StudioOutline
+        ),
+        modifier = modifier.heightIn(min = 56.dp)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) TikTokCyan else TextSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (selected) TikTokCyan else TextPrimary,
+                textAlign = TextAlign.Center,
+                lineHeight = 14.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShareControlToggleButton(
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) accentColor.copy(alpha = 0.20f) else StudioSurfaceElevated.copy(alpha = 0.80f),
+        border = BorderStroke(
+            width = if (selected) 1.4.dp else 1.dp,
+            color = if (selected) accentColor else StudioOutline
+        ),
+        modifier = modifier.heightIn(min = 50.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) accentColor else TextSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                color = if (selected) accentColor else TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShareTestActionButton(
+    label: String,
+    contentColor: Color,
+    borderColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null
+) {
+    OutlinedButton(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = StudioSurfaceElevated.copy(alpha = 0.72f),
+            contentColor = contentColor
+        ),
+        border = BorderStroke(1.dp, borderColor),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+        modifier = modifier.heightIn(min = 48.dp)
+    ) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

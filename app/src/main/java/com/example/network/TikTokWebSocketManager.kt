@@ -1,5 +1,6 @@
 package com.example.network
 
+import android.util.Log
 import com.example.model.TikTokComment
 import com.example.model.TikTokFollowEvent
 import com.example.model.TikTokJoinEvent
@@ -8,7 +9,10 @@ import com.example.model.WebSocketStatus
 import com.example.stream.StreamStateBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -22,6 +26,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
@@ -34,29 +39,55 @@ class TikTokWebSocketManager {
         hasInitializedClient = true
         OkHttpClient.Builder()
             .pingInterval(20, TimeUnit.SECONDS)
-            .connectTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(true)
             .build()
     }
 
+    @Volatile
     private var webSocket: WebSocket? = null
+
+    @Volatile
+    private var isManualDisconnect = false
+
+    @Volatile
+    private var activeWsUrl: String = ""
+
+    private var reconnectJob: Job? = null
+    private var reconnectAttempt = 0
 
     private val _comments = MutableStateFlow<List<TikTokComment>>(emptyList())
     val comments: StateFlow<List<TikTokComment>> = _comments.asStateFlow()
 
-    private val _chatEvents = MutableSharedFlow<TikTokComment>(extraBufferCapacity = 32)
+    private val _chatEvents = MutableSharedFlow<TikTokComment>(
+        extraBufferCapacity = 128,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
     val chatEvents: SharedFlow<TikTokComment> = _chatEvents.asSharedFlow()
 
-    private val _giftEvents = MutableSharedFlow<TikTokComment>(extraBufferCapacity = 16)
+    private val _giftEvents = MutableSharedFlow<TikTokComment>(
+        extraBufferCapacity = 128,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
     val giftEvents: SharedFlow<TikTokComment> = _giftEvents.asSharedFlow()
 
-    private val _joinEvents = MutableSharedFlow<TikTokJoinEvent>(extraBufferCapacity = 32)
+    private val _joinEvents = MutableSharedFlow<TikTokJoinEvent>(
+        extraBufferCapacity = 128,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
     val joinEvents: SharedFlow<TikTokJoinEvent> = _joinEvents.asSharedFlow()
 
-    private val _likeEvents = MutableSharedFlow<TikTokLikeEvent>(extraBufferCapacity = 32)
+    private val _likeEvents = MutableSharedFlow<TikTokLikeEvent>(
+        extraBufferCapacity = 128,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
     val likeEvents: SharedFlow<TikTokLikeEvent> = _likeEvents.asSharedFlow()
 
-    private val _followEvents = MutableSharedFlow<TikTokFollowEvent>(extraBufferCapacity = 32)
+    private val _followEvents = MutableSharedFlow<TikTokFollowEvent>(
+        extraBufferCapacity = 128,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
     val followEvents: SharedFlow<TikTokFollowEvent> = _followEvents.asSharedFlow()
 
     private val _status = MutableStateFlow(WebSocketStatus.DISCONNECTED)
@@ -68,6 +99,15 @@ class TikTokWebSocketManager {
     private val _likeCount = MutableStateFlow(0)
     val likeCount: StateFlow<Int> = _likeCount.asStateFlow()
 
+    private val _rawMessageCount = MutableStateFlow(0)
+    val rawMessageCount: StateFlow<Int> = _rawMessageCount.asStateFlow()
+
+    private val _parsedEventCount = MutableStateFlow(0)
+    val parsedEventCount: StateFlow<Int> = _parsedEventCount.asStateFlow()
+
+    private val _lastEventLabel = MutableStateFlow("")
+    val lastEventLabel: StateFlow<String> = _lastEventLabel.asStateFlow()
+
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
@@ -76,14 +116,44 @@ class TikTokWebSocketManager {
 
     fun connect(wsUrl: String, tiktokUsername: String = "") {
         val trimmedUrl = wsUrl.trim()
+        val cleanUser = tiktokUsername.trim().removePrefix("@")
         if (trimmedUrl.isBlank() || (!trimmedUrl.startsWith("ws://") && !trimmedUrl.startsWith("wss://"))) {
             _status.value = WebSocketStatus.ERROR
             _errorMessage.value = "URL WebSocket harus diawali ws:// atau wss://"
             return
         }
 
-        disconnect()
-        pendingTikTokUsername = tiktokUsername.trim().removePrefix("@")
+        val targetChanged = trimmedUrl != activeWsUrl || cleanUser != pendingTikTokUsername
+        if (!targetChanged && webSocket != null &&
+            (_status.value == WebSocketStatus.CONNECTED || _status.value == WebSocketStatus.CONNECTING)
+        ) {
+            isManualDisconnect = false
+            return
+        }
+        if (targetChanged) {
+            _rawMessageCount.value = 0
+            _parsedEventCount.value = 0
+            _lastEventLabel.value = ""
+        }
+
+        isManualDisconnect = false
+        reconnectAttempt = 0
+        reconnectJob?.cancel()
+        reconnectJob = null
+        activeWsUrl = trimmedUrl
+        pendingTikTokUsername = cleanUser
+
+        openSocket(trimmedUrl)
+    }
+
+    private fun openSocket(trimmedUrl: String) {
+        val previous = webSocket
+        webSocket = null
+        try {
+            previous?.cancel()
+        } catch (_: Exception) {
+        }
+
         _status.value = WebSocketStatus.CONNECTING
         _errorMessage.value = null
 
@@ -91,192 +161,376 @@ class TikTokWebSocketManager {
             .url(trimmedUrl)
             .build()
 
-        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+        val socketRef = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (this@TikTokWebSocketManager.webSocket !== webSocket) return
+                reconnectAttempt = 0
                 _status.value = WebSocketStatus.CONNECTED
                 _errorMessage.value = null
+                Log.i(TAG, "WS connected to $trimmedUrl (user=$pendingTikTokUsername)")
                 if (pendingTikTokUsername.isNotBlank()) {
                     val connectPayload = JSONObject().apply {
                         put("action", "connect")
                         put("event", "connect")
+                        put("type", "connect")
                         put("username", pendingTikTokUsername)
+                        put("uniqueId", pendingTikTokUsername)
                     }.toString()
                     webSocket.send(connectPayload)
+                    Log.i(TAG, "Sent connect payload: $connectPayload")
                 }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (this@TikTokWebSocketManager.webSocket !== webSocket) return
                 handleIncomingJson(text)
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                if (this@TikTokWebSocketManager.webSocket !== webSocket) return
                 webSocket.close(1000, null)
-                _status.value = WebSocketStatus.DISCONNECTED
+                if (isManualDisconnect) {
+                    _status.value = WebSocketStatus.DISCONNECTED
+                } else {
+                    Log.w(TAG, "WS closing (code=$code, reason=$reason), scheduling reconnect")
+                    scheduleReconnect()
+                }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                _status.value = WebSocketStatus.DISCONNECTED
+                if (this@TikTokWebSocketManager.webSocket !== webSocket) return
+                if (isManualDisconnect) {
+                    _status.value = WebSocketStatus.DISCONNECTED
+                } else {
+                    Log.w(TAG, "WS closed unexpectedly (code=$code, reason=$reason)")
+                    scheduleReconnect()
+                }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (this@TikTokWebSocketManager.webSocket !== webSocket) return
+                if (isManualDisconnect) {
+                    _status.value = WebSocketStatus.DISCONNECTED
+                    return
+                }
                 _status.value = WebSocketStatus.ERROR
                 _errorMessage.value = t.localizedMessage ?: "Koneksi WebSocket terputus"
+                Log.w(TAG, "WS failure: ${t.localizedMessage}", t)
+                scheduleReconnect()
             }
         })
+        webSocket = socketRef
+    }
+
+    private fun scheduleReconnect() {
+        if (isManualDisconnect || activeWsUrl.isBlank()) return
+        if (reconnectJob?.isActive == true) return
+        val delayMs = when (reconnectAttempt) {
+            0 -> 2000L
+            1 -> 4000L
+            2 -> 8000L
+            else -> 15000L
+        }
+        reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(10)
+        reconnectJob = scope.launch {
+            _status.value = WebSocketStatus.CONNECTING
+            delay(delayMs)
+            if (!isManualDisconnect && activeWsUrl.isNotBlank()) {
+                Log.i(TAG, "Reconnecting WS attempt #$reconnectAttempt -> $activeWsUrl")
+                openSocket(activeWsUrl)
+            }
+        }
     }
 
     fun disconnect() {
-        webSocket?.close(1000, "Client disconnected")
+        isManualDisconnect = true
+        reconnectJob?.cancel()
+        reconnectJob = null
+        reconnectAttempt = 0
+        val existing = webSocket
         webSocket = null
+        try {
+            existing?.close(1000, "Client disconnected")
+        } catch (_: Exception) {
+        }
         _status.value = WebSocketStatus.DISCONNECTED
     }
 
     internal fun handleIncomingJson(rawJson: String) {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) return
+        _rawMessageCount.update { it + 1 }
         try {
-            val root = JSONObject(rawJson)
-            val event = root.optString("event", "")
-                .ifBlank { root.optString("type", "") }
-                .lowercase()
-            val payload = root.optJSONObject("data") ?: root
-            val userObj = payload.optJSONObject("user")
-                ?: payload.optJSONObject("author")
-                ?: payload.optJSONObject("sender")
-                ?: root.optJSONObject("user")
-
-            fun optNonObjectString(obj: JSONObject?, key: String): String {
-                if (obj == null || !obj.has(key) || obj.isNull(key)) return ""
-                val raw = obj.opt(key) ?: return ""
-                return if (raw is JSONObject) "" else raw.toString().trim()
-            }
-
-            val rawUniqueId = optNonObjectString(userObj, "uniqueId")
-                .ifBlank { optNonObjectString(payload, "uniqueId") }
-                .ifBlank { optNonObjectString(root, "uniqueId") }
-            val rawUser = optNonObjectString(userObj, "nickname")
-                .ifBlank { optNonObjectString(userObj, "username") }
-                .ifBlank { optNonObjectString(payload, "user") }
-                .ifBlank { optNonObjectString(payload, "username") }
-                .ifBlank { optNonObjectString(payload, "nickname") }
-                .ifBlank { optNonObjectString(root, "user") }
-                .ifBlank { optNonObjectString(root, "username") }
-                .ifBlank { optNonObjectString(root, "nickname") }
-                .ifBlank { rawUniqueId }
-                .ifBlank { "Penonton" }
-            val user = rawUser
-            val uniqueId = rawUniqueId.ifBlank { user }
-            val avatar = optNonObjectString(userObj, "avatar")
-                .ifBlank { optNonObjectString(userObj, "profilePictureUrl") }
-                .ifBlank { optNonObjectString(payload, "avatar") }
-                .ifBlank { optNonObjectString(payload, "profilePictureUrl") }
-                .ifBlank { buildAvatarUrl(uniqueId) }
-
-            when (event) {
-                "chat", "comment" -> {
-                    val commentText = optNonObjectString(payload, "comment").ifBlank {
-                        optNonObjectString(payload, "message")
-                    }
-                    if (commentText.isNotBlank()) {
-                        val chatComment = TikTokComment(
-                            username = user,
-                            avatarUrl = avatar,
-                            comment = commentText,
-                            isGift = false,
-                            uniqueId = uniqueId
-                        )
-                        appendComment(chatComment)
-                        _chatEvents.tryEmit(chatComment)
+            if (trimmed.startsWith("[")) {
+                val arr = JSONArray(trimmed)
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i)
+                    if (item != null) {
+                        handleEventObject(item)
                     }
                 }
-
-                "gift" -> {
-                    val giftName = optNonObjectString(payload, "giftName").ifBlank {
-                        optNonObjectString(payload, "name")
-                    }.ifBlank { "Rose" }
-                    val coinValue = when {
-                        payload.has("diamondCount") -> payload.optInt("diamondCount", 0)
-                        payload.has("diamond_count") -> payload.optInt("diamond_count", 0)
-                        payload.has("coinCount") -> payload.optInt("coinCount", 0)
-                        payload.has("coins") -> payload.optInt("coins", 0)
-                        payload.has("coin") -> payload.optInt("coin", 0)
-                        payload.has("diamonds") -> payload.optInt("diamonds", 0)
-                        payload.has("price") -> payload.optInt("price", 0)
-                        else -> 0
-                    }.coerceAtLeast(0)
-                    val giftComment = TikTokComment(
-                        username = user,
-                        avatarUrl = avatar,
-                        comment = "mengirim $giftName!",
-                        isGift = true,
-                        giftName = giftName,
-                        coinValue = coinValue,
-                        uniqueId = uniqueId
-                    )
-                    appendComment(giftComment)
-                    StreamStateBridge.emitGift(giftComment)
-                    _giftEvents.tryEmit(giftComment)
-                }
-
-                "join", "member" -> {
-                    val joinEvent = TikTokJoinEvent(
-                        username = user,
-                        uniqueId = uniqueId,
-                        avatarUrl = avatar
-                    )
-                    StreamStateBridge.emitJoin(joinEvent)
-                    _joinEvents.tryEmit(joinEvent)
-                    if (_viewerCount.value == 0) {
-                        _viewerCount.value = 1
-                    } else {
-                        _viewerCount.update { it + 1 }
-                    }
-                }
-
-                "like" -> {
-                    val count = when {
-                        payload.has("count") -> payload.optInt("count", 1)
-                        payload.has("likeCount") -> payload.optInt("likeCount", 1)
-                        payload.has("likes") -> payload.optInt("likes", 1)
-                        else -> 1
-                    }.coerceAtLeast(1)
-                    val total = payload.optInt("totalLikeCount", -1)
-                    if (total >= 0) {
-                        _likeCount.value = total
-                    } else {
-                        _likeCount.update { it + count }
-                    }
-                    val likeEvent = TikTokLikeEvent(
-                        username = user,
-                        count = count,
-                        avatarUrl = avatar,
-                        uniqueId = uniqueId
-                    )
-                    StreamStateBridge.emitLike(likeEvent)
-                    _likeEvents.tryEmit(likeEvent)
-                }
-
-                "follow" -> {
-                    val followEvent = TikTokFollowEvent(
-                        username = user,
-                        avatarUrl = avatar,
-                        uniqueId = uniqueId
-                    )
-                    _followEvents.tryEmit(followEvent)
-                }
-
-                "roomuser", "room_user", "viewer", "viewers", "room" -> {
-                    val count = when {
-                        payload.has("viewerCount") -> payload.optInt("viewerCount", -1)
-                        payload.has("count") -> payload.optInt("count", -1)
-                        payload.has("viewers") -> payload.optInt("viewers", -1)
-                        else -> -1
-                    }
-                    if (count >= 0) {
-                        _viewerCount.value = count
-                    }
-                }
+            } else {
+                handleEventObject(JSONObject(trimmed))
             }
         } catch (_: Exception) {
             // Abaikan payload non-JSON (misal heartbeat/echo plain text)
+            _lastEventLabel.value = "raw"
+            Log.d(TAG, "WS non-JSON frame: ${trimmed.take(120)}")
+        }
+    }
+
+    private fun handleEventObject(root: JSONObject) {
+        fun optNonObjectString(obj: JSONObject?, key: String): String {
+            if (obj == null || !obj.has(key) || obj.isNull(key)) return ""
+            val raw = obj.opt(key) ?: return ""
+            return if (raw is JSONObject || raw is JSONArray) "" else raw.toString().trim()
+        }
+
+        fun optFirstString(objs: List<JSONObject?>, keys: List<String>): String {
+            for (obj in objs) {
+                for (k in keys) {
+                    val v = optNonObjectString(obj, k)
+                    if (v.isNotEmpty()) return v
+                }
+            }
+            return ""
+        }
+
+        fun optFirstInt(objs: List<JSONObject?>, keys: List<String>, default: Int = -1): Int {
+            for (obj in objs) {
+                if (obj == null) continue
+                for (k in keys) {
+                    if (obj.has(k) && !obj.isNull(k)) {
+                        val parsed = obj.optInt(k, Int.MIN_VALUE)
+                        if (parsed != Int.MIN_VALUE) return parsed
+                    }
+                }
+            }
+            return default
+        }
+
+        // Handle double-encoded data string if bridge sends JSON string inside "data"
+        val rawData = root.opt("data")
+        val payload: JSONObject = when (rawData) {
+            is JSONObject -> rawData
+            is String -> {
+                val s = rawData.trim()
+                if (s.startsWith("{")) {
+                    runCatching { JSONObject(s) }.getOrDefault(root)
+                } else {
+                    root
+                }
+            }
+            else -> root.optJSONObject("payload") ?: root
+        }
+
+        val rawEvent = optFirstString(
+            objs = listOf(root, payload),
+            keys = listOf("event", "type", "eventName", "action", "kind")
+        ).lowercase()
+
+        val giftDetails = payload.optJSONObject("giftDetails")
+            ?: payload.optJSONObject("extendedGiftInfo")
+            ?: payload.optJSONObject("gift")
+            ?: root.optJSONObject("giftDetails")
+            ?: root.optJSONObject("extendedGiftInfo")
+            ?: root.optJSONObject("gift")
+
+        val event = rawEvent.ifBlank {
+            when {
+                optFirstString(
+                    listOf(payload, root),
+                    listOf("comment", "text", "content", "msg")
+                ).isNotBlank() -> "chat"
+                giftDetails != null ||
+                    optFirstString(listOf(payload, root), listOf("giftName", "gift_name")).isNotBlank() ||
+                    payload.has("giftId") || root.has("giftId") -> "gift"
+                payload.has("likeCount") || payload.has("like_count") || payload.has("diggCount") -> "like"
+                else -> ""
+            }
+        }
+
+        val userObj = payload.optJSONObject("user")
+            ?: payload.optJSONObject("author")
+            ?: payload.optJSONObject("sender")
+            ?: payload.optJSONObject("member")
+            ?: root.optJSONObject("user")
+            ?: root.optJSONObject("author")
+            ?: root.optJSONObject("sender")
+
+        val rawUniqueId = optFirstString(
+            objs = listOf(userObj, payload, root),
+            keys = listOf("uniqueId", "unique_id", "username", "handle")
+        )
+        val rawUser = optFirstString(
+            objs = listOf(userObj, payload, root),
+            keys = listOf("nickname", "displayName", "username", "user", "uniqueId", "unique_id")
+        ).ifBlank { rawUniqueId }
+            .ifBlank { "Penonton" }
+
+        val user = rawUser
+        val uniqueId = rawUniqueId.ifBlank { user }
+
+        fun extractProfileUrl(obj: JSONObject?): String {
+            if (obj == null) return ""
+            val direct = optFirstString(
+                objs = listOf(obj),
+                keys = listOf("avatar", "avatarUrl", "profilePictureUrl", "profile_picture_url", "headImage")
+            )
+            if (direct.isNotBlank()) return direct
+            val picObj = obj.optJSONObject("profilePicture") ?: return ""
+            val urls = picObj.optJSONArray("urlList") ?: picObj.optJSONArray("urls") ?: return ""
+            return urls.optString(0, "").trim()
+        }
+
+        val avatar = extractProfileUrl(userObj)
+            .ifBlank { extractProfileUrl(payload) }
+            .ifBlank { extractProfileUrl(root) }
+            .ifBlank { buildAvatarUrl(uniqueId) }
+
+        val displayType = optFirstString(
+            objs = listOf(payload, root),
+            keys = listOf("displayType", "display_type")
+        ).lowercase()
+
+        Log.d(TAG, "WS event='$event' user='$user' uniqueId='$uniqueId'")
+
+        when {
+            event == "chat" || event == "comment" || event == "chatmessage" ||
+                event == "webcast_chat_message" || event == "message" -> {
+                val commentText = optFirstString(
+                    objs = listOf(payload, root),
+                    keys = listOf("comment", "text", "message", "content", "msg", "body")
+                )
+                if (commentText.isNotBlank()) {
+                    val chatComment = TikTokComment(
+                        username = user,
+                        avatarUrl = avatar,
+                        comment = commentText,
+                        isGift = false,
+                        uniqueId = uniqueId
+                    )
+                    appendComment(chatComment)
+                    _chatEvents.tryEmit(chatComment)
+                    _parsedEventCount.update { it + 1 }
+                    _lastEventLabel.value = "chat"
+                } else {
+                    _lastEventLabel.value = "chat(kosong)"
+                }
+            }
+
+            event == "gift" || event == "gift_received" || event == "webcast_gift_message" -> {
+                val giftName = optFirstString(
+                    objs = listOf(giftDetails, payload, root),
+                    keys = listOf("giftName", "gift_name", "name", "describe")
+                ).ifBlank { "Rose" }
+                val coinValue = optFirstInt(
+                    objs = listOf(payload, giftDetails, root),
+                    keys = listOf("diamondCount", "diamond_count", "coinCount", "coins", "coin", "diamonds", "price"),
+                    default = 0
+                ).coerceAtLeast(0)
+                val giftComment = TikTokComment(
+                    username = user,
+                    avatarUrl = avatar,
+                    comment = "mengirim $giftName!",
+                    isGift = true,
+                    giftName = giftName,
+                    coinValue = coinValue,
+                    uniqueId = uniqueId
+                )
+                appendComment(giftComment)
+                StreamStateBridge.emitGift(giftComment)
+                _giftEvents.tryEmit(giftComment)
+                _parsedEventCount.update { it + 1 }
+                _lastEventLabel.value = "gift"
+            }
+
+            event == "join" || event == "member" || event == "user_join" ||
+                event == "joined" || event == "viewer_join" || event == "room_enter" ||
+                event == "enter" || event == "webcast_member_message" -> {
+                val joinEvent = TikTokJoinEvent(
+                    username = user,
+                    uniqueId = uniqueId,
+                    avatarUrl = avatar
+                )
+                StreamStateBridge.emitJoin(joinEvent)
+                _joinEvents.tryEmit(joinEvent)
+                val memberCount = optFirstInt(listOf(payload, root), listOf("memberCount", "viewerCount"), -1)
+                if (memberCount >= 0) {
+                    _viewerCount.value = memberCount
+                } else if (_viewerCount.value == 0) {
+                    _viewerCount.value = 1
+                } else {
+                    _viewerCount.update { it + 1 }
+                }
+                _parsedEventCount.update { it + 1 }
+                _lastEventLabel.value = "join"
+            }
+
+            event == "like" || event == "digg" || event == "webcast_like_message" -> {
+                val count = optFirstInt(
+                    objs = listOf(payload, root),
+                    keys = listOf("likeCount", "like_count", "count", "likes", "diggCount"),
+                    default = 1
+                ).coerceAtLeast(1)
+                val total = optFirstInt(
+                    objs = listOf(payload, root),
+                    keys = listOf("totalLikeCount", "total_like_count", "total"),
+                    default = -1
+                )
+                if (total >= 0) {
+                    _likeCount.value = total
+                } else {
+                    _likeCount.update { it + count }
+                }
+                val likeEvent = TikTokLikeEvent(
+                    username = user,
+                    count = count,
+                    avatarUrl = avatar,
+                    uniqueId = uniqueId
+                )
+                StreamStateBridge.emitLike(likeEvent)
+                _likeEvents.tryEmit(likeEvent)
+                _parsedEventCount.update { it + 1 }
+                _lastEventLabel.value = "like"
+            }
+
+            event == "follow" || event == "webcast_follow_message" ||
+                ((event == "social" || event == "webcast_social_message") && displayType.contains("follow")) -> {
+                val followEvent = TikTokFollowEvent(
+                    username = user,
+                    avatarUrl = avatar,
+                    uniqueId = uniqueId
+                )
+                _followEvents.tryEmit(followEvent)
+                _parsedEventCount.update { it + 1 }
+                _lastEventLabel.value = "follow"
+            }
+
+            event == "roomuser" || event == "room_user" || event == "viewer" ||
+                event == "viewers" || event == "room" || event == "stats" || event == "room_stats" -> {
+                val count = optFirstInt(
+                    objs = listOf(payload, root),
+                    keys = listOf("viewerCount", "viewer_count", "count", "viewers"),
+                    default = -1
+                )
+                if (count >= 0) {
+                    _viewerCount.value = count
+                }
+                _lastEventLabel.value = "room"
+            }
+
+            event == "error" || event == "err" -> {
+                val msg = optFirstString(listOf(payload, root), listOf("message", "error", "msg", "reason"))
+                    .ifBlank { "Error dari server WS bridge" }
+                _errorMessage.value = msg
+                _lastEventLabel.value = "error"
+                Log.w(TAG, "WS bridge error event: $msg")
+            }
+
+            else -> {
+                _lastEventLabel.value = event.ifBlank { "unknown" }.take(12)
+            }
         }
     }
 
@@ -407,6 +661,7 @@ class TikTokWebSocketManager {
     }
 
     companion object {
+        private const val TAG = "TikTokWS"
         private const val MAX_COMMENTS = 20
     }
 }

@@ -38,6 +38,11 @@ enum class StreamMode {
     GAME_SCREEN
 }
 
+enum class ShareScreenOrientation(val resolutionLabel: String, val isLandscape: Boolean) {
+    PORTRAIT("1080x1920", false),
+    LANDSCAPE("1920x1080", true)
+}
+
 enum class StreamConnectionState {
     OFFLINE,
     CONNECTING,
@@ -114,11 +119,15 @@ data class LiveStudioUiState(
     val isGiftMappingSheetOpen: Boolean = false,
     val streamState: StreamConnectionState = StreamConnectionState.OFFLINE,
     val wsStatus: WebSocketStatus = WebSocketStatus.DISCONNECTED,
+    val wsRawMessageCount: Int = 0,
+    val wsParsedEventCount: Int = 0,
+    val wsLastEventLabel: String = "",
     val viewerCount: Int = 0,
     val likeCount: Int = 0,
     val liveElapsedSeconds: Long = 0L,
     val bitrateKbps: Int = 0,
     val resolutionLabel: String = "1080x1920",
+    val shareScreenOrientation: ShareScreenOrientation = ShareScreenOrientation.LANDSCAPE,
     val statusMessage: String? = null,
     val isSettingsSheetOpen: Boolean = false,
     val isCleanScreenMode: Boolean = false

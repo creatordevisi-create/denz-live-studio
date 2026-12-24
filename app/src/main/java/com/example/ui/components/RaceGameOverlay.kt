@@ -137,6 +137,7 @@ import com.example.game.computeCurrentLap
 import com.example.game.computeLapFraction
 import com.example.game.computeOvalTrackPoint
 import com.example.model.TikTokComment
+import com.example.model.WebSocketStatus
 import com.example.ui.theme.ConnectedGreen
 import com.example.ui.theme.ConnectingAmber
 import com.example.ui.theme.GiftGold
@@ -190,6 +191,10 @@ fun RaceGameOverlay(
     onSimulateRocket: () -> Unit = {},
     onSimulateFinish: () -> Unit = {},
     comments: List<TikTokComment> = emptyList(),
+    wsStatus: WebSocketStatus = WebSocketStatus.DISCONNECTED,
+    wsRawMessageCount: Int = 0,
+    wsParsedEventCount: Int = 0,
+    wsLastEventLabel: String = "",
     isCleanScreenMode: Boolean = false,
     onToggleCleanScreenMode: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -424,6 +429,10 @@ fun RaceGameOverlay(
                 // Kolom Kanan: Panel Khusus "KOMENTAR LIVE"
                 RaceLiveCommentsPanel(
                     comments = comments,
+                    wsStatus = wsStatus,
+                    wsRawMessageCount = wsRawMessageCount,
+                    wsParsedEventCount = wsParsedEventCount,
+                    wsLastEventLabel = wsLastEventLabel,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()

@@ -9,12 +9,17 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Color
+import android.hardware.display.DisplayManager
 import android.media.projection.MediaProjection
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.view.Display
+import android.view.Surface
+import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.IntentCompat
@@ -23,6 +28,7 @@ import com.example.R
 import com.example.model.StreamConnectionState
 import com.pedro.common.ConnectChecker
 import com.pedro.encoder.input.gl.render.filters.`object`.TextObjectFilterRender
+import com.pedro.encoder.utils.gl.AspectRatioMode
 import com.pedro.encoder.utils.gl.TranslateTo
 import com.pedro.library.rtmp.RtmpDisplay
 
@@ -30,6 +36,9 @@ class ScreenCaptureService : Service() {
 
     private var rtmpDisplay: RtmpDisplay? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var streamIsLandscape: Boolean = false
+    private var streamWidthPx: Int = 1080
+    private var streamHeightPx: Int = 1920
 
     private val connectChecker = object : ConnectChecker {
         override fun onConnectionStarted(url: String) {
@@ -115,14 +124,69 @@ class ScreenCaptureService : Service() {
             return START_NOT_STICKY
         }
 
+        val hasLandscapeHint = intent?.hasExtra(EXTRA_IS_LANDSCAPE) == true
+        val landscapeHint = if (hasLandscapeHint) {
+            intent?.getBooleanExtra(EXTRA_IS_LANDSCAPE, false) == true
+        } else {
+            detectIsLandscape()
+        }
+
         startScreenStream(
             fullRtmpUrl = rtmpUrl,
             resultCode = resultCode,
             projectionData = projectionData,
             textOverlayEnabled = textOverlayEnabled,
-            overlayText = overlayText
+            overlayText = overlayText,
+            isLandscape = landscapeHint
         )
         return START_NOT_STICKY
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val display = rtmpDisplay ?: return
+        if (!display.isStreaming) return
+        val nowLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (nowLandscape != streamIsLandscape) {
+            runCatching { applyAspectRatioPreserve(display) }
+            val orientLabel = if (nowLandscape) "Landscape" else "Portrait"
+            val targetRes = if (nowLandscape) "1920x1080" else "1080x1920"
+            StreamStateBridge.emitScreenStatus(
+                "Orientasi berubah ke $orientLabel • restart Share Screen untuk resolusi $targetRes penuh (anti-gepeng aktif)"
+            )
+        }
+    }
+
+    private fun detectIsLandscape(): Boolean {
+        val dmRotation = getSystemService(DisplayManager::class.java)
+            ?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+        if (dmRotation == Surface.ROTATION_90 || dmRotation == Surface.ROTATION_270) {
+            return true
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds
+            if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
+                return bounds.width() > bounds.height()
+            }
+        }
+        val metrics = resources.displayMetrics
+        if (metrics.widthPixels > 0 && metrics.heightPixels > 0) {
+            return metrics.widthPixels > metrics.heightPixels
+        }
+        return resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    }
+
+    private fun applyAspectRatioPreserve(display: RtmpDisplay) {
+        // Cegah gambar gepeng/stretch saat rasio layar HP (mis. 20:9) berbeda dari 16:9 / 9:16
+        runCatching {
+            val gl = display.glInterface
+            val method = gl.javaClass.methods.firstOrNull { m ->
+                m.name == "setAspectRatioMode" && m.parameterCount == 1
+            }
+            if (method != null) {
+                method.invoke(gl, AspectRatioMode.Adjust)
+            }
+        }
     }
 
     private fun startScreenStream(
@@ -130,7 +194,8 @@ class ScreenCaptureService : Service() {
         resultCode: Int,
         projectionData: Intent,
         textOverlayEnabled: Boolean,
-        overlayText: String
+        overlayText: String,
+        isLandscape: Boolean
     ) {
         try {
             rtmpDisplay?.let { existing ->
@@ -157,13 +222,27 @@ class ScreenCaptureService : Service() {
             }
 
             val dpi = resources.displayMetrics.densityDpi.coerceAtLeast(160)
-            var videoOk = display.prepareVideo(1080, 1920, 30, 3000 * 1024, 0, dpi)
-            if (videoOk) {
-                StreamStateBridge.updateScreenResolution("1080x1920")
+            val candidates = if (isLandscape) {
+                listOf(
+                    Triple(1920, 1080, 3500 * 1024),
+                    Triple(1280, 720, 2500 * 1024)
+                )
             } else {
-                videoOk = display.prepareVideo(720, 1280, 30, 2500 * 1024, 0, dpi)
-                if (videoOk) {
-                    StreamStateBridge.updateScreenResolution("720x1280")
+                listOf(
+                    Triple(1080, 1920, 3000 * 1024),
+                    Triple(720, 1280, 2500 * 1024)
+                )
+            }
+
+            var videoOk = false
+            var chosenW = candidates.first().first
+            var chosenH = candidates.first().second
+            for ((w, h, bitrate) in candidates) {
+                if (display.prepareVideo(w, h, 30, bitrate, 0, dpi)) {
+                    videoOk = true
+                    chosenW = w
+                    chosenH = h
+                    break
                 }
             }
 
@@ -174,21 +253,30 @@ class ScreenCaptureService : Service() {
                 return
             }
 
+            streamIsLandscape = isLandscape
+            streamWidthPx = chosenW
+            streamHeightPx = chosenH
+            val resLabel = "${chosenW}x${chosenH}"
+            StreamStateBridge.updateScreenResolution(resLabel)
+            applyAspectRatioPreserve(display)
+
             if (textOverlayEnabled && overlayText.isNotBlank()) {
                 try {
                     val textFilter = TextObjectFilterRender()
                     display.glInterface.addFilter(textFilter)
                     textFilter.setText(overlayText, 28f, Color.WHITE)
                     textFilter.setDefaultScale(
-                        display.streamWidth.coerceAtLeast(720),
-                        display.streamHeight.coerceAtLeast(1280)
+                        display.streamWidth.coerceAtLeast(streamWidthPx),
+                        display.streamHeight.coerceAtLeast(streamHeightPx)
                     )
                     textFilter.setPosition(TranslateTo.TOP_LEFT)
                 } catch (_: Exception) {
                 }
             }
 
+            val orientText = if (isLandscape) "Landscape" else "Portrait"
             StreamStateBridge.updateScreenStreamState(StreamConnectionState.CONNECTING)
+            StreamStateBridge.emitScreenStatus("Menghubungkan Share Screen ($orientText $resLabel)…")
             display.startStream(fullRtmpUrl)
             rtmpDisplay = display
         } catch (e: Exception) {
@@ -265,6 +353,7 @@ class ScreenCaptureService : Service() {
         private const val EXTRA_PROJECTION_DATA = "extra_projection_data"
         private const val EXTRA_OVERLAY_TEXT = "extra_overlay_text"
         private const val EXTRA_TEXT_OVERLAY_ENABLED = "extra_text_overlay_enabled"
+        private const val EXTRA_IS_LANDSCAPE = "extra_is_landscape"
 
         fun start(
             context: Context,
@@ -272,7 +361,8 @@ class ScreenCaptureService : Service() {
             resultCode: Int,
             projectionData: Intent,
             textOverlayEnabled: Boolean,
-            overlayText: String
+            overlayText: String,
+            isLandscape: Boolean? = null
         ) {
             val intent = Intent(context, ScreenCaptureService::class.java).apply {
                 action = ACTION_START
@@ -281,6 +371,9 @@ class ScreenCaptureService : Service() {
                 putExtra(EXTRA_PROJECTION_DATA, projectionData)
                 putExtra(EXTRA_TEXT_OVERLAY_ENABLED, textOverlayEnabled)
                 putExtra(EXTRA_OVERLAY_TEXT, overlayText)
+                if (isLandscape != null) {
+                    putExtra(EXTRA_IS_LANDSCAPE, isLandscape)
+                }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)

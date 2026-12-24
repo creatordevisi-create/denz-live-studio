@@ -19,6 +19,7 @@ import com.example.model.CameraEffect
 import com.example.model.GiftVideoMapping
 import com.example.model.LiveStudioUiState
 import com.example.model.QueuedGiftVideo
+import com.example.model.ShareScreenOrientation
 import com.example.model.StreamConnectionState
 import com.example.model.StreamMode
 import com.example.model.TikTokLikeEvent
@@ -106,7 +107,30 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         Context.MODE_PRIVATE
     )
 
+    private val studioPrefs = application.applicationContext.getSharedPreferences(
+        STUDIO_PREFS_NAME,
+        Context.MODE_PRIVATE
+    )
+
     init {
+        val savedOrientationName = studioPrefs.getString(
+            KEY_SHARE_SCREEN_ORIENTATION,
+            ShareScreenOrientation.LANDSCAPE.name
+        )
+        val savedOrientation = runCatching {
+            ShareScreenOrientation.valueOf(savedOrientationName ?: ShareScreenOrientation.LANDSCAPE.name)
+        }.getOrDefault(ShareScreenOrientation.LANDSCAPE)
+        _uiState.update { state ->
+            state.copy(
+                shareScreenOrientation = savedOrientation,
+                resolutionLabel = if (state.streamMode == StreamMode.GAME_SCREEN) {
+                    savedOrientation.resolutionLabel
+                } else {
+                    state.resolutionLabel
+                }
+            )
+        }
+
         val savedBgm = audioPrefs.getFloat(KEY_BGM_VOLUME, 0.35f).coerceIn(0f, 1f)
         val savedSfx = audioPrefs.getFloat(KEY_SFX_VOLUME, 0.65f).coerceIn(0f, 1f)
         val savedTts = audioPrefs.getFloat(KEY_TTS_VOLUME, 0.80f).coerceIn(0f, 1f)
@@ -122,7 +146,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         indonesianTtsManager.setCommentaryMuted(savedMuted)
 
         viewModelScope.launch {
-            combine(
+            val baseWsFlow = combine(
                 webSocketManager.comments,
                 webSocketManager.status,
                 webSocketManager.viewerCount,
@@ -130,11 +154,26 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 webSocketManager.errorMessage
             ) { comments, wsStatus, viewers, likes, wsError ->
                 WsSnapshot(comments, wsStatus, viewers, likes, wsError)
-            }.collect { (comments, wsStatus, viewers, likes, wsError) ->
+            }
+            val wsStatsFlow = combine(
+                webSocketManager.rawMessageCount,
+                webSocketManager.parsedEventCount,
+                webSocketManager.lastEventLabel
+            ) { rawCount, parsedCount, lastLabel ->
+                Triple(rawCount, parsedCount, lastLabel)
+            }
+            combine(baseWsFlow, wsStatsFlow) { snapshot, stats ->
+                snapshot to stats
+            }.collect { (snapshot, stats) ->
+                val (comments, wsStatus, viewers, likes, wsError) = snapshot
+                val (rawCount, parsedCount, lastLabel) = stats
                 _uiState.update { state ->
                     state.copy(
                         comments = comments,
                         wsStatus = wsStatus,
+                        wsRawMessageCount = rawCount,
+                        wsParsedEventCount = parsedCount,
+                        wsLastEventLabel = lastLabel,
                         viewerCount = viewers,
                         likeCount = likes,
                         statusMessage = wsError ?: state.statusMessage
@@ -261,8 +300,9 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                     StreamConnectionState.OFFLINE, StreamConnectionState.ERROR -> {
                         stopLiveTimer()
                         FloatingOverlayService.stop(getApplication())
-                        if (wasActive) {
-                            webSocketManager.disconnect()
+                        // Jaga koneksi WebSocket TikTok tetap hidup agar komentar/member/gift tetap masuk ke game
+                        if (wasActive && screenState == StreamConnectionState.OFFLINE) {
+                            // Hanya tampilkan status bila layanan berhenti; WS diputus eksplisit oleh tombol STOP
                         }
                     }
                     StreamConnectionState.CONNECTING -> Unit
@@ -407,13 +447,40 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         )
     }
 
+    fun setShareScreenOrientation(orientation: ShareScreenOrientation) {
+        studioPrefs.edit().putString(KEY_SHARE_SCREEN_ORIENTATION, orientation.name).apply()
+        val isBroadcastActive = _uiState.value.streamState == StreamConnectionState.LIVE ||
+            _uiState.value.streamState == StreamConnectionState.CONNECTING
+        val orientLabel = if (orientation.isLandscape) "Landscape 16:9" else "Portrait 9:16"
+        if (!isBroadcastActive) {
+            StreamStateBridge.updateScreenResolution(orientation.resolutionLabel)
+        }
+        _uiState.update { state ->
+            state.copy(
+                shareScreenOrientation = orientation,
+                resolutionLabel = if (!isBroadcastActive && state.streamMode == StreamMode.GAME_SCREEN) {
+                    orientation.resolutionLabel
+                } else {
+                    state.resolutionLabel
+                },
+                statusMessage = if (isBroadcastActive) {
+                    "Orientasi $orientLabel disimpan — mulai ulang Share Screen agar resolusi ${orientation.resolutionLabel} aktif"
+                } else {
+                    "Orientasi Share Screen: $orientLabel (${orientation.resolutionLabel})"
+                }
+            )
+        }
+    }
+
     private fun applyStreamMode(nextMode: StreamMode, customStatus: String? = null) {
         if (nextMode == StreamMode.GAME_SCREEN) {
             liveStreamManager.onHostPause()
+            val selectedOrientation = _uiState.value.shareScreenOrientation
+            StreamStateBridge.updateScreenResolution(selectedOrientation.resolutionLabel)
             _uiState.update {
                 it.copy(
                     streamMode = StreamMode.GAME_SCREEN,
-                    resolutionLabel = "1080x1920",
+                    resolutionLabel = selectedOrientation.resolutionLabel,
                     statusMessage = customStatus ?: it.statusMessage
                 )
             }
@@ -421,6 +488,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             _uiState.update {
                 it.copy(
                     streamMode = StreamMode.CAMERA,
+                    resolutionLabel = "1080x1920",
                     statusMessage = customStatus ?: it.statusMessage
                 )
             }
@@ -447,9 +515,14 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         val fullUrl = cfg.buildFullRtmpUrl()
         val app = getApplication<Application>()
         StreamStateBridge.updateFloatingInteractionEnabled(cfg.isFloatingInteractionEnabled)
+        val selectedOrientation = _uiState.value.shareScreenOrientation
+        val isLandscapeCapture = selectedOrientation.isLandscape
+        val targetRes = selectedOrientation.resolutionLabel
+        StreamStateBridge.updateScreenResolution(targetRes)
         _uiState.update {
             it.copy(
                 streamState = StreamConnectionState.CONNECTING,
+                resolutionLabel = targetRes,
                 statusMessage = app.getString(R.string.msg_game_mode_active)
             )
         }
@@ -459,7 +532,8 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             resultCode = resultCode,
             projectionData = projectionData,
             textOverlayEnabled = cfg.isTextOverlayEnabled,
-            overlayText = cfg.overlayText
+            overlayText = cfg.overlayText,
+            isLandscape = isLandscapeCapture
         )
         FloatingOverlayService.start(app)
         autoConnectTikTokWebSocket()
@@ -817,7 +891,17 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         val willBeVisible = !raceGameController.state.value.isGameModeVisible
         raceGameController.toggleGameVisibility()
         _uiState.update { state ->
-            state.copy(isCleanScreenMode = willBeVisible)
+            val updatedRes = if (state.streamMode == StreamMode.GAME_SCREEN &&
+                state.streamState == StreamConnectionState.OFFLINE
+            ) {
+                state.shareScreenOrientation.resolutionLabel
+            } else {
+                state.resolutionLabel
+            }
+            state.copy(
+                isCleanScreenMode = willBeVisible,
+                resolutionLabel = updatedRes
+            )
         }
     }
 
@@ -930,6 +1014,8 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         private const val GIFT_DURATION_MS = 4000L
         private const val JOIN_BANNER_DURATION_MS = 3000L
         private const val RACE_AUDIO_PREFS_NAME = "denz_race_audio_prefs"
+        private const val STUDIO_PREFS_NAME = "denz_studio_prefs"
+        private const val KEY_SHARE_SCREEN_ORIENTATION = "share_screen_orientation"
         private const val KEY_BGM_VOLUME = "bgm_volume"
         private const val KEY_SFX_VOLUME = "sfx_volume"
         private const val KEY_TTS_VOLUME = "tts_volume"
