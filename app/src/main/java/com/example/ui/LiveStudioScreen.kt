@@ -18,6 +18,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -100,6 +101,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -773,47 +775,59 @@ private fun LandscapeStudioStatusHeader(
                 }
             }
 
-            Surface(
-                color = Color.Black.copy(alpha = 0.58f),
-                shape = RoundedCornerShape(50),
-                border = BorderStroke(
-                    1.dp,
-                    when (uiState.wsStatus) {
-                        WebSocketStatus.CONNECTED -> ConnectedGreen.copy(alpha = 0.65f)
-                        WebSocketStatus.CONNECTING -> ConnectingAmber.copy(alpha = 0.65f)
-                        WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed.copy(alpha = 0.55f)
-                    }
-                )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when (uiState.wsStatus) {
-                                    WebSocketStatus.CONNECTED -> ConnectedGreen
-                                    WebSocketStatus.CONNECTING -> ConnectingAmber
-                                    WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed
-                                }
-                            )
-                    )
-                    Text(
-                        text = when (uiState.wsStatus) {
-                            WebSocketStatus.CONNECTED -> stringResource(R.string.tiktok_ws_connected)
-                            WebSocketStatus.CONNECTING -> stringResource(R.string.tiktok_ws_connecting)
-                            WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> stringResource(R.string.tiktok_ws_disconnected)
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = when (uiState.wsStatus) {
-                            WebSocketStatus.CONNECTED -> ConnectedGreen
-                            WebSocketStatus.CONNECTING -> ConnectingAmber
-                            WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> TextPrimary
+                Surface(
+                    color = Color.Black.copy(alpha = 0.58f),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(
+                        1.dp,
+                        when (uiState.wsStatus) {
+                            WebSocketStatus.CONNECTED -> ConnectedGreen.copy(alpha = 0.65f)
+                            WebSocketStatus.CONNECTING -> ConnectingAmber.copy(alpha = 0.65f)
+                            WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed.copy(alpha = 0.55f)
                         }
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when (uiState.wsStatus) {
+                                        WebSocketStatus.CONNECTED -> ConnectedGreen
+                                        WebSocketStatus.CONNECTING -> ConnectingAmber
+                                        WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed
+                                    }
+                                )
+                        )
+                        Text(
+                            text = when (uiState.wsStatus) {
+                                WebSocketStatus.CONNECTED -> stringResource(R.string.tiktok_ws_connected)
+                                WebSocketStatus.CONNECTING -> stringResource(R.string.tiktok_ws_connecting)
+                                WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> stringResource(R.string.tiktok_ws_disconnected)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when (uiState.wsStatus) {
+                                WebSocketStatus.CONNECTED -> ConnectedGreen
+                                WebSocketStatus.CONNECTING -> ConnectingAmber
+                                WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> TextPrimary
+                            }
+                        )
+                    }
+                }
+
+                if (isLive) {
+                    SmallLiveWsSettingsButton(
+                        onClick = onOpenSettings,
+                        testTag = "live_ws_settings_button_landscape"
                     )
                 }
             }
@@ -914,6 +928,39 @@ private fun LandscapeStudioStatusHeader(
 }
 
 @Composable
+private fun SmallLiveWsSettingsButton(
+    onClick: () -> Unit,
+    testTag: String = "live_ws_settings_button",
+    modifier: Modifier = Modifier
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.62f),
+            border = BorderStroke(1.dp, TikTokCyan.copy(alpha = 0.55f)),
+            modifier = Modifier.size(26.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = stringResource(R.string.cd_open_settings),
+                    tint = Color.White,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 internal fun TopBroadcastBar(
     uiState: LiveStudioUiState,
     onSwitchCamera: () -> Unit,
@@ -940,10 +987,16 @@ internal fun TopBroadcastBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
             ) {
                 // Pill Status LIVE / OFFLINE
                 Surface(
@@ -991,49 +1044,61 @@ internal fun TopBroadcastBar(
                     }
                 }
 
-                // Pill Indikator Status Koneksi TikTok
-                Surface(
-                    color = Color.Black.copy(alpha = 0.58f),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(
-                        1.dp,
-                        when (uiState.wsStatus) {
-                            WebSocketStatus.CONNECTED -> ConnectedGreen.copy(alpha = 0.65f)
-                            WebSocketStatus.CONNECTING -> ConnectingAmber.copy(alpha = 0.65f)
-                            WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed.copy(alpha = 0.55f)
-                        }
-                    ),
-                    modifier = Modifier.testTag("tiktok_connection_status_pill")
+                // Pill Indikator Status Koneksi TikTok + tombol gir kecil saat LIVE
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when (uiState.wsStatus) {
-                                        WebSocketStatus.CONNECTED -> ConnectedGreen
-                                        WebSocketStatus.CONNECTING -> ConnectingAmber
-                                        WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed
-                                    }
-                                )
-                        )
-                        Text(
-                            text = when (uiState.wsStatus) {
-                                WebSocketStatus.CONNECTED -> stringResource(R.string.tiktok_ws_connected)
-                                WebSocketStatus.CONNECTING -> stringResource(R.string.tiktok_ws_connecting)
-                                WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> stringResource(R.string.tiktok_ws_disconnected)
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = when (uiState.wsStatus) {
-                                WebSocketStatus.CONNECTED -> ConnectedGreen
-                                WebSocketStatus.CONNECTING -> ConnectingAmber
-                                WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> TextPrimary
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.58f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(
+                            1.dp,
+                            when (uiState.wsStatus) {
+                                WebSocketStatus.CONNECTED -> ConnectedGreen.copy(alpha = 0.65f)
+                                WebSocketStatus.CONNECTING -> ConnectingAmber.copy(alpha = 0.65f)
+                                WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed.copy(alpha = 0.55f)
                             }
+                        ),
+                        modifier = Modifier.testTag("tiktok_connection_status_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when (uiState.wsStatus) {
+                                            WebSocketStatus.CONNECTED -> ConnectedGreen
+                                            WebSocketStatus.CONNECTING -> ConnectingAmber
+                                            WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed
+                                        }
+                                    )
+                            )
+                            Text(
+                                text = when (uiState.wsStatus) {
+                                    WebSocketStatus.CONNECTED -> stringResource(R.string.tiktok_ws_connected)
+                                    WebSocketStatus.CONNECTING -> stringResource(R.string.tiktok_ws_connecting)
+                                    WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> stringResource(R.string.tiktok_ws_disconnected)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = when (uiState.wsStatus) {
+                                    WebSocketStatus.CONNECTED -> ConnectedGreen
+                                    WebSocketStatus.CONNECTING -> ConnectingAmber
+                                    WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> TextPrimary
+                                }
+                            )
+                        }
+                    }
+
+                    if (isLive) {
+                        SmallLiveWsSettingsButton(
+                            onClick = onOpenSettings,
+                            testTag = "live_ws_settings_button"
                         )
                     }
                 }
