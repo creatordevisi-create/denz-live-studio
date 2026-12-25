@@ -35,6 +35,8 @@ import com.example.stream.LiveStreamManager
 import com.example.stream.ScreenCaptureService
 import com.example.stream.StreamForegroundService
 import com.example.stream.StreamStateBridge
+import com.example.voice.VoiceRoomManager
+import com.example.voice.VoiceRoomUiState
 import com.pedro.library.view.OpenGlView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -56,12 +58,14 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     private val raceGameController = RaceGameController(viewModelScope)
     private val tugOfWarController = TugOfWarController(viewModelScope)
     private val raceSoundManager = RaceSoundManager(application.applicationContext)
+    private val voiceRoomManager = VoiceRoomManager(application.applicationContext)
 
     private val _uiState = MutableStateFlow(LiveStudioUiState())
     val uiState: StateFlow<LiveStudioUiState> = _uiState.asStateFlow()
     val raceGameState: StateFlow<RaceGameUiState> = raceGameController.state
     val tugOfWarState: StateFlow<TugOfWarUiState> = tugOfWarController.state
     val neuralTtsStatus: StateFlow<NeuralTtsStatus> = neuralTtsEngine.status
+    val voiceRoomState: StateFlow<VoiceRoomUiState> = voiceRoomManager.state
     val likeEvents: SharedFlow<TikTokLikeEvent> = webSocketManager.likeEvents
 
     private var giftBannerJob: Job? = null
@@ -169,6 +173,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 }
             )
         }
+        voiceRoomManager.updateBaseWsUrl(savedWsUrl)
 
         val savedBgm = audioPrefs.getFloat(KEY_BGM_VOLUME, 0.35f).coerceIn(0f, 1f)
         val savedSfx = audioPrefs.getFloat(KEY_SFX_VOLUME, 0.65f).coerceIn(0f, 1f)
@@ -1073,6 +1078,20 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         if (connectWsNow && cleanWsUrl.isNotBlank()) {
             webSocketManager.connect(cleanWsUrl, cleanUsername)
         }
+        voiceRoomManager.updateBaseWsUrl(cleanWsUrl)
+    }
+
+    fun toggleVoiceRoomOpen(open: Boolean) {
+        val baseWsUrl = _uiState.value.config.wsUrl
+        voiceRoomManager.setRoomOpen(open, baseWsUrl)
+    }
+
+    fun toggleMuteVoiceSpeaker(peerId: String) {
+        voiceRoomManager.toggleMuteSpeaker(peerId)
+    }
+
+    fun kickVoiceSpeaker(peerId: String) {
+        voiceRoomManager.kickSpeaker(peerId)
     }
 
     fun connectWebSocket(wsUrl: String, tiktokUsername: String = _uiState.value.config.tiktokUsername) {
@@ -1091,6 +1110,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             )
         }
         webSocketManager.connect(cleanWsUrl, cleanUsername)
+        voiceRoomManager.updateBaseWsUrl(cleanWsUrl)
     }
 
     fun disconnectWebSocket() {
@@ -1335,6 +1355,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         raceSoundManager.release()
         indonesianTtsManager.shutdown()
         liveStreamManager.release()
+        voiceRoomManager.release()
         webSocketManager.release()
         StreamForegroundService.stop(getApplication())
     }

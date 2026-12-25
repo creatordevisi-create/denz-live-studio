@@ -993,6 +993,13 @@
               cleanupAll({ keepStatus: true });
               break;
 
+            case 'room-closed':
+              specialDisconnectStatus = 'closed';
+              setStatus('Ruang Ditutup', 'status-idle');
+              showMessage(msg.message || 'Ruang Suara sedang ditutup oleh Host.', true);
+              cleanupAll({ keepStatus: true });
+              break;
+
             case 'host-status':
               hostOnline = Boolean(msg.online);
               hostStatusLabel.textContent = hostOnline ? 'Host: Online ●' : 'Host: Menunggu';

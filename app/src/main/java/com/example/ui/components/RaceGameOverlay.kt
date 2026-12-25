@@ -151,6 +151,7 @@ import com.example.game.computeLapFraction
 import com.example.game.computeOvalTrackPoint
 import com.example.model.TikTokComment
 import com.example.model.WebSocketStatus
+import com.example.voice.VoiceRoomUiState
 import com.example.ui.theme.ConnectedGreen
 import com.example.ui.theme.ConnectingAmber
 import com.example.ui.theme.GiftGold
@@ -222,8 +223,13 @@ fun RaceGameOverlay(
     onToggleCleanScreenMode: () -> Unit = {},
     isTtsGreetingEnabled: Boolean = true,
     onToggleTtsGreeting: (Boolean) -> Unit = {},
+    voiceRoomState: VoiceRoomUiState = VoiceRoomUiState(),
+    onToggleVoiceRoomOpen: (Boolean) -> Unit = {},
+    onToggleMuteVoiceSpeaker: (String) -> Unit = {},
+    onKickVoiceSpeaker: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var showVoiceRoomPopup by remember { mutableStateOf(false) }
     val isRunning = state.status == RaceStatus.RUNNING
     val isCountdown = state.status == RaceStatus.COUNTDOWN
     val isFinished = state.status == RaceStatus.FINISHED
@@ -356,6 +362,8 @@ fun RaceGameOverlay(
             isCommentsPanelVisible = state.settings.showCommentsPanel,
             isSoundMuted = state.settings.isSoundMuted,
             isTtsGreetingEnabled = isTtsGreetingEnabled,
+            voiceRoomState = voiceRoomState,
+            onOpenVoiceRoom = { showVoiceRoomPopup = true },
             onStartRace = onStartRace,
             onStartNewRound = onStartNewRound,
             onResetRace = onResetRace,
@@ -580,6 +588,23 @@ fun RaceGameOverlay(
             }
         }
 
+        // 5c. Indikator mini pojok arena saat penonton berbicara di Ruang Suara
+        if (!showWinnerPodium && !isRoundResultPhase) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(bottom = 34.dp)
+            ) {
+                val leftPanelW = (maxWidth * 0.21f).coerceIn(146.dp, 206.dp)
+                val pillStartPad = if (showSideTicker) leftPanelW + 14.dp else 10.dp
+                VoiceSpeakingIndicatorPill(
+                    activeSpeakerName = voiceRoomState.activeSpeakerName,
+                    modifier = Modifier.padding(start = pillStartPad)
+                )
+            }
+        }
+
         // 6. Countdown besar 3 - 2 - 1 - MULAI! di tengah arena
         if (isCountdown && !state.countdownLabel.isNullOrBlank()) {
             RaceCountdownBanner(
@@ -672,6 +697,17 @@ fun RaceGameOverlay(
                 modifier = Modifier.fillMaxSize()
             )
         }
+
+        // 11. Popup mini kontrol Host Ruang Suara Penonton (Mute / Unmute / Kick + Buka / Tutup)
+        if (showVoiceRoomPopup) {
+            VoiceRoomHostPopup(
+                voiceState = voiceRoomState,
+                onDismiss = { showVoiceRoomPopup = false },
+                onToggleRoomOpen = onToggleVoiceRoomOpen,
+                onToggleMuteSpeaker = onToggleMuteVoiceSpeaker,
+                onKickSpeaker = onKickVoiceSpeaker
+            )
+        }
     }
 }
 
@@ -693,6 +729,8 @@ private fun RaceScoreboardHeader(
     isCommentsPanelVisible: Boolean,
     isSoundMuted: Boolean,
     isTtsGreetingEnabled: Boolean,
+    voiceRoomState: VoiceRoomUiState,
+    onOpenVoiceRoom: () -> Unit,
     onStartRace: () -> Unit,
     onStartNewRound: () -> Unit,
     onResetRace: () -> Unit,
@@ -1050,6 +1088,10 @@ private fun RaceScoreboardHeader(
                             modifier = Modifier.size(17.dp)
                         )
                     }
+                    VoiceRoomHeaderButton(
+                        voiceState = voiceRoomState,
+                        onClick = onOpenVoiceRoom
+                    )
                     IconButton(
                         onClick = onOpenSettings,
                         modifier = Modifier.testTag("race_settings_button")

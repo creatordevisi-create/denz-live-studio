@@ -78,6 +78,7 @@ import com.example.audio.NeuralTtsStatus
 import com.example.game.RaceGameSettings
 import com.example.game.RaceGameUiState
 import com.example.game.TugOfWarUiState
+import com.example.voice.VoiceRoomUiState
 import com.example.ui.components.AudioMixerAndTtsSheet
 import com.example.ui.components.CameraEffectsSheet
 import com.example.ui.components.DenzHomeDashboard
@@ -270,7 +271,11 @@ fun LiveStudioScreen(
     onDeleteNeuralModel: () -> Unit = {},
     onTestNeuralTts: (Float) -> Unit = {},
     onNeuralTtsVolumeChange: (Float) -> Unit = {},
-    onUpdateAudioMixer: (Float, Float, Float, Boolean) -> Unit = { _, _, _, _ -> }
+    onUpdateAudioMixer: (Float, Float, Float, Boolean) -> Unit = { _, _, _, _ -> },
+    voiceRoomState: VoiceRoomUiState = VoiceRoomUiState(),
+    onToggleVoiceRoomOpen: (Boolean) -> Unit = {},
+    onToggleMuteVoiceSpeaker: (String) -> Unit = {},
+    onKickVoiceSpeaker: (String) -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -449,6 +454,10 @@ fun LiveStudioScreen(
                                 onSimulateBoost2 = onSimulateRaceBoost2,
                                 onSimulateRocket = onSimulateRaceRocket,
                                 onSimulateFinish = onSimulateRaceFinish,
+                                voiceRoomState = voiceRoomState,
+                                onToggleVoiceRoomOpen = onToggleVoiceRoomOpen,
+                                onToggleMuteVoiceSpeaker = onToggleMuteVoiceSpeaker,
+                                onKickVoiceSpeaker = onKickVoiceSpeaker,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }

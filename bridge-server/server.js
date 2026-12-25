@@ -21,6 +21,7 @@ const voiceWss = new WebSocketServer({ noServer: true });
 
 // --- Voice Room state ---
 let voiceHostWs = null;
+let isVoiceRoomOpen = true;
 const voiceSpeakers = new Map(); // peerId -> { peerId, username, ws, mutedByHost, selfMuted, joinedAt }
 
 function sanitizeUsername(raw) {
@@ -49,6 +50,7 @@ function getVoiceRosterPayload() {
   }));
   return {
     type: 'roster',
+    roomOpen: isVoiceRoomOpen,
     maxSpeakers: MAX_VOICE_SPEAKERS,
     hostOnline: Boolean(voiceHostWs && voiceHostWs.readyState === WebSocket.OPEN),
     speakers,
@@ -103,6 +105,7 @@ app.get('/health', (_req, res) => {
     tikTokClients: tiktokWss.clients.size,
     voiceSpeakers: voiceSpeakers.size,
     maxVoiceSpeakers: MAX_VOICE_SPEAKERS,
+    roomOpen: isVoiceRoomOpen,
     hostOnline: Boolean(voiceHostWs && voiceHostWs.readyState === WebSocket.OPEN),
   });
 });
@@ -294,8 +297,39 @@ voiceWss.on('connection', (ws) => {
         break;
       }
 
+      case 'set-room-open': {
+        if (ws.role !== 'host' || ws !== voiceHostWs) return;
+        isVoiceRoomOpen = Boolean(msg.open);
+        console.log(`[Voice] Host set roomOpen=${isVoiceRoomOpen}`);
+        if (!isVoiceRoomOpen) {
+          const closingSpeakers = Array.from(voiceSpeakers.values());
+          closingSpeakers.forEach((sp) => {
+            sendJson(sp.ws, {
+              type: 'room-closed',
+              message: 'Ruang Suara sedang ditutup oleh Host.',
+            });
+            try {
+              sp.ws.close(1000, 'Room closed by host');
+            } catch (_) {}
+          });
+          voiceSpeakers.clear();
+        }
+        broadcastVoiceRoster();
+        break;
+      }
+
       case 'join': {
         if (ws.role === 'host') return;
+        if (!isVoiceRoomOpen) {
+          sendJson(ws, {
+            type: 'room-closed',
+            message: 'Ruang Suara sedang ditutup oleh Host. Tunggu sampai dibuka kembali.',
+          });
+          try {
+            ws.close(1008, 'Room closed');
+          } catch (_) {}
+          return;
+        }
         const username = sanitizeUsername(msg.username);
         if (!username) {
           sendJson(ws, { type: 'error', message: 'Username TikTok wajib diisi.' });

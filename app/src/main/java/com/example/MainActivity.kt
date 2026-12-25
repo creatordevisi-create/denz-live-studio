@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
                 val raceGameState by studioViewModel.raceGameState.collectAsStateWithLifecycle()
                 val tugOfWarState by studioViewModel.tugOfWarState.collectAsStateWithLifecycle()
                 val neuralTtsStatus by studioViewModel.neuralTtsStatus.collectAsStateWithLifecycle()
+                val voiceRoomState by studioViewModel.voiceRoomState.collectAsStateWithLifecycle()
 
                 val projectionManager = remember(context) {
                     context.getSystemService(MediaProjectionManager::class.java)
@@ -280,7 +281,11 @@ class MainActivity : ComponentActivity() {
                     onDeleteNeuralModel = studioViewModel::deleteNeuralTtsModel,
                     onTestNeuralTts = studioViewModel::testNeuralTtsVoice,
                     onNeuralTtsVolumeChange = studioViewModel::updateNeuralTtsVolumeLive,
-                    onUpdateAudioMixer = studioViewModel::updateAudioMixer
+                    onUpdateAudioMixer = studioViewModel::updateAudioMixer,
+                    voiceRoomState = voiceRoomState,
+                    onToggleVoiceRoomOpen = studioViewModel::toggleVoiceRoomOpen,
+                    onToggleMuteVoiceSpeaker = studioViewModel::toggleMuteVoiceSpeaker,
+                    onKickVoiceSpeaker = studioViewModel::kickVoiceSpeaker
                 )
             }
         }

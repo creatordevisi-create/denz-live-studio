@@ -123,6 +123,7 @@ dependencies {
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   implementation(libs.rootencoder)
+  implementation(libs.stream.webrtc.android)
   // Sherpa-ONNX Offline TTS: menautkan sherpa-onnx.aar dari app/libs/ saat build APK
   implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
   testImplementation(libs.androidx.compose.ui.test.junit4)
