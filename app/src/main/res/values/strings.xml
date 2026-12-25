@@ -335,5 +335,7 @@
     <string name="voice_room_action_kick">Kick</string>
     <string name="voice_room_copy_link">Salin Link</string>
     <string name="voice_room_link_copied">Tersalin!</string>
+    <string name="voice_room_link_label">Link Penonton (Tap untuk salin):</string>
+    <string name="voice_room_signaling_label">Signaling (role: host):</string>
     <string name="cd_close_voice_room">Tutup Panel Ruang Suara</string>
 </resources>

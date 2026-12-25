@@ -33,11 +33,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.HeadsetMic
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.PersonRemove
@@ -147,9 +150,9 @@ fun VoiceRoomHeaderButton(
                         )
                 )
                 Icon(
-                    imageVector = Icons.Rounded.RecordVoiceOver,
+                    imageVector = Icons.Rounded.HeadsetMic,
                     contentDescription = stringResource(R.string.cd_voice_room_button),
-                    tint = if (voiceState.isRoomOpen) Color.White else Color(0xFFCBD5E1),
+                    tint = if (voiceState.isRoomOpen) BroadcastGoldAccent else Color(0xFFCBD5E1),
                     modifier = Modifier.size(13.dp)
                 )
                 Text(
@@ -262,14 +265,16 @@ fun VoiceRoomHostPopup(
             ),
             shadowElevation = 16.dp,
             modifier = Modifier
-                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .padding(horizontal = 20.dp, vertical = 10.dp)
                 .fillMaxWidth()
-                .widthIn(max = 460.dp)
+                .widthIn(max = 490.dp)
                 .testTag("voice_room_host_popup")
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // Header
                 Row(
@@ -384,60 +389,118 @@ fun VoiceRoomHostPopup(
                     }
                 }
 
-                // Shareable /voice link strip
-                if (voiceState.voiceWebUrl.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFF0A0F18),
-                        border = BorderStroke(1.dp, TikTokCyan.copy(alpha = 0.35f))
+                // Signaling server Railway status (/voice-ws role: host)
+                val signalingUrl = voiceState.voiceWsUrl.ifBlank { VoiceRoomUiState.DEFAULT_VOICE_WS_URL }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF0A0F18),
+                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f)),
+                    modifier = Modifier.testTag("voice_room_signaling_status_box")
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = voiceState.voiceWebUrl,
+                                text = stringResource(R.string.voice_room_signaling_label),
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF94A3B8)
+                            )
+                            Text(
+                                text = statusText,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = statusColor
+                            )
+                        }
+                        Text(
+                            text = signalingUrl,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFFCBD5E1),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Shareable /voice link strip
+                val viewerLinkUrl = voiceState.voiceWebUrl.ifBlank { VoiceRoomUiState.DEFAULT_VOICE_WEB_URL }
+                val copyViewerLink = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    clipboard?.setPrimaryClip(
+                        ClipData.newPlainText("DenzLiveStudio Voice Link", viewerLinkUrl)
+                    )
+                    copiedFeedback = true
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF0A0F18),
+                    border = BorderStroke(1.dp, TikTokCyan.copy(alpha = 0.42f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clickable(onClick = copyViewerLink)
+                        .testTag("voice_room_viewer_link_box")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.voice_room_link_label),
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF94A3B8)
+                            )
+                            Text(
+                                text = viewerLinkUrl,
                                 fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.Bold,
                                 color = TikTokCyan,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                overflow = TextOverflow.Ellipsis
                             )
-                            OutlinedButton(
-                                onClick = {
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    clipboard?.setPrimaryClip(
-                                        ClipData.newPlainText("DenzLiveStudio Voice Link", voiceState.voiceWebUrl)
-                                    )
-                                    copiedFeedback = true
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, TikTokCyan.copy(alpha = 0.45f)),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .heightIn(min = 34.dp)
-                                    .testTag("voice_room_copy_link_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ContentCopy,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = stringResource(
-                                        if (copiedFeedback) R.string.voice_room_link_copied else R.string.voice_room_copy_link
-                                    ),
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        OutlinedButton(
+                            onClick = copyViewerLink,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, TikTokCyan.copy(alpha = 0.55f)),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = 34.dp)
+                                .testTag("voice_room_copy_link_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(
+                                    if (copiedFeedback) R.string.voice_room_link_copied else R.string.voice_room_copy_link
+                                ),
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
@@ -479,7 +542,7 @@ fun VoiceRoomHostPopup(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 200.dp)
+                            .heightIn(max = 156.dp)
                             .testTag("voice_room_speaker_list")
                     ) {
                         items(
@@ -566,28 +629,67 @@ private fun VoiceSpeakerRow(
                     maxLines = 1
                 )
             }
-            IconButton(
+            OutlinedButton(
                 onClick = onToggleMute,
-                modifier = Modifier.testTag("voice_mute_btn_${speaker.peerId}")
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (speaker.mutedByHost) ConnectingAmber.copy(alpha = 0.7f) else ConnectedGreen.copy(alpha = 0.65f)
+                ),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = if (speaker.mutedByHost) {
+                        ConnectingAmber.copy(alpha = 0.16f)
+                    } else {
+                        ConnectedGreen.copy(alpha = 0.12f)
+                    },
+                    contentColor = if (speaker.mutedByHost) ConnectingAmber else ConnectedGreen
+                ),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .heightIn(min = 32.dp)
+                    .testTag("voice_mute_btn_${speaker.peerId}")
             ) {
                 Icon(
                     imageVector = if (speaker.mutedByHost) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                    contentDescription = stringResource(
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+                Text(
+                    text = stringResource(
                         if (speaker.mutedByHost) R.string.voice_room_action_unmute else R.string.voice_room_action_mute
                     ),
-                    tint = if (speaker.mutedByHost) ConnectingAmber else ConnectedGreen,
-                    modifier = Modifier.size(20.dp)
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
                 )
             }
-            IconButton(
+            OutlinedButton(
                 onClick = onKick,
-                modifier = Modifier.testTag("voice_kick_btn_${speaker.peerId}")
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, BroadcastRedAccent.copy(alpha = 0.65f)),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = BroadcastRedAccent.copy(alpha = 0.14f),
+                    contentColor = Color(0xFFFF8A80)
+                ),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .heightIn(min = 32.dp)
+                    .testTag("voice_kick_btn_${speaker.peerId}")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PersonRemove,
-                    contentDescription = stringResource(R.string.voice_room_action_kick),
-                    tint = Color(0xFFFF8A80),
-                    modifier = Modifier.size(19.dp)
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+                Text(
+                    text = stringResource(R.string.voice_room_action_kick),
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
                 )
             }
         }

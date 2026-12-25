@@ -1052,6 +1052,10 @@ private fun RaceScoreboardHeader(
                         modifier = Modifier.size(18.dp)
                     )
                 }
+                VoiceRoomHeaderButton(
+                    voiceState = voiceRoomState,
+                    onClick = onOpenVoiceRoom
+                )
                 IconButton(
                     onClick = onToggleCleanScreenMode,
                     modifier = Modifier.testTag(if (isCleanScreenMode) "clean_screen_exit_button" else "race_clean_screen_button")
@@ -1088,10 +1092,6 @@ private fun RaceScoreboardHeader(
                             modifier = Modifier.size(17.dp)
                         )
                     }
-                    VoiceRoomHeaderButton(
-                        voiceState = voiceRoomState,
-                        onClick = onOpenVoiceRoom
-                    )
                     IconButton(
                         onClick = onOpenSettings,
                         modifier = Modifier.testTag("race_settings_button")

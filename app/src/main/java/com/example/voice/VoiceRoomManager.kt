@@ -110,24 +110,15 @@ class VoiceRoomManager(context: Context) {
     }
 
     fun updateBaseWsUrl(baseWsUrl: String) {
-        val webUrl = deriveVoiceWebUrl(baseWsUrl)
+        val wsUrl = deriveVoiceWsUrl(baseWsUrl).ifBlank { VoiceRoomUiState.DEFAULT_VOICE_WS_URL }
+        val webUrl = deriveVoiceWebUrl(baseWsUrl).ifBlank { VoiceRoomUiState.DEFAULT_VOICE_WEB_URL }
         activeVoiceWebUrl = webUrl
-        _state.update { it.copy(voiceWebUrl = webUrl) }
+        _state.update { it.copy(voiceWsUrl = wsUrl, voiceWebUrl = webUrl) }
     }
 
     fun openRoom(baseWsUrl: String) {
-        val voiceWsUrl = deriveVoiceWsUrl(baseWsUrl)
-        val voiceWebUrl = deriveVoiceWebUrl(baseWsUrl)
-        if (voiceWsUrl.isBlank()) {
-            _state.update {
-                it.copy(
-                    isRoomOpen = false,
-                    connectionStatus = VoiceConnectionStatus.ERROR,
-                    errorMessage = "URL server Railway belum diatur"
-                )
-            }
-            return
-        }
+        val voiceWsUrl = deriveVoiceWsUrl(baseWsUrl).ifBlank { VoiceRoomUiState.DEFAULT_VOICE_WS_URL }
+        val voiceWebUrl = deriveVoiceWebUrl(baseWsUrl).ifBlank { VoiceRoomUiState.DEFAULT_VOICE_WEB_URL }
 
         val shouldConnect = synchronized(connectionLock) {
             val sameUrl = voiceWsUrl.equals(activeVoiceWsUrl, ignoreCase = true)
@@ -144,6 +135,7 @@ class VoiceRoomManager(context: Context) {
         _state.update {
             it.copy(
                 isRoomOpen = true,
+                voiceWsUrl = voiceWsUrl,
                 voiceWebUrl = voiceWebUrl,
                 errorMessage = null,
                 connectionStatus = if (shouldConnect) VoiceConnectionStatus.CONNECTING else it.connectionStatus

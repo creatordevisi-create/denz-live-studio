@@ -24,9 +24,12 @@ data class VoiceRoomUiState(
     val speakers: List<VoiceSpeakerUiState> = emptyList(),
     val activeSpeakerName: String? = null,
     val errorMessage: String? = null,
-    val voiceWebUrl: String = ""
+    val voiceWsUrl: String = DEFAULT_VOICE_WS_URL,
+    val voiceWebUrl: String = DEFAULT_VOICE_WEB_URL
 ) {
     companion object {
         const val DEFAULT_MAX_VOICE_SPEAKERS = 5
+        const val DEFAULT_VOICE_WS_URL = "wss://tiktok-ws-bridge-production.up.railway.app/voice-ws"
+        const val DEFAULT_VOICE_WEB_URL = "https://tiktok-ws-bridge-production.up.railway.app/voice"
     }
 }
