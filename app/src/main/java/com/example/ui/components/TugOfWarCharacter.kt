@@ -342,11 +342,12 @@ fun TugOfWarAvatarNode(
                         }
                         if (player.avatarUrl.isNotBlank()) {
                             val req = remember(player.avatarUrl, context) {
-                                ImageRequest.Builder(context)
-                                    .data(player.avatarUrl)
-                                    .size(112)
-                                    .crossfade(true)
-                                    .build()
+                                buildAvatarImageRequest(
+                                    context = context,
+                                    avatarUrl = player.avatarUrl,
+                                    sizePx = 112,
+                                    crossfade = true
+                                )
                             }
                             AsyncImage(
                                 model = req,

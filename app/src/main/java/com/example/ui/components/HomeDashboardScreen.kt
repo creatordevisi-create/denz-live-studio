@@ -402,11 +402,12 @@ private fun HomeTopHeaderBar(
                         )
                         if (hostAvatarUrl.isNotBlank()) {
                             val req = remember(hostAvatarUrl, context) {
-                                ImageRequest.Builder(context)
-                                    .data(hostAvatarUrl)
-                                    .size(96)
-                                    .crossfade(true)
-                                    .build()
+                                buildAvatarImageRequest(
+                                    context = context,
+                                    avatarUrl = hostAvatarUrl,
+                                    sizePx = 96,
+                                    crossfade = true
+                                )
                             }
                             AsyncImage(
                                 model = req,

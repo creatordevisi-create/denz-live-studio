@@ -317,11 +317,12 @@ private fun RaceLiveCommentBubble(item: TikTokComment) {
                 }
                 if (item.avatarUrl.isNotBlank()) {
                     val avatarRequest = remember(item.avatarUrl, context) {
-                        ImageRequest.Builder(context)
-                            .data(item.avatarUrl)
-                            .size(64)
-                            .crossfade(true)
-                            .build()
+                        buildAvatarImageRequest(
+                            context = context,
+                            avatarUrl = item.avatarUrl,
+                            sizePx = 64,
+                            crossfade = true
+                        )
                     }
                     AsyncImage(
                         model = avatarRequest,

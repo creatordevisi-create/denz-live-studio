@@ -405,11 +405,12 @@ private fun TribuneSupporterUnit(
         if (supporter.avatarUrl.isBlank()) {
             null
         } else {
-            ImageRequest.Builder(context)
-                .data(supporter.avatarUrl)
-                .size(48)
-                .crossfade(false)
-                .build()
+            buildAvatarImageRequest(
+                context = context,
+                avatarUrl = supporter.avatarUrl,
+                sizePx = 48,
+                crossfade = false
+            )
         }
     }
 

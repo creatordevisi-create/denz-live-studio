@@ -831,11 +831,12 @@ private fun TugOfWarVictoryOverlay(
                                 )
                                 if (mvpPlayer.avatarUrl.isNotBlank()) {
                                     val req = remember(mvpPlayer.avatarUrl, context) {
-                                        ImageRequest.Builder(context)
-                                            .data(mvpPlayer.avatarUrl)
-                                            .size(128)
-                                            .crossfade(true)
-                                            .build()
+                                        buildAvatarImageRequest(
+                                            context = context,
+                                            avatarUrl = mvpPlayer.avatarUrl,
+                                            sizePx = 128,
+                                            crossfade = true
+                                        )
                                     }
                                     AsyncImage(
                                         model = req,

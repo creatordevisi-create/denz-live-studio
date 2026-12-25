@@ -590,11 +590,12 @@ private fun TribuneAvatarBadge(
         )
         if (player.avatarUrl.isNotBlank()) {
             val req = remember(player.avatarUrl, context) {
-                ImageRequest.Builder(context)
-                    .data(player.avatarUrl)
-                    .size(48)
-                    .crossfade(true)
-                    .build()
+                buildAvatarImageRequest(
+                    context = context,
+                    avatarUrl = player.avatarUrl,
+                    sizePx = 48,
+                    crossfade = true
+                )
             }
             AsyncImage(
                 model = req,

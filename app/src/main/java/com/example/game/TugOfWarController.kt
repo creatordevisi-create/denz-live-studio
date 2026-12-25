@@ -51,6 +51,7 @@ class TugOfWarController(
 
     @Volatile
     private var hostAvatarUrl: String = ""
+    private val knownAvatars: MutableMap<String, String> = mutableMapOf()
 
     init {
         seedHostIfAbsent()
@@ -264,13 +265,30 @@ class TugOfWarController(
         showNotice("Sesi Tarik Tambang direset ke Lobby")
     }
 
+    private fun resolveKnownAvatar(userKey: String, rawAvatar: String): String {
+        val clean = rawAvatar.trim()
+        val isPlaceholder = clean.contains("dicebear.com", ignoreCase = true)
+        if (clean.isNotBlank() && !isPlaceholder) {
+            knownAvatars[userKey] = clean
+            return clean
+        }
+        if (userKey == HOST_USER_KEY || userKey == "deni.ginanjar") {
+            val savedHost = hostAvatarUrl.trim()
+            if (savedHost.isNotBlank()) return savedHost
+        }
+        val cached = knownAvatars[userKey]
+        if (!cached.isNullOrBlank()) return cached
+        return clean
+    }
+
     fun onJoin(username: String, avatarUrl: String, uniqueId: String = "") {
         val now = System.currentTimeMillis()
         val cleanName = resolveDisplayName(username, uniqueId)
         val userKey = resolveUserKey(username, uniqueId)
         if (userKey.isBlank()) return
+        val resolvedAvatar = resolveKnownAvatar(userKey, avatarUrl)
 
-        maybeUpdateHostAvatarFromUser(userKey, avatarUrl)
+        maybeUpdateHostAvatarFromUser(userKey, resolvedAvatar)
 
         _state.update { current ->
             val existingIdx = current.participants.indexOfFirst { it.userKey == userKey }
@@ -279,7 +297,7 @@ class TugOfWarController(
                     val prev = this[existingIdx]
                     this[existingIdx] = prev.copy(
                         username = if (prev.isHost) prev.username else cleanName,
-                        avatarUrl = avatarUrl.trim().ifBlank { prev.avatarUrl },
+                        avatarUrl = resolvedAvatar.ifBlank { prev.avatarUrl },
                         lastActiveTimeMs = now
                     )
                 }
@@ -289,7 +307,7 @@ class TugOfWarController(
                     userKey = userKey,
                     username = cleanName,
                     uniqueId = uniqueId,
-                    avatarUrl = avatarUrl.trim(),
+                    avatarUrl = resolvedAvatar,
                     team = balancedTeam,
                     lastActiveTimeMs = now,
                     isHost = userKey == HOST_USER_KEY
@@ -309,8 +327,9 @@ class TugOfWarController(
         val cleanName = resolveDisplayName(username, uniqueId)
         val userKey = resolveUserKey(username, uniqueId)
         if (userKey.isBlank()) return
+        val resolvedAvatar = resolveKnownAvatar(userKey, avatarUrl)
 
-        maybeUpdateHostAvatarFromUser(userKey, avatarUrl)
+        maybeUpdateHostAvatarFromUser(userKey, resolvedAvatar)
 
         val normalizedComment = comment.trim().lowercase(Locale.ROOT)
         val explicitTeam = parseTeamSelection(normalizedComment)
@@ -334,7 +353,7 @@ class TugOfWarController(
             val nextPlayer = if (existing != null) {
                 existing.copy(
                     username = if (existing.isHost) existing.username else cleanName,
-                    avatarUrl = avatarUrl.trim().ifBlank { existing.avatarUrl },
+                    avatarUrl = resolvedAvatar.ifBlank { existing.avatarUrl },
                     team = targetTeam,
                     totalPullPower = existing.totalPullPower + pullBoost,
                     lastPullTimeMs = if (isRunning) now else existing.lastPullTimeMs,
@@ -346,7 +365,7 @@ class TugOfWarController(
                     userKey = userKey,
                     username = cleanName,
                     uniqueId = uniqueId,
-                    avatarUrl = avatarUrl.trim(),
+                    avatarUrl = resolvedAvatar,
                     team = targetTeam,
                     totalPullPower = pullBoost,
                     lastPullTimeMs = if (isRunning) now else 0L,
@@ -413,8 +432,9 @@ class TugOfWarController(
         val cleanName = resolveDisplayName(username, uniqueId)
         val userKey = resolveUserKey(username, uniqueId)
         if (userKey.isBlank()) return
+        val resolvedAvatar = resolveKnownAvatar(userKey, avatarUrl)
 
-        maybeUpdateHostAvatarFromUser(userKey, avatarUrl)
+        maybeUpdateHostAvatarFromUser(userKey, resolvedAvatar)
         val effectiveCount = count.coerceIn(1, 25)
         var didPull = false
 
@@ -429,7 +449,7 @@ class TugOfWarController(
             val nextPlayer = if (existing != null) {
                 existing.copy(
                     username = if (existing.isHost) existing.username else cleanName,
-                    avatarUrl = avatarUrl.trim().ifBlank { existing.avatarUrl },
+                    avatarUrl = resolvedAvatar.ifBlank { existing.avatarUrl },
                     totalPullPower = existing.totalPullPower + powerGain,
                     lastPullTimeMs = if (isRunning) now else existing.lastPullTimeMs,
                     lastActiveTimeMs = now,
@@ -440,7 +460,7 @@ class TugOfWarController(
                     userKey = userKey,
                     username = cleanName,
                     uniqueId = uniqueId,
-                    avatarUrl = avatarUrl.trim(),
+                    avatarUrl = resolvedAvatar,
                     team = targetTeam,
                     totalPullPower = powerGain,
                     lastPullTimeMs = if (isRunning) now else 0L,
@@ -510,8 +530,9 @@ class TugOfWarController(
         val cleanName = resolveDisplayName(username, uniqueId)
         val userKey = resolveUserKey(username, uniqueId)
         if (userKey.isBlank()) return
+        val resolvedAvatar = resolveKnownAvatar(userKey, avatarUrl)
 
-        maybeUpdateHostAvatarFromUser(userKey, avatarUrl)
+        maybeUpdateHostAvatarFromUser(userKey, resolvedAvatar)
         val coins = coinValue.coerceAtLeast(1)
         val powerGain = (coins * 30f).coerceAtLeast(50f)
         var appliedTeam = TugTeam.RED
@@ -529,7 +550,7 @@ class TugOfWarController(
             val nextPlayer = if (existing != null) {
                 existing.copy(
                     username = if (existing.isHost) existing.username else cleanName,
-                    avatarUrl = avatarUrl.trim().ifBlank { existing.avatarUrl },
+                    avatarUrl = resolvedAvatar.ifBlank { existing.avatarUrl },
                     team = targetTeam,
                     totalPullPower = existing.totalPullPower + appliedPower,
                     lastPullTimeMs = if (isRunning) now else existing.lastPullTimeMs,
@@ -542,7 +563,7 @@ class TugOfWarController(
                     userKey = userKey,
                     username = cleanName,
                     uniqueId = uniqueId,
-                    avatarUrl = avatarUrl.trim(),
+                    avatarUrl = resolvedAvatar,
                     team = targetTeam,
                     totalPullPower = appliedPower,
                     lastPullTimeMs = if (isRunning) now else 0L,

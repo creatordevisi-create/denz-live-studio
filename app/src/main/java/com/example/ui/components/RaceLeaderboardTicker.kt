@@ -378,17 +378,20 @@ private fun LeaderboardAvatar(
         )
         if (avatarUrl.isNotBlank()) {
             val request = remember(avatarUrl, context) {
-                ImageRequest.Builder(context)
-                    .data(avatarUrl)
-                    .size(48)
-                    .crossfade(false)
-                    .build()
+                buildAvatarImageRequest(
+                    context = context,
+                    avatarUrl = avatarUrl,
+                    sizePx = 48,
+                    crossfade = false
+                )
             }
             AsyncImage(
                 model = request,
                 contentDescription = stringResource(R.string.cd_user_avatar),
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
             )
         }
     }

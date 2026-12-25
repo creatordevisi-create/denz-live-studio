@@ -965,17 +965,20 @@ private fun PodiumMiniAvatar(
         )
         if (participant.avatarUrl.isNotBlank()) {
             val request = remember(participant.avatarUrl, context) {
-                ImageRequest.Builder(context)
-                    .data(participant.avatarUrl)
-                    .size(72)
-                    .crossfade(false)
-                    .build()
+                buildAvatarImageRequest(
+                    context = context,
+                    avatarUrl = participant.avatarUrl,
+                    sizePx = 72,
+                    crossfade = false
+                )
             }
             AsyncImage(
                 model = request,
                 contentDescription = stringResource(R.string.cd_user_avatar),
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize()
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(CircleShape)
             )
         }
     }

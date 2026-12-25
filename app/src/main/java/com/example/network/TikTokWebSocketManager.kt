@@ -33,6 +33,7 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 class TikTokWebSocketManager {
@@ -144,6 +145,7 @@ class TikTokWebSocketManager {
 
     private var simIndex = 0
     private var pendingTikTokUsername: String = ""
+    private val userAvatarCache = ConcurrentHashMap<String, String>()
 
     private fun normalizeWsUrl(raw: String): String =
         raw.trim().trimEnd('/')
@@ -636,6 +638,8 @@ class TikTokWebSocketManager {
             innerData?.optJSONObject("author"),
             innerData?.optJSONObject("sender"),
             innerData?.optJSONObject("member"),
+            innerData?.optJSONObject("userInfo"),
+            innerData?.optJSONObject("user_info"),
             root.optJSONObject("user"),
             root.optJSONObject("author"),
             root.optJSONObject("sender"),
@@ -644,7 +648,33 @@ class TikTokWebSocketManager {
             root.optJSONObject("user_info")
         ).distinct()
 
+        val roomInfoObjs = listOfNotNull(
+            payload.optJSONObject("roomInfo"),
+            payload.optJSONObject("room_info"),
+            payload.optJSONObject("room"),
+            innerData?.optJSONObject("roomInfo"),
+            innerData?.optJSONObject("room_info"),
+            innerData?.optJSONObject("room"),
+            root.optJSONObject("roomInfo"),
+            root.optJSONObject("room_info"),
+            root.optJSONObject("room")
+        )
+        val nestedHostObjs = buildList {
+            for (container in searchObjs + roomInfoObjs) {
+                container.optJSONObject("host")?.let(::add)
+                container.optJSONObject("owner")?.let(::add)
+                container.optJSONObject("anchor")?.let(::add)
+                container.optJSONObject("broadcaster")?.let(::add)
+                container.optJSONObject("roomOwner")?.let(::add)
+                container.optJSONObject("room_owner")?.let(::add)
+                container.optJSONObject("hostInfo")?.let(::add)
+                container.optJSONObject("host_info")?.let(::add)
+            }
+            addAll(roomInfoObjs)
+        }.distinct()
+
         val allUserSearchObjs = (searchObjs + nestedUserObjs).distinct()
+        val hostSearchObjs = (searchObjs + nestedHostObjs + allUserSearchObjs).distinct()
 
         fun optKeyFirstString(objs: List<JSONObject>, keys: List<String>, skipPenonton: Boolean = false): String {
             for (k in keys) {
@@ -690,7 +720,11 @@ class TikTokWebSocketManager {
 
         fun normalizeAvatarUrl(rawUrl: String): String {
             val trimmed = rawUrl.trim()
-            return if (trimmed.startsWith("//")) "https:$trimmed" else trimmed
+            return when {
+                trimmed.startsWith("//") -> "https:$trimmed"
+                trimmed.startsWith("http://", ignoreCase = true) -> "https://" + trimmed.substring(7)
+                else -> trimmed
+            }
         }
 
         fun extractProfileUrlByPriority(objs: List<JSONObject>): String {
@@ -732,8 +766,21 @@ class TikTokWebSocketManager {
             return ""
         }
 
-        // Prioritas foto profil: profilePictureUrl -> avatarUrl -> nested avatar
-        val avatar = extractProfileUrlByPriority(allUserSearchObjs)
+        // Tangkap hostAvatarUrl jika dikirim pada event mana pun
+        val explicitHostAvatar = optKeyFirstString(
+            objs = hostSearchObjs,
+            keys = listOf("hostAvatarUrl", "host_avatar_url", "hostAvatar", "host_avatar")
+        ).let(::normalizeAvatarUrl)
+        if (explicitHostAvatar.isNotBlank()) {
+            _hostAvatarUrl.value = explicitHostAvatar
+            val hostKeyName = pendingTikTokUsername.ifBlank { "deni.ginanjar" }
+            cacheUserAvatar(hostKeyName, hostKeyName, explicitHostAvatar)
+            cacheUserAvatar("deni.ginanjar", "deni.ginanjar", explicitHostAvatar)
+        }
+
+        // Prioritas foto profil: profilePictureUrl -> avatarUrl -> nested avatar (pertahankan cache jika event baru kosong)
+        val rawAvatar = extractProfileUrlByPriority(allUserSearchObjs)
+        val avatar = resolveCachedAvatar(user, uniqueId, rawAvatar)
 
         val displayType = optFirstString(
             objs = searchObjs,
@@ -804,6 +851,7 @@ class TikTokWebSocketManager {
             }
 
             event == "gift" || event == "gift_received" || event == "webcast_gift_message" -> {
+                updateHostAvatarIfSenderMatches(user, uniqueId, avatar)
                 val giftName = optFirstString(
                     objs = listOf(giftDetails, payload, innerData, root),
                     keys = listOf("giftName", "gift_name", "name", "describe")
@@ -862,6 +910,7 @@ class TikTokWebSocketManager {
             }
 
             event == "like" || event == "digg" || event == "webcast_like_message" -> {
+                updateHostAvatarIfSenderMatches(user, uniqueId, avatar)
                 val count = optFirstInt(
                     objs = searchObjs,
                     keys = listOf("likeCount", "like_count", "count", "likes", "diggCount"),
@@ -891,6 +940,7 @@ class TikTokWebSocketManager {
 
             event == "follow" || event == "webcast_follow_message" ||
                 ((event == "social" || event == "webcast_social_message") && displayType.contains("follow")) -> {
+                updateHostAvatarIfSenderMatches(user, uniqueId, avatar)
                 val followEvent = TikTokFollowEvent(
                     username = user,
                     avatarUrl = avatar,
@@ -973,13 +1023,14 @@ class TikTokWebSocketManager {
                 if (connectedUser.isNotBlank()) {
                     _connectedUsername.value = connectedUser
                 }
-                val incomingHostAvatar = optKeyFirstString(
-                    objs = allUserSearchObjs,
-                    keys = listOf("hostAvatarUrl", "host_avatar_url", "hostAvatar", "host_avatar")
-                ).let { normalizeAvatarUrl(it) }
+                val incomingHostAvatar = explicitHostAvatar
+                    .ifBlank { extractProfileUrlByPriority(hostSearchObjs) }
                     .ifBlank { avatar }
                 if (incomingHostAvatar.isNotBlank()) {
                     _hostAvatarUrl.value = incomingHostAvatar
+                    val hostKeyName = connectedUser.ifBlank { pendingTikTokUsername.ifBlank { "deni.ginanjar" } }
+                    cacheUserAvatar(hostKeyName, hostKeyName, incomingHostAvatar)
+                    cacheUserAvatar("deni.ginanjar", "deni.ginanjar", incomingHostAvatar)
                 }
                 val isOfflineStatus = statusMsg.contains("offline", ignoreCase = true)
                 synchronized(connectionLock) {
@@ -1155,16 +1206,85 @@ class TikTokWebSocketManager {
         )
     }
 
+    private fun isPlaceholderAvatar(url: String): Boolean =
+        url.isBlank() || url.contains("dicebear.com", ignoreCase = true)
+
+    private fun normalizeAvatarKey(raw: String): String =
+        sanitizeUsername(raw).lowercase()
+
+    private fun cacheUserAvatar(user: String, uniqueId: String, avatar: String) {
+        val clean = avatar.trim()
+        if (clean.isBlank()) return
+        val keys = buildList {
+            val u = normalizeAvatarKey(user)
+            if (u.isNotBlank() && !u.equals("penonton", ignoreCase = true)) add(u)
+            val uid = normalizeAvatarKey(uniqueId)
+            if (uid.isNotBlank() && !uid.equals("penonton", ignoreCase = true)) add(uid)
+        }
+        for (k in keys) {
+            val prev = userAvatarCache[k]
+            if (prev.isNullOrBlank() || (!isPlaceholderAvatar(clean) && prev != clean) || isPlaceholderAvatar(prev)) {
+                userAvatarCache[k] = clean
+            }
+        }
+    }
+
+    private fun resolveCachedAvatar(user: String, uniqueId: String, incomingAvatar: String): String {
+        val cleanIncoming = incomingAvatar.trim()
+        if (cleanIncoming.isNotBlank() && !isPlaceholderAvatar(cleanIncoming)) {
+            cacheUserAvatar(user, uniqueId, cleanIncoming)
+            return cleanIncoming
+        }
+        val uidKey = normalizeAvatarKey(uniqueId)
+        val userKey = normalizeAvatarKey(user)
+        val cached = (if (uidKey.isNotBlank()) userAvatarCache[uidKey] else null)
+            ?: (if (userKey.isNotBlank()) userAvatarCache[userKey] else null)
+        if (!cached.isNullOrBlank() && !isPlaceholderAvatar(cached)) {
+            return cached
+        }
+        val normalizedHost = normalizeAvatarKey(pendingTikTokUsername)
+        val isHostSender = (normalizedHost.isNotBlank() && (userKey == normalizedHost || uidKey == normalizedHost)) ||
+            userKey == "deni.ginanjar" || uidKey == "deni.ginanjar"
+        val knownHost = _hostAvatarUrl.value.trim()
+        if (isHostSender && knownHost.isNotBlank()) {
+            return knownHost
+        }
+        if (cleanIncoming.isNotBlank()) {
+            cacheUserAvatar(user, uniqueId, cleanIncoming)
+            return cleanIncoming
+        }
+        return cached.orEmpty()
+    }
+
     private fun appendComment(item: TikTokComment) {
+        val resolvedUrl = resolveCachedAvatar(item.username, item.uniqueId, item.avatarUrl)
+        val resolvedItem = if (resolvedUrl != item.avatarUrl) item.copy(avatarUrl = resolvedUrl) else item
+        val targetUserKey = normalizeAvatarKey(resolvedItem.username)
+        val targetUidKey = normalizeAvatarKey(resolvedItem.uniqueId)
         _comments.update { current ->
-            val next = (current + item).takeLast(MAX_COMMENTS)
+            val backfilled = if (resolvedUrl.isNotBlank()) {
+                current.map { old ->
+                    val oldUser = normalizeAvatarKey(old.username)
+                    val oldUid = normalizeAvatarKey(old.uniqueId)
+                    val sameUser = (targetUidKey.isNotBlank() && (oldUid == targetUidKey || oldUser == targetUidKey)) ||
+                        (targetUserKey.isNotBlank() && (oldUser == targetUserKey || oldUid == targetUserKey))
+                    if (sameUser && (old.avatarUrl.isBlank() || (isPlaceholderAvatar(old.avatarUrl) && !isPlaceholderAvatar(resolvedUrl)))) {
+                        old.copy(avatarUrl = resolvedUrl)
+                    } else {
+                        old
+                    }
+                }
+            } else {
+                current
+            }
+            val next = (backfilled + resolvedItem).takeLast(MAX_COMMENTS)
             StreamStateBridge.updateComments(next)
             next
         }
     }
 
     private fun updateHostAvatarIfSenderMatches(user: String, uniqueId: String, avatar: String) {
-        if (avatar.isBlank()) return
+        if (avatar.isBlank() || isPlaceholderAvatar(avatar)) return
         val normalizedHost = sanitizeUsername(pendingTikTokUsername).lowercase()
         val senderUser = sanitizeUsername(user).lowercase()
         val senderUid = sanitizeUsername(uniqueId).lowercase()
@@ -1173,6 +1293,7 @@ class TikTokWebSocketManager {
         val matchesDefaultHost = senderUser == "deni.ginanjar" || senderUid == "deni.ginanjar"
         if (matchesPending || matchesDefaultHost) {
             _hostAvatarUrl.value = avatar
+            cacheUserAvatar("deni.ginanjar", "deni.ginanjar", avatar)
         }
     }
 

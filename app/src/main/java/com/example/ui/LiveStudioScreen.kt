@@ -150,7 +150,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
+import com.example.ui.components.buildAvatarImageRequest
 import com.example.R
 import com.example.model.CameraEffect
 import com.example.model.LiveSettingField
@@ -1610,11 +1610,16 @@ private fun CommentCapsuleItem(item: TikTokComment) {
                     )
                 }
                 if (item.avatarUrl.isNotBlank()) {
+                    val req = remember(item.avatarUrl, context) {
+                        buildAvatarImageRequest(
+                            context = context,
+                            avatarUrl = item.avatarUrl,
+                            sizePx = 72,
+                            crossfade = true
+                        )
+                    }
                     AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(item.avatarUrl)
-                            .crossfade(true)
-                            .build(),
+                        model = req,
                         contentDescription = stringResource(R.string.cd_user_avatar),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier

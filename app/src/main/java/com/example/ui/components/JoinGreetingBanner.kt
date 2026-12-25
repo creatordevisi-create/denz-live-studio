@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,7 +38,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.example.R
 import com.example.ui.theme.StudioObsidian
 import com.example.ui.theme.TikTokCyan
@@ -94,11 +94,16 @@ fun JoinGreetingBanner(
                         )
                     }
                     if (!avatarUrl.isNullOrBlank()) {
+                        val req = remember(avatarUrl, context) {
+                            buildAvatarImageRequest(
+                                context = context,
+                                avatarUrl = avatarUrl,
+                                sizePx = 72,
+                                crossfade = true
+                            )
+                        }
                         AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(avatarUrl)
-                                .crossfade(true)
-                                .build(),
+                            model = req,
                             contentDescription = stringResource(R.string.cd_user_avatar),
                             contentScale = ContentScale.Crop,
                             modifier = Modifier

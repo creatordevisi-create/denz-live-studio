@@ -37,12 +37,14 @@ import com.example.model.StreamConnectionState
 import com.example.model.StreamMode
 import com.example.ui.LiveStudioScreen
 import com.example.ui.LiveStudioViewModel
+import com.example.ui.components.installTikTokAvatarImageLoader
 import com.example.ui.theme.DenzLiveStudioTheme
 
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installTikTokAvatarImageLoader(applicationContext)
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 

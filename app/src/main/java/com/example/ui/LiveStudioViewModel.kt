@@ -65,6 +65,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     private var giftBannerJob: Job? = null
     private var joinBannerJob: Job? = null
     private var liveTimerJob: Job? = null
+    private val knownViewerAvatars = mutableMapOf<String, String>()
 
     private val liveStreamManager = LiveStreamManager(
         context = application.applicationContext,
@@ -254,19 +255,21 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             webSocketManager.giftEvents.collect { gift ->
                 giftBannerJob?.cancel()
                 val giftName = gift.giftName ?: "Rose"
+                val resolvedAvatar = resolveForwardedAvatar(gift.username, gift.uniqueId, gift.avatarUrl)
+                val resolvedGift = if (resolvedAvatar != gift.avatarUrl) gift.copy(avatarUrl = resolvedAvatar) else gift
                 raceGameController.onGift(
-                    username = gift.username,
-                    avatarUrl = gift.avatarUrl,
+                    username = resolvedGift.username,
+                    avatarUrl = resolvedAvatar,
                     giftName = giftName,
-                    uniqueId = gift.uniqueId,
-                    coinValue = gift.coinValue
+                    uniqueId = resolvedGift.uniqueId,
+                    coinValue = resolvedGift.coinValue
                 )
                 tugOfWarController.onGift(
-                    username = gift.username,
-                    avatarUrl = gift.avatarUrl,
+                    username = resolvedGift.username,
+                    avatarUrl = resolvedAvatar,
                     giftName = giftName,
-                    uniqueId = gift.uniqueId,
-                    coinValue = gift.coinValue
+                    uniqueId = resolvedGift.uniqueId,
+                    coinValue = resolvedGift.coinValue
                 )
                 val mapping = findMappingForGift(giftName)
                 val queuedVideo = QueuedGiftVideo(
@@ -312,20 +315,21 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             webSocketManager.joinEvents.collect { joinEvent ->
                 joinBannerJob?.cancel()
+                val resolvedAvatar = resolveForwardedAvatar(joinEvent.username, joinEvent.uniqueId, joinEvent.avatarUrl)
                 raceGameController.onJoin(
                     username = joinEvent.username,
-                    avatarUrl = joinEvent.avatarUrl,
+                    avatarUrl = resolvedAvatar,
                     uniqueId = joinEvent.uniqueId
                 )
                 tugOfWarController.onJoin(
                     username = joinEvent.username,
-                    avatarUrl = joinEvent.avatarUrl,
+                    avatarUrl = resolvedAvatar,
                     uniqueId = joinEvent.uniqueId
                 )
                 _uiState.update {
                     it.copy(
                         activeJoinGreeting = joinEvent.username,
-                        activeJoinAvatarUrl = joinEvent.avatarUrl
+                        activeJoinAvatarUrl = resolvedAvatar
                     )
                 }
                 if (_uiState.value.isTtsGreetingEnabled) {
@@ -350,15 +354,16 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
 
         viewModelScope.launch {
             webSocketManager.chatEvents.collect { chatEvent ->
+                val resolvedAvatar = resolveForwardedAvatar(chatEvent.username, chatEvent.uniqueId, chatEvent.avatarUrl)
                 raceGameController.onChat(
                     username = chatEvent.username,
-                    avatarUrl = chatEvent.avatarUrl,
+                    avatarUrl = resolvedAvatar,
                     uniqueId = chatEvent.uniqueId,
                     comment = chatEvent.comment
                 )
                 tugOfWarController.onChat(
                     username = chatEvent.username,
-                    avatarUrl = chatEvent.avatarUrl,
+                    avatarUrl = resolvedAvatar,
                     uniqueId = chatEvent.uniqueId,
                     comment = chatEvent.comment
                 )
@@ -367,9 +372,10 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
 
         viewModelScope.launch {
             webSocketManager.followEvents.collect { followEvent ->
+                val resolvedAvatar = resolveForwardedAvatar(followEvent.username, followEvent.uniqueId, followEvent.avatarUrl)
                 raceGameController.onFollow(
                     username = followEvent.username,
-                    avatarUrl = followEvent.avatarUrl,
+                    avatarUrl = resolvedAvatar,
                     uniqueId = followEvent.uniqueId
                 )
             }
@@ -377,16 +383,17 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
 
         viewModelScope.launch {
             webSocketManager.likeEvents.collect { likeEvent ->
+                val resolvedAvatar = resolveForwardedAvatar(likeEvent.username, likeEvent.uniqueId, likeEvent.avatarUrl)
                 raceGameController.onLike(
                     username = likeEvent.username,
                     count = likeEvent.count,
-                    avatarUrl = likeEvent.avatarUrl,
+                    avatarUrl = resolvedAvatar,
                     uniqueId = likeEvent.uniqueId
                 )
                 tugOfWarController.onLike(
                     username = likeEvent.username,
                     count = likeEvent.count,
-                    avatarUrl = likeEvent.avatarUrl,
+                    avatarUrl = resolvedAvatar,
                     uniqueId = likeEvent.uniqueId
                 )
             }
@@ -1254,6 +1261,34 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 _uiState.update { it.copy(liveElapsedSeconds = it.liveElapsedSeconds + 1L) }
             }
         }
+    }
+
+    private fun resolveForwardedAvatar(
+        username: String,
+        uniqueId: String,
+        incomingAvatar: String
+    ): String {
+        val cleanIncoming = incomingAvatar.trim()
+        val normUser = username.trim().removePrefix("@").lowercase()
+        val normUid = uniqueId.trim().removePrefix("@").lowercase()
+        val configuredHost = _uiState.value.config.tiktokUsername.trim().removePrefix("@").lowercase()
+        val isPlaceholder = cleanIncoming.contains("dicebear.com", ignoreCase = true)
+        if (cleanIncoming.isNotBlank() && !isPlaceholder) {
+            if (normUid.isNotBlank()) knownViewerAvatars[normUid] = cleanIncoming
+            if (normUser.isNotBlank()) knownViewerAvatars[normUser] = cleanIncoming
+            return cleanIncoming
+        }
+        val cached = (if (normUid.isNotBlank()) knownViewerAvatars[normUid] else null)
+            ?: (if (normUser.isNotBlank()) knownViewerAvatars[normUser] else null)
+        if (!cached.isNullOrBlank()) return cached
+        val isHost = normUser == "deni.ginanjar" ||
+            normUid == "deni.ginanjar" ||
+            (configuredHost.isNotBlank() && (normUser == configuredHost || normUid == configuredHost))
+        if (isHost) {
+            val savedHost = _uiState.value.hostAvatarUrl.trim()
+            if (savedHost.isNotBlank()) return savedHost
+        }
+        return cleanIncoming
     }
 
     private fun stopLiveTimer() {
