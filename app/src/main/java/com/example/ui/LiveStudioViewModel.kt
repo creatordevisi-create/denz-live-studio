@@ -36,8 +36,10 @@ import com.example.stream.ScreenCaptureService
 import com.example.stream.StreamForegroundService
 import com.example.stream.StreamStateBridge
 import com.pedro.library.view.OpenGlView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -226,7 +228,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             }
             combine(baseWsFlow, wsStatsFlow, wsDiagFlow) { snapshot, stats, diag ->
                 Triple(snapshot, stats, diag)
-            }.collect { (snapshot, stats, diag) ->
+            }.conflate().collect { (snapshot, stats, diag) ->
                 val (comments, wsStatus, viewers, likes, wsError) = snapshot
                 val (rawCount, parsedCount, lastLabel) = stats
                 val (connectedUser, logs) = diag
@@ -248,22 +250,26 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                         statusMessage = wsError ?: clearedStaleCancelMsg
                     )
                 }
+                // Throttle pembaruan UI klasemen/komentar maksimal ~180ms saat banjir event
+                delay(WS_UI_THROTTLE_MS)
             }
         }
 
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+        viewModelScope.launch(Dispatchers.Main.immediate) {
             webSocketManager.comments.collect { liveComments ->
                 _uiState.update { state ->
                     if (state.comments === liveComments) state else state.copy(comments = liveComments)
                 }
+                delay(WS_UI_THROTTLE_MS)
             }
         }
 
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+        viewModelScope.launch(Dispatchers.Main.immediate) {
             webSocketManager.chatMessageCount.collect { chatCount ->
                 _uiState.update { state ->
                     if (state.wsChatMessageCount == chatCount) state else state.copy(wsChatMessageCount = chatCount)
                 }
+                delay(WS_UI_THROTTLE_MS)
             }
         }
 
@@ -328,7 +334,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.Default) {
             webSocketManager.joinEvents.collect { joinEvent ->
                 joinBannerJob?.cancel()
                 val resolvedAvatar = resolveForwardedAvatar(joinEvent.username, joinEvent.uniqueId, joinEvent.avatarUrl)
@@ -368,7 +374,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.Default) {
             webSocketManager.chatEvents.collect { chatEvent ->
                 val resolvedAvatar = resolveForwardedAvatar(chatEvent.username, chatEvent.uniqueId, chatEvent.avatarUrl)
                 raceGameController.onChat(
@@ -386,7 +392,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.Default) {
             webSocketManager.followEvents.collect { followEvent ->
                 val resolvedAvatar = resolveForwardedAvatar(followEvent.username, followEvent.uniqueId, followEvent.avatarUrl)
                 raceGameController.onFollow(
@@ -397,7 +403,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.Default) {
             webSocketManager.likeEvents.collect { likeEvent ->
                 val resolvedAvatar = resolveForwardedAvatar(likeEvent.username, likeEvent.uniqueId, likeEvent.avatarUrl)
                 raceGameController.onLike(
@@ -1337,6 +1343,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     companion object {
         private const val GIFT_DURATION_MS = 4000L
         private const val JOIN_BANNER_DURATION_MS = 3000L
+        private const val WS_UI_THROTTLE_MS = 180L
         private const val RACE_AUDIO_PREFS_NAME = "denz_race_audio_prefs"
         private const val STUDIO_PREFS_NAME = "denz_studio_prefs"
         private const val LIVE_PREFS_NAME = "denz_live_prefs"

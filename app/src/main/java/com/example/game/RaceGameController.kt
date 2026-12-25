@@ -3187,6 +3187,8 @@ class RaceGameController(
 
         val stateSnapshot = _state.value
         if (stateSnapshot.status != RaceStatus.RUNNING || stateSnapshot.participants.isEmpty()) return
+        // Batasi maksimal 1 efek aktif per jenis (1 bom & 1 petir) agar layar ringan 60fps
+        if (stateSnapshot.activeSabotages.any { it.kind == kind }) return
 
         val sortedStandings = stateSnapshot.participants.sortedWith(raceRankingComparator)
         val activeRunners = sortedStandings.filter { !it.isFinished }
@@ -3545,7 +3547,7 @@ class RaceGameController(
         private const val SABOTAGE_COOLDOWN_MS = 4_000L
         private const val SABOTAGE_BOMB_STUN_SEC = 2.5f
         private const val SABOTAGE_LIGHTNING_STUN_SEC = 2.3f
-        private const val MAX_CONCURRENT_SABOTAGES = 4
+        private const val MAX_CONCURRENT_SABOTAGES = 2
         private const val SPRINT_MODE_MULTIPLIER = 2.0f
         private const val BREAKING_BANNER_DURATION_MS = 4_500L
     }

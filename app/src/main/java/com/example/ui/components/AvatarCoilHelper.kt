@@ -50,7 +50,7 @@ fun installTikTokAvatarImageLoader(context: Context) {
         .okHttpClient(okHttpClient)
         .memoryCache {
             MemoryCache.Builder(appContext)
-                .maxSizePercent(0.20)
+                .maxSizePercent(0.16)
                 .build()
         }
         .diskCache {
@@ -60,6 +60,7 @@ fun installTikTokAvatarImageLoader(context: Context) {
                 .build()
         }
         .respectCacheHeaders(false)
+        .crossfade(false)
         .build()
 
     Coil.setImageLoader(imageLoader)
@@ -69,9 +70,10 @@ fun buildAvatarImageRequest(
     context: Context,
     avatarUrl: String,
     sizePx: Int = 96,
-    crossfade: Boolean = true
+    crossfade: Boolean = false
 ): ImageRequest {
     val normalized = normalizeAvatarRequestUrl(avatarUrl)
+    val clampedSize = if (sizePx > 0) sizePx.coerceAtMost(96) else 96
     return ImageRequest.Builder(context)
         .data(normalized)
         .addHeader("User-Agent", TIKTOK_AVATAR_USER_AGENT)
@@ -81,11 +83,9 @@ fun buildAvatarImageRequest(
             if (lower.contains("tiktok") || lower.contains("bytedance") || lower.contains("ibytedtos")) {
                 addHeader("Referer", TIKTOK_REFERER)
             }
-            if (sizePx > 0) {
-                size(sizePx)
-            }
+            size(clampedSize, clampedSize)
         }
-        .crossfade(crossfade)
+        .crossfade(false)
         .build()
 }
 

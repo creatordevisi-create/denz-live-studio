@@ -603,6 +603,10 @@ class IndonesianTtsManager(
 
     private fun enqueueLocked(item: QueuedUtterance) {
         if (pendingQueue.size >= MAX_QUEUE_SIZE) {
+            if (item.priority == PRIORITY_LOW) {
+                // Antrean penuh: abaikan sapaan member masuk agar tidak memblokir memori dan CPU
+                return
+            }
             val lowestIdx = pendingQueue.indexOfFirst { it.priority == PRIORITY_LOW }
             if (lowestIdx >= 0) {
                 pendingQueue.removeAt(lowestIdx)
@@ -726,7 +730,7 @@ class IndonesianTtsManager(
         const val COMMENTARY_COOLDOWN_MS = 4_500L
         const val TUG_COMMENTARY_COOLDOWN_MS = 1_600L
         const val USER_DEDUPE_WINDOW_MS = 15_000L
-        const val MAX_QUEUE_SIZE = 32
+        const val MAX_QUEUE_SIZE = 3
     }
 }
 

@@ -60,7 +60,7 @@ private val CommentJoinCardTeal = Color(0xFF142B36)
 private val CommentUsernameBlue = Color(0xFF7AD7F0)
 private val CommentRoseHighlight = Color(0xFFFF6B8A)
 
-private const val MAX_VISIBLE_RACE_COMMENTS = 20
+private const val MAX_VISIBLE_RACE_COMMENTS = 25
 
 /**
  * Panel kanan melayang gaya Sport Broadcast Pro: "KOMENTAR LIVE"
@@ -360,8 +360,8 @@ private fun RaceLiveCommentBubble(item: TikTokComment) {
                         buildAvatarImageRequest(
                             context = context,
                             avatarUrl = item.avatarUrl,
-                            sizePx = 64,
-                            crossfade = true
+                            sizePx = 96,
+                            crossfade = false
                         )
                     }
                     AsyncImage(

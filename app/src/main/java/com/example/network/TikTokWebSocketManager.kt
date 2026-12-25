@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +40,19 @@ import java.util.concurrent.TimeUnit
 class TikTokWebSocketManager {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val parseScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val incomingJsonQueue = Channel<String>(
+        capacity = 256,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+
+    init {
+        parseScope.launch {
+            for (rawFrame in incomingJsonQueue) {
+                handleIncomingJson(rawFrame)
+            }
+        }
+    }
 
     private var hasInitializedClient = false
     private val client: OkHttpClient by lazy {
@@ -362,7 +376,8 @@ class TikTokWebSocketManager {
                     socketGeneration == generation && this@TikTokWebSocketManager.webSocket === webSocket
                 }
                 if (!isActive) return
-                handleIncomingJson(text)
+                // Antrekan ke Dispatchers.Default agar thread pembaca & Main thread tidak pernah freeze saat banjir penonton
+                incomingJsonQueue.trySend(text)
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -1360,6 +1375,7 @@ class TikTokWebSocketManager {
 
     fun release() {
         disconnect()
+        incomingJsonQueue.close()
         if (hasInitializedClient) {
             client.dispatcher.executorService.shutdown()
         }
@@ -1367,7 +1383,7 @@ class TikTokWebSocketManager {
 
     companion object {
         private const val TAG = "TikTokWS"
-        private const val MAX_COMMENTS = 20
+        private const val MAX_COMMENTS = 25
         private const val MAX_LOG_LINES = 10
         private const val LIVE_AUTO_RETRY_MS = 3_000L
         private const val RECONNECT_INITIAL_DELAY_MS = 3_000L
