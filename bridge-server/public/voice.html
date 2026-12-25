@@ -1,0 +1,1111 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#080D16" />
+  <title>Ruang Suara Penonton • DenzLiveStudio</title>
+  <style>
+    :root {
+      --bg-deep: #070B13;
+      --bg-stadium: #0D1524;
+      --card-bg: rgba(16, 24, 39, 0.94);
+      --card-border: rgba(251, 191, 36, 0.28);
+      --surface-alt: rgba(255, 255, 255, 0.05);
+      --text-primary: #F8FAFC;
+      --text-secondary: #94A3B8;
+      --gold: #FBBF24;
+      --gold-dark: #D97706;
+      --red: #EF4444;
+      --red-dark: #B91C1C;
+      --green: #22C55E;
+      --green-dark: #15803D;
+      --amber: #F59E0B;
+      --blue: #38BDF8;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      min-height: 100vh;
+      min-height: 100dvh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      color: var(--text-primary);
+      background:
+        radial-gradient(ellipse 90% 45% at 50% 0%, rgba(251, 191, 36, 0.14), transparent 60%),
+        radial-gradient(ellipse 70% 50% at 15% 15%, rgba(239, 68, 68, 0.14), transparent 55%),
+        radial-gradient(ellipse 70% 50% at 85% 20%, rgba(56, 189, 248, 0.12), transparent 55%),
+        linear-gradient(180deg, var(--bg-stadium) 0%, var(--bg-deep) 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 16px calc(24px + env(safe-area-inset-bottom));
+    }
+
+    .container {
+      width: 100%;
+      max-width: 440px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 2px;
+    }
+
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #DC2626, #B91C1C);
+      color: #FFFFFF;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      box-shadow: 0 4px 16px rgba(220, 38, 38, 0.35);
+    }
+
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #FFFFFF;
+      animation: pulse 1.4s ease-in-out infinite;
+    }
+
+    .capacity-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      color: #E2E8F0;
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .card {
+      position: relative;
+      overflow: hidden;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 20px;
+      padding: 22px 20px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(12px);
+    }
+
+    .card::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 4px;
+      background: linear-gradient(90deg, var(--red), var(--gold), var(--red));
+    }
+
+    .brand-header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .mic-emblem {
+      width: 52px;
+      height: 52px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, rgba(251, 191, 36, 0.22), rgba(239, 68, 68, 0.22));
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 26px;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      line-height: 1.2;
+      color: var(--text-primary);
+    }
+
+    .brand-subtitle {
+      font-size: 13px;
+      color: var(--gold);
+      font-weight: 600;
+      margin-top: 2px;
+    }
+
+    .status-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: rgba(2, 6, 23, 0.55);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      margin-bottom: 18px;
+    }
+
+    .status-label {
+      font-size: 12px;
+      color: var(--text-secondary);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 800;
+      white-space: nowrap;
+      border: 1px solid transparent;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .status-idle {
+      background: rgba(148, 163, 184, 0.14);
+      color: #CBD5E1;
+      border-color: rgba(148, 163, 184, 0.25);
+    }
+    .status-idle .status-dot { background: #94A3B8; }
+
+    .status-connecting {
+      background: rgba(56, 189, 248, 0.14);
+      color: #7DD3FC;
+      border-color: rgba(56, 189, 248, 0.35);
+    }
+    .status-connecting .status-dot {
+      background: var(--blue);
+      animation: pulse 1s ease-in-out infinite;
+    }
+
+    .status-connected {
+      background: rgba(34, 197, 94, 0.16);
+      color: #86EFAC;
+      border-color: rgba(34, 197, 94, 0.45);
+    }
+    .status-connected .status-dot {
+      background: var(--green);
+      box-shadow: 0 0 8px rgba(34, 197, 94, 0.8);
+      animation: pulse 1.6s ease-in-out infinite;
+    }
+
+    .status-muted-host {
+      background: rgba(245, 158, 11, 0.18);
+      color: #FCD34D;
+      border-color: rgba(245, 158, 11, 0.5);
+    }
+    .status-muted-host .status-dot { background: var(--amber); }
+
+    .status-full {
+      background: rgba(239, 68, 68, 0.18);
+      color: #FCA5A5;
+      border-color: rgba(239, 68, 68, 0.5);
+    }
+    .status-full .status-dot { background: var(--red); }
+
+    .input-group {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin-bottom: 16px;
+    }
+
+    label {
+      font-size: 13px;
+      font-weight: 700;
+      color: #E2E8F0;
+    }
+
+    .input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .input-prefix {
+      position: absolute;
+      left: 14px;
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--gold);
+      pointer-events: none;
+    }
+
+    input[type="text"] {
+      width: 100%;
+      height: 52px;
+      padding: 0 14px 0 34px;
+      border-radius: 14px;
+      border: 1.5px solid rgba(148, 163, 184, 0.28);
+      background: rgba(2, 6, 23, 0.7);
+      color: var(--text-primary);
+      font-size: 16px;
+      font-weight: 600;
+      outline: none;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+
+    input[type="text"]::placeholder {
+      color: #64748B;
+      font-weight: 500;
+    }
+
+    input[type="text"]:focus {
+      border-color: var(--gold);
+      box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.2);
+    }
+
+    .btn {
+      width: 100%;
+      min-height: 56px;
+      border: none;
+      border-radius: 15px;
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.01em;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      transition: transform 0.12s ease, opacity 0.2s ease, filter 0.2s ease;
+    }
+
+    .btn:active:not(:disabled) {
+      transform: scale(0.98);
+    }
+
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .btn-join {
+      background: linear-gradient(135deg, #22C55E 0%, #16A34A 100%);
+      color: #052E16;
+      box-shadow: 0 10px 26px rgba(34, 197, 94, 0.35);
+    }
+
+    .btn-mute {
+      background: linear-gradient(135deg, #FBBF24 0%, #D97706 100%);
+      color: #1E1302;
+      box-shadow: 0 8px 22px rgba(245, 158, 11, 0.3);
+    }
+
+    .btn-mute.is-muted {
+      background: linear-gradient(135deg, #38BDF8 0%, #0284C7 100%);
+      color: #FFFFFF;
+      box-shadow: 0 8px 22px rgba(56, 189, 248, 0.3);
+    }
+
+    .btn-leave {
+      background: rgba(239, 68, 68, 0.16);
+      color: #FCA5A5;
+      border: 1.5px solid rgba(239, 68, 68, 0.5);
+      min-height: 50px;
+    }
+
+    .active-panel {
+      display: none;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .active-user-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: var(--surface-alt);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .active-user-name {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--gold);
+      word-break: break-all;
+    }
+
+    .active-user-role {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    .meter-wrap {
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      height: 28px;
+      flex-shrink: 0;
+    }
+
+    .meter-bar {
+      width: 5px;
+      height: 6px;
+      border-radius: 99px;
+      background: var(--green);
+      transition: height 0.08s ease, background 0.2s ease;
+    }
+
+    .meter-wrap.muted .meter-bar {
+      background: #64748B;
+      height: 5px !important;
+    }
+
+    .message-banner {
+      display: none;
+      margin-top: 12px;
+      padding: 11px 13px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.4;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.38);
+      color: #FECACA;
+    }
+
+    .message-banner.info {
+      background: rgba(56, 189, 248, 0.14);
+      border-color: rgba(56, 189, 248, 0.35);
+      color: #BAE6FD;
+    }
+
+    .roster-card {
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      border-radius: 16px;
+      padding: 14px 16px;
+    }
+
+    .roster-title {
+      font-size: 11px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-secondary);
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .roster-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      list-style: none;
+    }
+
+    .roster-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .roster-empty {
+      font-size: 13px;
+      color: #64748B;
+      text-align: center;
+      padding: 6px 0;
+    }
+
+    .roster-state {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(34, 197, 94, 0.16);
+      color: #86EFAC;
+    }
+
+    .roster-state.muted {
+      background: rgba(245, 158, 11, 0.18);
+      color: #FCD34D;
+    }
+
+    .hint-footer {
+      text-align: center;
+      font-size: 12px;
+      color: #64748B;
+      line-height: 1.5;
+      padding: 0 6px;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <div class="top-bar">
+      <div class="live-pill">
+        <span class="live-dot"></span>
+        <span>LIVE • VOICE ROOM</span>
+      </div>
+      <div class="capacity-chip" id="capacityChip">🎙️ 0/5 Pembicara</div>
+    </div>
+
+    <section class="card">
+      <div class="brand-header">
+        <div class="mic-emblem" aria-hidden="true">🎙️</div>
+        <div>
+          <h1 class="brand-title">Ruang Suara Penonton</h1>
+          <p class="brand-subtitle">DenzLiveStudio • Broadcast Audio</p>
+        </div>
+      </div>
+
+      <div class="status-box" aria-live="polite">
+        <span class="status-label">Status</span>
+        <span class="status-badge status-idle" id="statusBadge">
+          <span class="status-dot"></span>
+          <span id="statusText">Siap Bergabung</span>
+        </span>
+      </div>
+
+      <div id="joinPanel">
+        <div class="input-group">
+          <label for="usernameInput">Username TikTok (wajib diisi)</label>
+          <div class="input-wrap">
+            <span class="input-prefix" aria-hidden="true">@</span>
+            <input
+              id="usernameInput"
+              type="text"
+              maxlength="32"
+              autocomplete="username"
+              autocapitalize="none"
+              spellcheck="false"
+              placeholder="contoh: budi.santoso"
+            />
+          </div>
+        </div>
+        <button type="button" class="btn btn-join" id="joinBtn">
+          <span>🎙️ Masuk Ngobrol</span>
+        </button>
+      </div>
+
+      <div id="activePanel" class="active-panel">
+        <div class="active-user-banner">
+          <div>
+            <div class="active-user-name" id="activeUserName">@penonton</div>
+            <div class="active-user-role" id="activeUserHint">Audio dikirim langsung ke Host</div>
+          </div>
+          <div class="meter-wrap" id="audioMeter" aria-hidden="true">
+            <div class="meter-bar"></div>
+            <div class="meter-bar"></div>
+            <div class="meter-bar"></div>
+            <div class="meter-bar"></div>
+            <div class="meter-bar"></div>
+          </div>
+        </div>
+
+        <button type="button" class="btn btn-mute" id="muteBtn">
+          🔇 Mute Mic Saya
+        </button>
+        <button type="button" class="btn btn-leave" id="leaveBtn">
+          Keluar
+        </button>
+      </div>
+
+      <div class="message-banner" id="messageBanner" role="alert"></div>
+    </section>
+
+    <section class="roster-card">
+      <div class="roster-title">
+        <span>Pembicara Aktif</span>
+        <span id="hostStatusLabel">Host: Menunggu</span>
+      </div>
+      <ul class="roster-list" id="rosterList">
+        <li class="roster-empty">Belum ada penonton yang bicara.</li>
+      </ul>
+    </section>
+
+    <p class="hint-footer">
+      Maksimal 5 pembicara bersamaan agar suara tetap jernih dan hemat kuota.
+      Gunakan headset untuk menghindari gema saat siaran langsung.
+    </p>
+  </main>
+
+  <script>
+    (function () {
+      const ICE_SERVERS = [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' }
+      ];
+
+      const joinPanel = document.getElementById('joinPanel');
+      const activePanel = document.getElementById('activePanel');
+      const usernameInput = document.getElementById('usernameInput');
+      const joinBtn = document.getElementById('joinBtn');
+      const muteBtn = document.getElementById('muteBtn');
+      const leaveBtn = document.getElementById('leaveBtn');
+      const statusBadge = document.getElementById('statusBadge');
+      const statusText = document.getElementById('statusText');
+      const capacityChip = document.getElementById('capacityChip');
+      const hostStatusLabel = document.getElementById('hostStatusLabel');
+      const activeUserName = document.getElementById('activeUserName');
+      const activeUserHint = document.getElementById('activeUserHint');
+      const messageBanner = document.getElementById('messageBanner');
+      const rosterList = document.getElementById('rosterList');
+      const audioMeter = document.getElementById('audioMeter');
+      const meterBars = Array.from(audioMeter.querySelectorAll('.meter-bar'));
+
+      let ws = null;
+      let localStream = null;
+      let pc = null;
+      let audioCtx = null;
+      let analyser = null;
+      let meterRafId = null;
+
+      let myPeerId = null;
+      let myUsername = '';
+      let maxSpeakers = 5;
+      let selfMuted = false;
+      let mutedByHost = false;
+      let hostOnline = false;
+      let pendingRemoteCandidates = [];
+      let manualLeave = false;
+      let specialDisconnectStatus = null;
+
+      // Prefill username from URL query parameter if provided
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const initialUser = params.get('username') || params.get('user');
+        if (initialUser) {
+          usernameInput.value = cleanUsername(initialUser);
+        }
+      } catch (_) {}
+
+      function cleanUsername(raw) {
+        return String(raw || '').trim().replace(/^@+/, '').slice(0, 32);
+      }
+
+      function setStatus(label, variant) {
+        statusText.textContent = label;
+        statusBadge.className = 'status-badge ' + variant;
+      }
+
+      function showMessage(text, isInfo) {
+        if (!text) {
+          messageBanner.style.display = 'none';
+          messageBanner.textContent = '';
+          return;
+        }
+        messageBanner.textContent = text;
+        messageBanner.className = isInfo ? 'message-banner info' : 'message-banner';
+        messageBanner.style.display = 'block';
+      }
+
+      function updateMuteUI() {
+        const track = localStream && localStream.getAudioTracks()[0];
+        const effectiveMuted = selfMuted || mutedByHost;
+
+        if (track) {
+          track.enabled = !effectiveMuted;
+        }
+
+        audioMeter.classList.toggle('muted', effectiveMuted);
+
+        if (mutedByHost) {
+          setStatus('Dibisukan Host', 'status-muted-host');
+          muteBtn.disabled = true;
+          muteBtn.textContent = '🔇 Dibisukan Host';
+          muteBtn.classList.remove('is-muted');
+          activeUserHint.textContent = 'Host sementara membisukan mikrofon kamu';
+        } else {
+          muteBtn.disabled = false;
+          if (myPeerId) {
+            setStatus('Terhubung', 'status-connected');
+          }
+          if (selfMuted) {
+            muteBtn.textContent = '🎙️ Nyalakan Mic Saya';
+            muteBtn.classList.add('is-muted');
+            activeUserHint.textContent = 'Mikrofon kamu sedang dimute';
+          } else {
+            muteBtn.textContent = '🔇 Mute Mic Saya';
+            muteBtn.classList.remove('is-muted');
+            activeUserHint.textContent = hostOnline
+              ? 'Suaramu tersambung ke Host siaran'
+              : 'Menunggu Host DenzLiveStudio online...';
+          }
+        }
+      }
+
+      function updateRoster(speakers, limit, isHostOnline) {
+        if (typeof limit === 'number' && limit > 0) {
+          maxSpeakers = limit;
+        }
+        if (typeof isHostOnline === 'boolean') {
+          hostOnline = isHostOnline;
+        }
+
+        const list = Array.isArray(speakers) ? speakers : [];
+        capacityChip.textContent = `🎙️ ${list.length}/${maxSpeakers} Pembicara`;
+        hostStatusLabel.textContent = hostOnline ? 'Host: Online ●' : 'Host: Menunggu';
+        hostStatusLabel.style.color = hostOnline ? '#86EFAC' : '#94A3B8';
+
+        while (rosterList.firstChild) {
+          rosterList.removeChild(rosterList.firstChild);
+        }
+
+        if (list.length === 0) {
+          const empty = document.createElement('li');
+          empty.className = 'roster-empty';
+          empty.textContent = 'Belum ada penonton yang bicara.';
+          rosterList.appendChild(empty);
+          return;
+        }
+
+        list.forEach((sp) => {
+          const item = document.createElement('li');
+          item.className = 'roster-item';
+
+          const nameSpan = document.createElement('span');
+          const isMe = myPeerId && sp.peerId === myPeerId;
+          nameSpan.textContent = '@' + (sp.username || 'penonton') + (isMe ? ' (Kamu)' : '');
+          nameSpan.style.color = isMe ? '#FBBF24' : '#F8FAFC';
+
+          const stateSpan = document.createElement('span');
+          stateSpan.className = 'roster-state';
+          if (sp.mutedByHost) {
+            stateSpan.textContent = 'Dibisukan Host';
+            stateSpan.classList.add('muted');
+          } else if (sp.selfMuted) {
+            stateSpan.textContent = 'Mute';
+            stateSpan.classList.add('muted');
+          } else {
+            stateSpan.textContent = 'Bicara';
+          }
+
+          item.appendChild(nameSpan);
+          item.appendChild(stateSpan);
+          rosterList.appendChild(item);
+        });
+      }
+
+      function startAudioMeter(stream) {
+        stopAudioMeter();
+        try {
+          const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
+          if (!AudioContextCtor) return;
+          audioCtx = new AudioContextCtor();
+          const source = audioCtx.createMediaStreamSource(stream);
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 64;
+          source.connect(analyser);
+
+          const data = new Uint8Array(analyser.frequencyBinCount);
+          const render = () => {
+            if (!analyser) return;
+            analyser.getByteFrequencyData(data);
+            const avg = data.reduce((sum, v) => sum + v, 0) / data.length;
+            const norm = Math.min(1, avg / 90);
+            meterBars.forEach((bar, idx) => {
+              const weight = idx === 2 ? 1.0 : idx === 1 || idx === 3 ? 0.78 : 0.55;
+              const h = 5 + Math.round(norm * weight * 23);
+              bar.style.height = h + 'px';
+            });
+            meterRafId = requestAnimationFrame(render);
+          };
+          render();
+        } catch (_) {}
+      }
+
+      function stopAudioMeter() {
+        if (meterRafId) {
+          cancelAnimationFrame(meterRafId);
+          meterRafId = null;
+        }
+        analyser = null;
+        if (audioCtx) {
+          audioCtx.close().catch(() => {});
+          audioCtx = null;
+        }
+        meterBars.forEach((bar) => {
+          bar.style.height = '6px';
+        });
+      }
+
+      function closePeerConnection() {
+        pendingRemoteCandidates = [];
+        if (pc) {
+          try {
+            pc.onicecandidate = null;
+            pc.onconnectionstatechange = null;
+            pc.close();
+          } catch (_) {}
+          pc = null;
+        }
+      }
+
+      function stopLocalStream() {
+        stopAudioMeter();
+        if (localStream) {
+          localStream.getTracks().forEach((track) => {
+            try { track.stop(); } catch (_) {}
+          });
+          localStream = null;
+        }
+      }
+
+      function cleanupAll(options) {
+        const keepStatus = options && options.keepStatus;
+        closePeerConnection();
+        stopLocalStream();
+
+        if (ws) {
+          const oldWs = ws;
+          ws = null;
+          try {
+            oldWs.onopen = null;
+            oldWs.onmessage = null;
+            oldWs.onerror = null;
+            oldWs.onclose = null;
+            if (oldWs.readyState === WebSocket.OPEN || oldWs.readyState === WebSocket.CONNECTING) {
+              oldWs.close();
+            }
+          } catch (_) {}
+        }
+
+        myPeerId = null;
+        selfMuted = false;
+        mutedByHost = false;
+
+        joinPanel.classList.remove('hidden');
+        activePanel.style.display = 'none';
+        joinBtn.disabled = false;
+        usernameInput.disabled = false;
+
+        if (!keepStatus) {
+          setStatus('Siap Bergabung', 'status-idle');
+        }
+      }
+
+      function sendWs(payload) {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify(payload));
+        }
+      }
+
+      async function createAndSendOffer() {
+        if (!localStream || !ws || ws.readyState !== WebSocket.OPEN) return;
+        closePeerConnection();
+
+        try {
+          pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+
+          localStream.getTracks().forEach((track) => {
+            pc.addTrack(track, localStream);
+          });
+
+          pc.onicecandidate = (event) => {
+            if (event.candidate) {
+              sendWs({
+                type: 'ice-candidate',
+                candidate: event.candidate
+              });
+            }
+          };
+
+          pc.onconnectionstatechange = () => {
+            if (!pc) return;
+            if (pc.connectionState === 'connected' && !mutedByHost) {
+              setStatus('Terhubung', 'status-connected');
+            }
+          };
+
+          const offer = await pc.createOffer({ offerToReceiveAudio: false, offerToReceiveVideo: false });
+          await pc.setLocalDescription(offer);
+
+          sendWs({
+            type: 'offer',
+            sdp: pc.localDescription
+          });
+        } catch (err) {
+          showMessage('Gagal menyiapkan jalur audio WebRTC: ' + (err && err.message ? err.message : 'Error'), false);
+        }
+      }
+
+      async function handleRemoteAnswer(sdp) {
+        if (!pc || !sdp) return;
+        try {
+          await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+          while (pendingRemoteCandidates.length > 0) {
+            const candidate = pendingRemoteCandidates.shift();
+            await pc.addIceCandidate(new RTCIceCandidate(candidate));
+          }
+        } catch (_) {}
+      }
+
+      async function handleRemoteCandidate(candidate) {
+        if (!candidate) return;
+        if (pc && pc.remoteDescription) {
+          try {
+            await pc.addIceCandidate(new RTCIceCandidate(candidate));
+          } catch (_) {}
+        } else {
+          pendingRemoteCandidates.push(candidate);
+        }
+      }
+
+      async function joinVoiceRoom() {
+        showMessage('', false);
+        specialDisconnectStatus = null;
+        manualLeave = false;
+
+        const cleaned = cleanUsername(usernameInput.value);
+        if (!cleaned) {
+          showMessage('Username TikTok wajib diisi sebelum masuk ruang suara.', false);
+          usernameInput.focus();
+          return;
+        }
+        usernameInput.value = cleaned;
+        myUsername = cleaned;
+
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showMessage('Browser ini tidak mendukung akses mikrofon (pastikan membuka via HTTPS).', false);
+          return;
+        }
+
+        joinBtn.disabled = true;
+        usernameInput.disabled = true;
+        setStatus('Meminta Izin Mic...', 'status-connecting');
+
+        try {
+          localStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true
+            },
+            video: false
+          });
+        } catch (err) {
+          joinBtn.disabled = false;
+          usernameInput.disabled = false;
+          setStatus('Izin Mic Ditolak', 'status-full');
+          showMessage('Izin mikrofon diperlukan untuk berbicara. Izinkan akses mic di pengaturan browser lalu coba lagi.', false);
+          return;
+        }
+
+        setStatus('Menghubungkan...', 'status-connecting');
+
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const wsUrl = protocol + '//' + window.location.host + '/voice-ws';
+
+        try {
+          ws = new WebSocket(wsUrl);
+        } catch (err) {
+          cleanupAll({ keepStatus: true });
+          setStatus('Gagal Terhubung', 'status-full');
+          showMessage('Tidak dapat membuka koneksi Ruang Suara.', false);
+          return;
+        }
+
+        ws.onopen = () => {
+          sendWs({ type: 'join', username: myUsername });
+        };
+
+        ws.onmessage = async (event) => {
+          let msg;
+          try {
+            msg = JSON.parse(event.data);
+          } catch (_) {
+            return;
+          }
+
+          switch (msg.type) {
+            case 'joined':
+              myPeerId = msg.peerId;
+              hostOnline = Boolean(msg.hostOnline);
+              selfMuted = false;
+              mutedByHost = false;
+              if (typeof msg.maxSpeakers === 'number') maxSpeakers = msg.maxSpeakers;
+
+              activeUserName.textContent = '@' + (msg.username || myUsername);
+              joinPanel.classList.add('hidden');
+              activePanel.style.display = 'flex';
+              startAudioMeter(localStream);
+              updateMuteUI();
+
+              if (hostOnline) {
+                showMessage('', false);
+                await createAndSendOffer();
+              } else {
+                showMessage('Kamu sudah masuk antrean suara. Menunggu Host DenzLiveStudio mengaktifkan penerimaan suara.', true);
+              }
+              break;
+
+            case 'room-full':
+              specialDisconnectStatus = 'full';
+              setStatus('Ruangan Penuh', 'status-full');
+              showMessage(msg.message || `Ruangan Penuh! Maksimal ${maxSpeakers} pembicara bersamaan. Coba lagi sebentar lagi.`, false);
+              cleanupAll({ keepStatus: true });
+              break;
+
+            case 'host-status':
+              hostOnline = Boolean(msg.online);
+              hostStatusLabel.textContent = hostOnline ? 'Host: Online ●' : 'Host: Menunggu';
+              hostStatusLabel.style.color = hostOnline ? '#86EFAC' : '#94A3B8';
+              if (myPeerId) {
+                if (hostOnline) {
+                  showMessage('', false);
+                  await createAndSendOffer();
+                } else {
+                  closePeerConnection();
+                  showMessage('Koneksi Host sedang terputus. Tetap di halaman ini, suara akan tersambung otomatis saat Host kembali.', true);
+                }
+                updateMuteUI();
+              }
+              break;
+
+            case 'answer':
+              await handleRemoteAnswer(msg.sdp);
+              break;
+
+            case 'ice-candidate':
+              await handleRemoteCandidate(msg.candidate);
+              break;
+
+            case 'host-mute':
+              mutedByHost = Boolean(msg.muted);
+              if (mutedByHost) {
+                showMessage('Mikrofon kamu dibisukan sementara oleh Host.', true);
+              } else {
+                showMessage('', false);
+              }
+              updateMuteUI();
+              break;
+
+            case 'kicked':
+              specialDisconnectStatus = 'kicked';
+              setStatus('Dikeluarkan Host', 'status-full');
+              showMessage(msg.reason || 'Kamu telah dikeluarkan dari Ruang Suara oleh Host.', false);
+              cleanupAll({ keepStatus: true });
+              break;
+
+            case 'roster':
+              updateRoster(msg.speakers, msg.maxSpeakers, msg.hostOnline);
+              break;
+
+            case 'error':
+              showMessage(msg.message || 'Terjadi kesalahan pada Ruang Suara.', false);
+              break;
+          }
+        };
+
+        ws.onerror = () => {
+          if (!manualLeave && !specialDisconnectStatus) {
+            showMessage('Gangguan jaringan saat menghubungkan ke Ruang Suara.', false);
+          }
+        };
+
+        ws.onclose = () => {
+          if (manualLeave || specialDisconnectStatus) return;
+          setStatus('Terputus', 'status-idle');
+          cleanupAll({ keepStatus: true });
+          showMessage('Koneksi ke Ruang Suara terputus. Ketuk "Masuk Ngobrol" untuk bergabung kembali.', false);
+        };
+      }
+
+      joinBtn.addEventListener('click', joinVoiceRoom);
+      usernameInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          joinVoiceRoom();
+        }
+      });
+
+      muteBtn.addEventListener('click', () => {
+        if (mutedByHost || !myPeerId) return;
+        selfMuted = !selfMuted;
+        sendWs({ type: 'self-mute', muted: selfMuted });
+        updateMuteUI();
+      });
+
+      leaveBtn.addEventListener('click', () => {
+        manualLeave = true;
+        showMessage('', false);
+        sendWs({ type: 'leave' });
+        cleanupAll({ keepStatus: false });
+      });
+
+      // Fetch initial room capacity & status so UI shows accurate count before joining
+      fetch('/health')
+        .then((res) => res.ok ? res.json() : null)
+        .then((data) => {
+          if (!data) return;
+          const count = typeof data.voiceSpeakers === 'number' ? data.voiceSpeakers : 0;
+          const limit = typeof data.maxVoiceSpeakers === 'number' ? data.maxVoiceSpeakers : 5;
+          maxSpeakers = limit;
+          capacityChip.textContent = `🎙️ ${count}/${limit} Pembicara`;
+          if (typeof data.hostOnline === 'boolean') {
+            hostOnline = data.hostOnline;
+            hostStatusLabel.textContent = hostOnline ? 'Host: Online ●' : 'Host: Menunggu';
+            hostStatusLabel.style.color = hostOnline ? '#86EFAC' : '#94A3B8';
+          }
+          if (count >= limit && !myPeerId) {
+            setStatus('Ruangan Penuh', 'status-full');
+          }
+        })
+        .catch(() => {});
+
+      window.addEventListener('pagehide', () => {
+        manualLeave = true;
+        sendWs({ type: 'leave' });
+        cleanupAll({ keepStatus: true });
+      });
+    })();
+  </script>
+</body>
+</html>
