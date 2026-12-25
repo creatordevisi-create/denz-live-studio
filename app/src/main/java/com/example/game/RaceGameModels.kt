@@ -86,6 +86,7 @@ data class RaceGameSettings(
     val maxParticipantsPerRound: Int = 0, // 0 = Tak Terbatas
     val includeHostRunner: Boolean = true,
     val showLeaderboardTicker: Boolean = true,
+    val showCommentsPanel: Boolean = true,
     val bgmVolume: Float = 0.35f,
     val sfxVolume: Float = 0.65f,
     val ttsVolume: Float = 0.80f,

@@ -123,6 +123,7 @@ fun RaceGameSettingsSheet(
     var maxPerRound by rememberSaveable(settings) { mutableStateOf(settings.maxParticipantsPerRound) }
     var includeHostRunner by rememberSaveable(settings) { mutableStateOf(settings.includeHostRunner) }
     var showLeaderboardTicker by rememberSaveable(settings) { mutableStateOf(settings.showLeaderboardTicker) }
+    var showCommentsPanel by rememberSaveable(settings) { mutableStateOf(settings.showCommentsPanel) }
     var isSoundMuted by rememberSaveable(settings) { mutableStateOf(settings.isSoundMuted) }
     var bgmVolume by rememberSaveable(settings) { mutableFloatStateOf(settings.bgmVolume) }
     var sfxVolume by rememberSaveable(settings) { mutableFloatStateOf(settings.sfxVolume) }
@@ -481,6 +482,38 @@ fun RaceGameSettingsSheet(
                         modifier = Modifier.testTag("race_switch_show_ticker")
                     )
                 }
+                HorizontalDivider(
+                    color = StudioOutline.copy(alpha = 0.45f),
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = stringResource(R.string.race_label_show_comments),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = stringResource(R.string.race_label_show_comments_desc),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = showCommentsPanel,
+                        onCheckedChange = { showCommentsPanel = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = StudioCharcoal,
+                            checkedTrackColor = TikTokCyan
+                        ),
+                        modifier = Modifier.testTag("race_switch_show_comments")
+                    )
+                }
             }
 
             // Pengaturan Audio Game (Backsound & SFX)
@@ -681,6 +714,7 @@ fun RaceGameSettingsSheet(
                             maxParticipantsPerRound = maxPerRound,
                             includeHostRunner = includeHostRunner,
                             showLeaderboardTicker = showLeaderboardTicker,
+                            showCommentsPanel = showCommentsPanel,
                             bgmVolume = bgmVolume,
                             sfxVolume = sfxVolume,
                             ttsVolume = ttsVolume,

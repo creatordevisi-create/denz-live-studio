@@ -198,7 +198,8 @@ class RaceGameController(
         bgmVolume: Float,
         sfxVolume: Float,
         ttsVolume: Float,
-        isSoundMuted: Boolean
+        isSoundMuted: Boolean,
+        showCommentsPanel: Boolean = true
     ) {
         _state.update { current ->
             current.copy(
@@ -206,7 +207,8 @@ class RaceGameController(
                     bgmVolume = bgmVolume.coerceIn(0f, 1f),
                     sfxVolume = sfxVolume.coerceIn(0f, 1f),
                     ttsVolume = ttsVolume.coerceIn(0f, 1f),
-                    isSoundMuted = isSoundMuted
+                    isSoundMuted = isSoundMuted,
+                    showCommentsPanel = showCommentsPanel
                 )
             )
         }
@@ -250,6 +252,20 @@ class RaceGameController(
         showNotice(
             if (isNowShown) "Klasemen Live ditampilkan" else "Klasemen Live disembunyikan"
         )
+    }
+
+    fun toggleCommentsPanel(): Boolean {
+        var isNowShown = true
+        _state.update { current ->
+            isNowShown = !current.settings.showCommentsPanel
+            current.copy(
+                settings = current.settings.copy(showCommentsPanel = isNowShown)
+            )
+        }
+        showNotice(
+            if (isNowShown) "Panel Komentar ditampilkan" else "Mode Hanya Klasemen aktif"
+        )
+        return isNowShown
     }
 
     fun toggleSoundMute() {
@@ -896,7 +912,11 @@ class RaceGameController(
             }
             return
         }
-        if (current.settings.registrationMode != RaceRegistrationMode.AUTO_JOIN) {
+        val inRaceOrQueue = current.participants.any { matchesRunnerIdentity(it, key, cleanName, uniqueId) } ||
+            current.waitingQueue.any { matchesRunnerIdentity(it, key, cleanName, uniqueId) }
+        val allowJoin = current.settings.registrationMode == RaceRegistrationMode.AUTO_JOIN ||
+            current.everJoinedUsers.any { it == key || it == normalizeRaceUserKey(cleanName) }
+        if (!inRaceOrQueue && !allowJoin) {
             refreshParticipantIdentityIfBetter(key, cleanName, uniqueId, resolvedAvatar, touchActivityMs = nowMs)
             return
         }
@@ -905,7 +925,8 @@ class RaceGameController(
             cleanName = cleanName,
             uniqueId = uniqueId,
             avatarUrl = resolvedAvatar,
-            noticeOnJoin = "@$cleanName masuk & otomatis ikut balap!"
+            noticeOnJoin = "@$cleanName masuk & otomatis ikut balap!",
+            allowRespawnInActiveRound = true
         )
     }
 
@@ -924,13 +945,17 @@ class RaceGameController(
             updateHostAvatar(resolvedAvatar)
         }
 
-        if (current.settings.registrationMode == RaceRegistrationMode.AUTO_JOIN) {
+        val wasPreviouslyKnown = current.everJoinedUsers.any {
+            it == key || it == normalizeRaceUserKey(cleanName)
+        }
+        if (current.settings.registrationMode == RaceRegistrationMode.AUTO_JOIN || wasPreviouslyKnown) {
             registerParticipantIfAbsent(
                 key = key,
                 cleanName = cleanName,
                 uniqueId = uniqueId,
                 avatarUrl = resolvedAvatar,
-                noticeOnJoin = "@$cleanName komen & otomatis ikut balap!"
+                noticeOnJoin = "@$cleanName komen & otomatis ikut balap!",
+                allowRespawnInActiveRound = true
             )
         } else {
             refreshParticipantIdentityIfBetter(key, cleanName, uniqueId, resolvedAvatar, touchActivityMs = nowMs)
@@ -1126,13 +1151,17 @@ class RaceGameController(
             return
         }
 
-        if (initial.settings.registrationMode == RaceRegistrationMode.AUTO_JOIN) {
+        val wasPreviouslyKnown = initial.everJoinedUsers.any {
+            it == key || it == normalizeRaceUserKey(cleanName)
+        }
+        if (initial.settings.registrationMode == RaceRegistrationMode.AUTO_JOIN || wasPreviouslyKnown) {
             registerParticipantIfAbsent(
                 key = key,
                 cleanName = cleanName,
                 uniqueId = uniqueId,
                 avatarUrl = resolvedAvatar,
-                noticeOnJoin = "🎟️ @$cleanName dapat 1x Tiket GRATIS & ikut balap!"
+                noticeOnJoin = "🎟️ @$cleanName muncul lagi & ikut balap!",
+                allowRespawnInActiveRound = true
             )
         } else {
             refreshParticipantIdentityIfBetter(
@@ -1277,15 +1306,27 @@ class RaceGameController(
         val isRocketGift = matchesGift(normalizedGift, settings.rocketGiftName, listOf("donut", "donat", "doughnut", "topi dan kumis"))
         val isKnownSpecialGift = isEntryGift || isBoost1Gift || isBoost2Gift || isRocketGift
 
+        val giftNowMs = System.currentTimeMillis()
         refreshParticipantIdentityIfBetter(
             key,
             cleanName,
             uniqueId,
             resolvedAvatar,
-            touchActivityMs = System.currentTimeMillis()
+            touchActivityMs = giftNowMs
         )
         if (isEntryGift) {
             handleEntryGift(key, cleanName, uniqueId, resolvedAvatar, settings.entryGiftName)
+        } else if (settings.registrationMode == RaceRegistrationMode.AUTO_JOIN ||
+            _state.value.everJoinedUsers.any { it == key || it == normalizeRaceUserKey(cleanName) }
+        ) {
+            registerParticipantIfAbsent(
+                key = key,
+                cleanName = cleanName,
+                uniqueId = uniqueId,
+                avatarUrl = resolvedAvatar,
+                noticeOnJoin = "🎁 @$cleanName kembali ikut balap!",
+                allowRespawnInActiveRound = true
+            )
         }
 
         // Saat Ronde 1 LOBBY/RUNNING, penonton Tribun bisa masuk kembali via Mawar/Rosa; saat Ronde 2/3, TIDAK boleh masuk lintasan aktif (hanya boost peserta lintasan)
@@ -1610,7 +1651,8 @@ class RaceGameController(
         cleanName: String,
         uniqueId: String,
         avatarUrl: String,
-        noticeOnJoin: String
+        noticeOnJoin: String,
+        allowRespawnInActiveRound: Boolean = false
     ) {
         var noticeToShow: String? = null
         val nowMs = System.currentTimeMillis()
@@ -1637,6 +1679,14 @@ class RaceGameController(
                 return@update state
             }
 
+            val isKnockoutLocked = state.currentRound > 1 ||
+                state.roundPhase != RaceRoundPhase.RACING ||
+                state.status == RaceStatus.FINISHED
+            val maxPerRound = state.settings.maxParticipantsPerRound
+            val nonHostCount = state.participants.count { !it.isHost }
+            val isQuotaFull = maxPerRound > 0 && nonHostCount >= maxPerRound
+            val canRespawnDirectly = allowRespawnInActiveRound && !isKnockoutLocked && !isQuotaFull
+
             // Anti-cheat level sesi: cek usedFreeTicketIds sebelum memberi tiket 1x GRATIS
             val alreadyUsedFree = hasUsedFreeTicket(key, cleanName, uniqueId)
             val isNewViewer = !alreadyUsedFree
@@ -1646,8 +1696,9 @@ class RaceGameController(
             }
             markFreeTicketUsed(cleanName, uniqueId)
 
-            // Jika sudah pernah pakai tiket gratis pada sesi ini, kembalikan ke Tribun dengan progres tap tersimpan!
-            if (!isNewViewer && state.settings.registrationMode == RaceRegistrationMode.AUTO_JOIN) {
+            // Jika penonton yang terhapus/timeout berinteraksi lagi saat Ronde 1 & masih ada slot, langsung munculkan kembali di lintasan!
+            // Jika sudah Ronde 2/3 atau lintasan penuh, kembalikan ke Tribun dengan progres tap tersimpan agar tetap terlihat aktif.
+            if (!isNewViewer && !canRespawnDirectly && state.settings.registrationMode == RaceRegistrationMode.AUTO_JOIN) {
                 val restoredTaps = readTribuneProgress(cleanName, uniqueId, key)
                 val colorIndex = (state.participants.size + state.waitingQueue.size + state.tribuneSpectators.size) % runnerPaletteColors.size
                 val spectator = RaceParticipant(
@@ -1671,15 +1722,13 @@ class RaceGameController(
                 )
             }
 
-            val isKnockoutLocked = state.currentRound > 1 ||
-                state.roundPhase != RaceRoundPhase.RACING ||
-                state.status == RaceStatus.FINISHED
-            val isRaceLocked = state.status == RaceStatus.RUNNING ||
-                state.status == RaceStatus.COUNTDOWN ||
-                isKnockoutLocked
-            val maxPerRound = state.settings.maxParticipantsPerRound
-            val nonHostCount = state.participants.count { !it.isHost }
-            val isQuotaFull = maxPerRound > 0 && nonHostCount >= maxPerRound
+            val isRaceLocked = if (canRespawnDirectly) {
+                false
+            } else {
+                state.status == RaceStatus.RUNNING ||
+                    state.status == RaceStatus.COUNTDOWN ||
+                    isKnockoutLocked
+            }
             val mustQueue = isRaceLocked || isQuotaFull
             val colorIndex = (state.participants.size + state.waitingQueue.size) % runnerPaletteColors.size
             val runner = RaceParticipant(
@@ -1707,8 +1756,16 @@ class RaceGameController(
                     else ->
                         "🎟️ @$cleanName (1x GRATIS) masuk Antrean ronde berikutnya!"
                 }
+                val updatedTribune = if (isKnockoutLocked) {
+                    (state.tribuneSpectators + runner)
+                        .sortedByDescending { it.lastActiveTimeMs }
+                        .take(RACE_MAX_ACTIVE_TRIBUNE_DISPLAY)
+                } else {
+                    state.tribuneSpectators
+                }
                 state.copy(
                     waitingQueue = state.waitingQueue + runner,
+                    tribuneSpectators = updatedTribune,
                     everJoinedUsers = updatedEverJoined
                 )
             } else {

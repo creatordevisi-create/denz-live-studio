@@ -174,11 +174,13 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         val savedSfx = audioPrefs.getFloat(KEY_SFX_VOLUME, 0.65f).coerceIn(0f, 1f)
         val savedTts = audioPrefs.getFloat(KEY_TTS_VOLUME, 0.80f).coerceIn(0f, 1f)
         val savedMuted = audioPrefs.getBoolean(KEY_SOUND_MUTED, false)
+        val savedShowComments = audioPrefs.getBoolean(KEY_RACE_SHOW_COMMENTS_PANEL, true)
         raceGameController.setInitialAudioSettings(
             bgmVolume = savedBgm,
             sfxVolume = savedSfx,
             ttsVolume = savedTts,
-            isSoundMuted = savedMuted
+            isSoundMuted = savedMuted,
+            showCommentsPanel = savedShowComments
         )
         tugOfWarController.setInitialSoundMuted(savedMuted)
         val savedHostAvatarUrl = loadLivePrefString(KEY_HOST_AVATAR_URL, "")
@@ -1177,6 +1179,10 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
 
     fun toggleRaceTestPanel() = raceGameController.toggleTestPanel()
     fun toggleRaceLeaderboardTicker() = raceGameController.toggleLeaderboardTicker()
+    fun toggleRaceCommentsPanel() {
+        val isNowShown = raceGameController.toggleCommentsPanel()
+        audioPrefs.edit().putBoolean(KEY_RACE_SHOW_COMMENTS_PANEL, isNowShown).apply()
+    }
     fun toggleRaceAutoTapTest() = raceGameController.toggleAutoTapTest()
     fun toggleRaceSoundMute() {
         raceGameController.toggleSoundMute()
@@ -1254,6 +1260,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             .putFloat(KEY_SFX_VOLUME, cleanSfx)
             .putFloat(KEY_TTS_VOLUME, cleanTts)
             .putBoolean(KEY_SOUND_MUTED, settings.isSoundMuted)
+            .putBoolean(KEY_RACE_SHOW_COMMENTS_PANEL, settings.showCommentsPanel)
             .apply()
         indonesianTtsManager.setTtsVolume(cleanTts)
         neuralTtsEngine.setMuted(settings.isSoundMuted)
@@ -1352,6 +1359,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_SFX_VOLUME = "sfx_volume"
         private const val KEY_TTS_VOLUME = "tts_volume"
         private const val KEY_SOUND_MUTED = "sound_muted"
+        private const val KEY_RACE_SHOW_COMMENTS_PANEL = "race_show_comments_panel"
         private const val KEY_RTMP_URL = "rtmp_url"
         private const val KEY_STREAM_KEY = "stream_key"
         private const val KEY_TIKTOK_USERNAME = "tiktok_username"

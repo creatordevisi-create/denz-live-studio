@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -15,7 +16,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -50,8 +53,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CommentsDisabled
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.HowToReg
@@ -177,6 +182,14 @@ private val LoveOrangeColor = Color(0xFFFF8C32)
 private val ControlPanelBg = Color(0xFF475C6B)
 private val ControlBtnBg = Color(0xFF2C3E4A)
 
+private const val AUTO_CAMERA_LEADER_HOLD_MS = 30_000L
+private const val AUTO_CAMERA_MID_PACK_HOLD_MS = 6_000L
+private const val AUTO_CAMERA_MIN_ACTIVE_RUNNERS = 4
+private const val AUTO_CAMERA_SPRINT_LOCK_METERS = 200
+private const val AUTO_CAMERA_SPRINT_LOCK_SECONDS = 15
+private const val AUTO_CAMERA_PAN_DURATION_MS = 1000
+private const val AUTO_CAMERA_CLUSTER_WINDOW = 0.06f
+
 @Composable
 fun RaceGameOverlay(
     state: RaceGameUiState,
@@ -187,6 +200,7 @@ fun RaceGameOverlay(
     onHideGame: () -> Unit,
     onToggleTestPanel: () -> Unit = {},
     onToggleLeaderboardTicker: () -> Unit = {},
+    onToggleCommentsPanel: () -> Unit = {},
     onToggleAutoTapTest: () -> Unit = {},
     onToggleSoundMute: () -> Unit = {},
     onToggleRegistrationMode: () -> Unit = {},
@@ -251,6 +265,40 @@ fun RaceGameOverlay(
     }
     val leaderMetersForHeader = (leaderProgressForHeader.coerceIn(0f, 1f) * RACE_TRACK_METERS).roundToInt()
 
+    val isCommentsVisible = !isCleanScreenMode && state.settings.showCommentsPanel
+    val showSideTicker = state.settings.showLeaderboardTicker && !isCleanScreenMode
+
+    // Kamera Dinamis Otomatis: default kunci #1, pindah ke Rombongan Tengah tiap 30d selama 6d jika peserta aktif >= 4 & bukan Sprint Akhir
+    val activeRunnerCount = remember(state.participants) {
+        state.participants.count { !it.isFinished }
+    }
+    val isSprintFinalLocked = state.isSprintModeActive ||
+        state.remainingSeconds <= AUTO_CAMERA_SPRINT_LOCK_SECONDS ||
+        leaderMetersForHeader >= (RACE_TRACK_METERS - AUTO_CAMERA_SPRINT_LOCK_METERS)
+    val hasEnoughForAutoCamera = activeRunnerCount >= AUTO_CAMERA_MIN_ACTIVE_RUNNERS
+    var isShowingMidPackCamera by remember { mutableStateOf(false) }
+    LaunchedEffect(isRunning, hasEnoughForAutoCamera, isSprintFinalLocked) {
+        if (!isRunning || !hasEnoughForAutoCamera || isSprintFinalLocked) {
+            isShowingMidPackCamera = false
+            return@LaunchedEffect
+        }
+        while (true) {
+            isShowingMidPackCamera = false
+            delay(AUTO_CAMERA_LEADER_HOLD_MS)
+            isShowingMidPackCamera = true
+            delay(AUTO_CAMERA_MID_PACK_HOLD_MS)
+        }
+    }
+    val isMidPackTargetActive = isRunning && hasEnoughForAutoCamera && !isSprintFinalLocked && isShowingMidPackCamera
+    val cameraFocusBlend by animateFloatAsState(
+        targetValue = if (isMidPackTargetActive) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = AUTO_CAMERA_PAN_DURATION_MS,
+            easing = FastOutSlowInEasing
+        ),
+        label = "race_auto_camera_blend"
+    )
+
     // Full-screen Sport Broadcast Pro Night Stadium dengan semua panel melayang di atasnya
     Box(
         modifier = modifier
@@ -284,6 +332,8 @@ fun RaceGameOverlay(
             registrationMode = state.settings.registrationMode,
             entryGiftName = state.settings.entryGiftName,
             followedCount = state.followedUsers.size,
+            isCommentsPanelVisible = isCommentsVisible,
+            cameraFocusBlend = cameraFocusBlend,
             onTapTrackLeader = onTapTrackLeader,
             modifier = Modifier.fillMaxSize()
         )
@@ -303,6 +353,7 @@ fun RaceGameOverlay(
             isCleanScreenMode = isCleanScreenMode,
             isTestPanelOpen = state.isTestPanelOpen,
             isLeaderboardTickerVisible = state.settings.showLeaderboardTicker,
+            isCommentsPanelVisible = state.settings.showCommentsPanel,
             isSoundMuted = state.settings.isSoundMuted,
             isTtsGreetingEnabled = isTtsGreetingEnabled,
             onStartRace = onStartRace,
@@ -310,6 +361,7 @@ fun RaceGameOverlay(
             onResetRace = onResetRace,
             onOpenSettings = onOpenSettings,
             onToggleCleanScreenMode = onToggleCleanScreenMode,
+            onToggleCommentsPanel = onToggleCommentsPanel,
             onToggleSoundMute = onToggleSoundMute,
             onToggleTtsGreeting = { onToggleTtsGreeting(!isTtsGreetingEnabled) },
             onToggleTestPanel = onToggleTestPanel,
@@ -327,7 +379,11 @@ fun RaceGameOverlay(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 64.dp, start = 160.dp, end = 168.dp)
+                .padding(
+                    top = 64.dp,
+                    start = if (showSideTicker) 160.dp else 16.dp,
+                    end = if (isCommentsVisible) 168.dp else 16.dp
+                )
         ) {
             AnimatedVisibility(
                 visible = !state.breakingBannerText.isNullOrBlank() && !isFinished,
@@ -439,7 +495,6 @@ fun RaceGameOverlay(
         }
 
         // 4. Panel Kiri Melayang: KLASEMEN LIVE (~20% lebar layar)
-        val showSideTicker = state.settings.showLeaderboardTicker && !isCleanScreenMode
         if (showSideTicker) {
             BoxWithConstraints(
                 modifier = Modifier
@@ -457,11 +512,15 @@ fun RaceGameOverlay(
             }
         }
 
-        // 5. Panel Kanan Melayang: KOMENTAR LIVE (~21% lebar layar)
-        if (!isCleanScreenMode) {
+        // 5. Panel Kanan Melayang: KOMENTAR LIVE (~21% lebar layar, bisa disembunyikan untuk Mode Hanya Klasemen)
+        AnimatedVisibility(
+            visible = isCommentsVisible,
+            enter = fadeIn(tween(200)) + slideInHorizontally(tween(220)) { it / 2 },
+            exit = fadeOut(tween(180)) + slideOutHorizontally(tween(200)) { it / 2 },
+            modifier = Modifier.fillMaxSize()
+        ) {
             BoxWithConstraints(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
                     .fillMaxSize()
                     .padding(top = 66.dp, bottom = 32.dp, end = 8.dp)
             ) {
@@ -478,6 +537,46 @@ fun RaceGameOverlay(
                         .width(rightPanelW)
                         .fillMaxHeight()
                 )
+            }
+        }
+
+        // 5b. Indikator Kamera Dinamis Otomatis di pojok kiri atas arena lintasan
+        if (!isCleanScreenMode && !showWinnerPodium && !isRoundResultPhase) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+            ) {
+                val leftPanelW = (maxWidth * 0.21f).coerceIn(146.dp, 206.dp)
+                val pillStartPad = if (showSideTicker) leftPanelW + 14.dp else 10.dp
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = BroadcastPanelDark.copy(alpha = 0.78f),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isMidPackTargetActive) {
+                            TikTokCyan.copy(alpha = 0.85f)
+                        } else {
+                            BroadcastGoldAccent.copy(alpha = 0.80f)
+                        }
+                    ),
+                    modifier = Modifier
+                        .padding(top = 92.dp, start = pillStartPad)
+                        .testTag("race_camera_mode_pill")
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (isMidPackTargetActive) R.string.race_camera_mid_pack else R.string.race_camera_leader
+                        ),
+                        fontSize = 7.8.sp,
+                        lineHeight = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isMidPackTargetActive) Color(0xFFB2F5EA) else Color(0xFFFFF3C4),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
         }
 
@@ -591,6 +690,7 @@ private fun RaceScoreboardHeader(
     isCleanScreenMode: Boolean,
     isTestPanelOpen: Boolean,
     isLeaderboardTickerVisible: Boolean,
+    isCommentsPanelVisible: Boolean,
     isSoundMuted: Boolean,
     isTtsGreetingEnabled: Boolean,
     onStartRace: () -> Unit,
@@ -598,6 +698,7 @@ private fun RaceScoreboardHeader(
     onResetRace: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleCleanScreenMode: () -> Unit,
+    onToggleCommentsPanel: () -> Unit,
     onToggleSoundMute: () -> Unit,
     onToggleTtsGreeting: () -> Unit,
     onToggleTestPanel: () -> Unit,
@@ -702,11 +803,14 @@ private fun RaceScoreboardHeader(
                     } else {
                         "Peserta: $participantCount | Antrean: $queueCount"
                     },
-                    fontSize = 7.6.sp,
-                    lineHeight = 8.5.sp,
+                    fontSize = 7.4.sp,
+                    lineHeight = 9.sp,
+                    letterSpacing = 0.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color(0xFFCBD5E1),
-                    maxLines = 1
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(end = 2.dp)
                 )
             }
         }
@@ -925,6 +1029,17 @@ private fun RaceScoreboardHeader(
                 }
                 if (!isCleanScreenMode) {
                     IconButton(
+                        onClick = onToggleCommentsPanel,
+                        modifier = Modifier.testTag("race_comments_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isCommentsPanelVisible) Icons.Rounded.Forum else Icons.Rounded.CommentsDisabled,
+                            contentDescription = stringResource(R.string.cd_toggle_comments_panel),
+                            tint = if (isCommentsPanelVisible) TikTokCyan else Color(0xFF94A3B8),
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    IconButton(
                         onClick = onToggleTestPanel,
                         modifier = Modifier.testTag("race_test_panel_toggle_button")
                     ) {
@@ -1135,6 +1250,47 @@ private data class CrowdRenderSlot(
     val showHeadDot: Boolean
 )
 
+private fun computeDensestClusterProgress(
+    runners: List<RaceParticipant>,
+    smoothedProgressByKey: Map<String, Float>
+): Float {
+    if (runners.isEmpty()) return 0f
+    val progresses = ArrayList<Float>(runners.size)
+    for (i in runners.indices) {
+        val r = runners[i]
+        if (!r.isFinished) {
+            progresses.add((smoothedProgressByKey[r.userKey] ?: r.progress).coerceIn(0f, 1f))
+        }
+    }
+    if (progresses.isEmpty()) return 0f
+    if (progresses.size == 1) return progresses[0]
+    progresses.sort()
+
+    val medianProgress = progresses[progresses.size / 2]
+    var bestCount = 0
+    var bestMean = medianProgress
+    var bestCenterDistToMedian = Float.MAX_VALUE
+    var right = 0
+
+    for (left in progresses.indices) {
+        val startP = progresses[left]
+        while (right < progresses.size && progresses[right] - startP <= AUTO_CAMERA_CLUSTER_WINDOW) {
+            right++
+        }
+        val count = right - left
+        var sum = 0f
+        for (k in left until right) sum += progresses[k]
+        val mean = sum / count.coerceAtLeast(1)
+        val distToMedian = abs(mean - medianProgress)
+        if (count > bestCount || (count == bestCount && distToMedian < bestCenterDistToMedian)) {
+            bestCount = count
+            bestMean = mean
+            bestCenterDistToMedian = distToMedian
+        }
+    }
+    return bestMean.coerceIn(0f, 1f)
+}
+
 @Composable
 private fun RaceTrackStadiumBoard(
     allParticipants: List<RaceParticipant>,
@@ -1157,6 +1313,8 @@ private fun RaceTrackStadiumBoard(
     registrationMode: RaceRegistrationMode,
     entryGiftName: String,
     followedCount: Int,
+    isCommentsPanelVisible: Boolean = true,
+    cameraFocusBlend: Float = 0f,
     onTapTrackLeader: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1286,6 +1444,7 @@ private fun RaceTrackStadiumBoard(
     val latestIsWaitingPodium by rememberUpdatedState(isFinishedNow && !isPodiumVisible)
     val latestWaitingQueueSize by rememberUpdatedState(waitingQueue.size + tribuneSpectators.size)
     val latestIsTribuneHyped by rememberUpdatedState(isTribuneHyped)
+    val latestCameraFocusBlend by rememberUpdatedState(cameraFocusBlend)
 
     var camScrollProgress by remember { mutableFloatStateOf(0f) }
     var camZoom by remember { mutableFloatStateOf(1f) }
@@ -1387,22 +1546,31 @@ private fun RaceTrackStadiumBoard(
                     stridePhaseByKey[r.userKey] = phase
                 }
 
-                // Kamera side-scrolling mengikuti pemimpin (#1) dengan lerp halus 60fps
-                val leaderDistance = if (statusNow == RaceStatus.LOBBY || statusNow == RaceStatus.COUNTDOWN) {
+                // Kamera side-scrolling mengikuti Pemimpin #1 (blend=0f) atau Rombongan Tengah terpadat (blend=1f) dengan lerp halus 60fps
+                val targetCamDistance = if (statusNow == RaceStatus.LOBBY || statusNow == RaceStatus.COUNTDOWN) {
                     0f
                 } else {
-                    runners.maxOfOrNull { smoothedProgressByKey[it.userKey] ?: it.progress }?.coerceIn(0f, 1f) ?: 0f
+                    val leaderDistance = runners.maxOfOrNull {
+                        smoothedProgressByKey[it.userKey] ?: it.progress
+                    }?.coerceIn(0f, 1f) ?: 0f
+                    val blendNow = latestCameraFocusBlend.coerceIn(0f, 1f)
+                    if (blendNow <= 0.001f) {
+                        leaderDistance
+                    } else {
+                        val clusterDistance = computeDensestClusterProgress(runners, smoothedProgressByKey)
+                        (leaderDistance * (1f - blendNow) + clusterDistance * blendNow).coerceIn(0f, 1f)
+                    }
                 }
                 if (statusNow == RaceStatus.LOBBY || statusNow == RaceStatus.COUNTDOWN) {
                     camScrollProgress = 0f
                 } else {
-                    val scrollDiff = leaderDistance - camScrollProgress
+                    val scrollDiff = targetCamDistance - camScrollProgress
                     if (abs(scrollDiff) > 0.00001f) {
-                        val scrollAlpha = (1f - exp(-7.5f * dtSec)).coerceIn(0f, 1f)
+                        val scrollAlpha = (1f - exp(-8.5f * dtSec)).coerceIn(0f, 1f)
                         camScrollProgress += scrollDiff * scrollAlpha
                         anyMoved = true
                     } else {
-                        camScrollProgress = leaderDistance
+                        camScrollProgress = targetCamDistance
                     }
                 }
 
@@ -1516,8 +1684,18 @@ private fun RaceTrackStadiumBoard(
             val startScreenOffsetPx = (totalWidthPx * 0.28f).coerceAtLeast(with(density) { 170.dp.toPx() })
             val totalDistanceMeters = RACE_TRACK_METERS.toFloat()
             val totalWorldTrackPx = totalDistanceMeters * pixelsPerMeter
-            val finishRightMarginPx = (totalWidthPx * 0.28f).coerceAtLeast(with(density) { 180.dp.toPx() })
-            val screenAnchorX = totalWidthPx * 0.50f
+            val finishMarginFraction by animateFloatAsState(
+                targetValue = if (isCommentsPanelVisible) 0.28f else 0.10f,
+                animationSpec = tween(durationMillis = 240),
+                label = "finish_margin_frac"
+            )
+            val screenAnchorFraction by animateFloatAsState(
+                targetValue = if (isCommentsPanelVisible) 0.50f else 0.60f,
+                animationSpec = tween(durationMillis = 240),
+                label = "screen_anchor_frac"
+            )
+            val finishRightMarginPx = (totalWidthPx * finishMarginFraction).coerceAtLeast(with(density) { 80.dp.toPx() })
+            val screenAnchorX = totalWidthPx * screenAnchorFraction
             val maxCameraWorldX = (totalWorldTrackPx - (totalWidthPx - startScreenOffsetPx - finishRightMarginPx))
                 .coerceAtLeast(0f)
 
@@ -1717,7 +1895,11 @@ private fun RaceTrackStadiumBoard(
                 hypeLabel = tribuneHypeLabel,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = standOffsetYDp, start = 170.dp, end = 178.dp)
+                    .padding(
+                        top = standOffsetYDp,
+                        start = 170.dp,
+                        end = if (isCommentsPanelVisible) 178.dp else 18.dp
+                    )
                     .height(42.dp)
             )
 
@@ -2063,8 +2245,9 @@ private fun RaceTrackStadiumBoard(
                             } else {
                                 (px - 44.dp.toPx()).coerceIn(6.dp.toPx(), (totalWidthPx - 118.dp.toPx()).coerceAtLeast(6.dp.toPx()))
                             }
+                            val minLabelTopPx = maxOf(88.dp.toPx(), trackTopY - 52.dp.toPx())
                             val labelY = (spriteTopY - 16.dp.toPx() - crownOffset + staggerY.toPx())
-                                .coerceIn(4.dp.toPx(), (trackHeightPx - 18.dp.toPx()).coerceAtLeast(4.dp.toPx()))
+                                .coerceIn(minLabelTopPx, (trackHeightPx - 18.dp.toPx()).coerceAtLeast(minLabelTopPx))
                             IntOffset(x = labelX.roundToInt(), y = labelY.roundToInt())
                         }
                     ) {
@@ -2137,8 +2320,9 @@ private fun RaceTrackStadiumBoard(
                             val px = runnerScreenX(worldP, camX)
                             val py = runnerScreenY(slot.yFraction)
                             val spriteH = (baseSpriteHeightDp.toPx() * 1.08f).coerceIn(22.dp.toPx(), baseSpriteHeightDp.toPx() * 1.18f)
+                            val minPillTopPx = maxOf(88.dp.toPx(), trackTopY - 52.dp.toPx())
                             val pillTopY = (py - spriteH * 0.80f - 17.dp.toPx())
-                                .coerceIn(1f, (trackHeightPx - 18.dp.toPx()).coerceAtLeast(1f))
+                                .coerceIn(minPillTopPx, (trackHeightPx - 18.dp.toPx()).coerceAtLeast(minPillTopPx))
                             val pillX = if (px < -16f || px > totalWidthPx + 80f) {
                                 (-400.dp.toPx())
                             } else {

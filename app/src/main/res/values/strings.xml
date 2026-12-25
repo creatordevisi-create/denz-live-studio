@@ -176,6 +176,11 @@
     <string name="race_slot_ticker_title">Klasemen Live Berjalan</string>
     <string name="race_label_show_ticker">Tampilkan Klasemen Live</string>
     <string name="race_label_show_ticker_desc">Teks urutan peserta bergulir otomatis di samping lintasan (tanpa avatar agar ringan)</string>
+    <string name="cd_toggle_comments_panel">Tampilkan atau sembunyikan kolom Komentar Live</string>
+    <string name="race_label_show_comments">Tampilkan Komentar Live</string>
+    <string name="race_label_show_comments_desc">Matikan untuk mode Hanya Klasemen agar lintasan balap lebih lebar</string>
+    <string name="race_camera_leader">🎥 KAMERA: Pemimpin #1</string>
+    <string name="race_camera_mid_pack">🎥 KAMERA: Rombongan Tengah</string>
     <string name="race_test_auto_tap_off">Auto-Tap Tes: OFF</string>
     <string name="race_test_auto_tap_on">Auto-Tap Tes: ON</string>
     <string name="race_start_marker">START / FINISH</string>
