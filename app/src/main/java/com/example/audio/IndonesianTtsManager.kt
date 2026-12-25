@@ -476,10 +476,17 @@ class IndonesianTtsManager(
                     priority = PRIORITY_HIGH
                     val targetClean = sanitizeDisplayName(event.targetName)
                     val senderClean = sanitizeDisplayName(event.senderName)
-                    sentence = if (event.kind == SabotageEffectKind.BOMB) {
-                        "Awas! $targetClean kena bom dari $senderClean!"
-                    } else {
-                        "Wah! Petir menyambar $targetClean!"
+                    sentence = when (event.kind) {
+                        SabotageEffectKind.BOMB -> "Awas! $targetClean kena bom dari $senderClean!"
+                        SabotageEffectKind.LIGHTNING -> "Wah! Petir menyambar $targetClean!"
+                        SabotageEffectKind.BANANA -> "Ups! $targetClean terpeleset kulit pisang!"
+                        SabotageEffectKind.ICE -> "Brrr! $targetClean membeku kena es!"
+                        SabotageEffectKind.WIND -> "Wuuush! $targetClean tertiup angin topan!"
+                        SabotageEffectKind.MUD -> "Aduh! $targetClean kena cipratan lumpur!"
+                        SabotageEffectKind.ROCK -> "Awas! $targetClean kesandung batu!"
+                        SabotageEffectKind.GLUE -> "Waduh! Kaki $targetClean nempel kena lem!"
+                        SabotageEffectKind.SMOKE -> "Kabut! $targetClean kena bom asap!"
+                        SabotageEffectKind.HAMMER -> "Bonk! $targetClean digeplak palu kartun!"
                     }
                 }
                 RaceCommentaryEvent.SprintAkhir -> {

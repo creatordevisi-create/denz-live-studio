@@ -673,6 +673,304 @@ internal fun DrawScope.drawBroadcastLightningStrike(
     drawContext.canvas.nativeCanvas.drawText("ZAP! KESETRUM", targetX + 12.dp.toPx(), targetY - 26.dp.toPx(), zapPaint)
 }
 
+internal fun DrawScope.drawBroadcastBananaPeel(
+    targetX: Float,
+    targetY: Float,
+    progress: Float,
+    labelPaint: android.graphics.Paint
+) {
+    val startX = (targetX - 120.dp.toPx()).coerceAtLeast(14.dp.toPx())
+    val startY = (targetY - 76.dp.toPx()).coerceAtLeast(12.dp.toPx())
+    val ctrlX = (startX + targetX) * 0.5f
+    val ctrlY = startY - 28.dp.toPx()
+    if (progress < 0.62f) {
+        val t = (progress / 0.62f).coerceIn(0f, 1f)
+        val inv = 1f - t
+        val px = inv * inv * startX + 2f * inv * t * ctrlX + t * t * targetX
+        val py = inv * inv * startY + 2f * inv * t * ctrlY + t * t * targetY
+        drawCircle(Color(0xFFFFEB3B), radius = 8.dp.toPx(), center = Offset(px, py))
+        drawArc(
+            color = Color(0xFFF57F17),
+            startAngle = t * 540f,
+            sweepAngle = 210f,
+            useCenter = false,
+            topLeft = Offset(px - 10.dp.toPx(), py - 8.dp.toPx()),
+            size = Size(20.dp.toPx(), 16.dp.toPx()),
+            style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+        )
+    } else {
+        val bp = ((progress - 0.62f) / 0.38f).coerceIn(0f, 1f)
+        val alpha = (1f - bp * 0.65f).coerceIn(0f, 1f)
+        drawOval(
+            color = Color(0xFFFFEA00).copy(alpha = 0.85f * alpha),
+            topLeft = Offset(targetX - 14.dp.toPx(), targetY - 2.dp.toPx()),
+            size = Size(28.dp.toPx(), 10.dp.toPx())
+        )
+        drawArc(
+            color = Color(0xFFFFF59D).copy(alpha = alpha),
+            startAngle = bp * 420f,
+            sweepAngle = 240f,
+            useCenter = false,
+            topLeft = Offset(targetX - 18.dp.toPx(), targetY - 30.dp.toPx()),
+            size = Size(36.dp.toPx(), 20.dp.toPx()),
+            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
+        )
+        labelPaint.color = android.graphics.Color.rgb(255, 234, 0)
+        labelPaint.textSize = 10.5.sp.toPx()
+        labelPaint.alpha = (alpha * 255).toInt()
+        drawContext.canvas.nativeCanvas.drawText("TERPELESET!", targetX, targetY - 34.dp.toPx(), labelPaint)
+    }
+}
+
+internal fun DrawScope.drawBroadcastIceFreeze(
+    targetX: Float,
+    targetY: Float,
+    progress: Float,
+    labelPaint: android.graphics.Paint
+) {
+    val alpha = (1f - progress * 0.55f).coerceIn(0f, 1f)
+    val boxW = 36.dp.toPx()
+    val boxH = 44.dp.toPx()
+    val top = targetY - boxH + 8.dp.toPx()
+    // Balok kristal es biru-putih membungkus pelari
+    drawRoundRect(
+        color = Color(0xFF81D4FA).copy(alpha = 0.42f * alpha),
+        topLeft = Offset(targetX - boxW * 0.5f, top),
+        size = Size(boxW, boxH),
+        cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+    )
+    drawRoundRect(
+        color = Color(0xFFE1F5FE).copy(alpha = 0.92f * alpha),
+        topLeft = Offset(targetX - boxW * 0.5f, top),
+        size = Size(boxW, boxH),
+        cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+        style = Stroke(width = 2.2.dp.toPx())
+    )
+    // Garis kilap diagonal es
+    drawLine(
+        color = Color.White.copy(alpha = 0.8f * alpha),
+        start = Offset(targetX - 10.dp.toPx(), top + 8.dp.toPx()),
+        end = Offset(targetX + 8.dp.toPx(), top + 28.dp.toPx()),
+        strokeWidth = 2.dp.toPx(),
+        cap = StrokeCap.Round
+    )
+    // Puncak kristal kecil di sekeliling
+    val spike = Path().apply {
+        moveTo(targetX - 18.dp.toPx(), targetY + 4.dp.toPx())
+        lineTo(targetX - 10.dp.toPx(), targetY - 12.dp.toPx())
+        lineTo(targetX - 2.dp.toPx(), targetY + 4.dp.toPx())
+        close()
+    }
+    drawPath(spike, Color(0xFF4FC3F7).copy(alpha = 0.85f * alpha))
+    labelPaint.color = android.graphics.Color.rgb(129, 212, 250)
+    labelPaint.textSize = 11.sp.toPx()
+    labelPaint.alpha = (alpha * 255).toInt()
+    drawContext.canvas.nativeCanvas.drawText("BEKU!", targetX, top - 6.dp.toPx(), labelPaint)
+}
+
+internal fun DrawScope.drawBroadcastWindGust(
+    targetX: Float,
+    targetY: Float,
+    progress: Float,
+    labelPaint: android.graphics.Paint
+) {
+    val alpha = (1f - progress * 0.72f).coerceIn(0f, 1f)
+    val drift = progress * 56.dp.toPx()
+    for (i in 0..3) {
+        val yOff = -28.dp.toPx() + i * 11.dp.toPx()
+        val xStart = targetX + 46.dp.toPx() - drift
+        val xEnd = xStart - (52.dp.toPx() + i * 8.dp.toPx())
+        drawLine(
+            color = (if (i % 2 == 0) Color.White else Color(0xFFCFD8DC)).copy(alpha = 0.82f * alpha),
+            start = Offset(xStart, targetY + yOff),
+            end = Offset(xEnd, targetY + yOff + sin(progress * 18f + i) * 4.dp.toPx()),
+            strokeWidth = (3.4f - i * 0.4f).dp.toPx(),
+            cap = StrokeCap.Round
+        )
+    }
+    labelPaint.color = android.graphics.Color.rgb(236, 239, 241)
+    labelPaint.textSize = 10.5.sp.toPx()
+    labelPaint.alpha = (alpha * 255).toInt()
+    drawContext.canvas.nativeCanvas.drawText("TERTIUP!", targetX, targetY - 34.dp.toPx(), labelPaint)
+}
+
+internal fun DrawScope.drawBroadcastMudSplash(
+    targetX: Float,
+    targetY: Float,
+    progress: Float,
+    labelPaint: android.graphics.Paint
+) {
+    val alpha = (1f - (progress - 0.62f).coerceAtLeast(0f) / 0.38f * 0.65f).coerceIn(0f, 1f)
+    if (progress < 0.62f) {
+        val t = (progress / 0.62f).coerceIn(0f, 1f)
+        val startX = (targetX - 110.dp.toPx()).coerceAtLeast(14.dp.toPx())
+        val startY = (targetY - 68.dp.toPx()).coerceAtLeast(12.dp.toPx())
+        val px = startX + (targetX - startX) * t
+        val py = startY + (targetY - startY) * t - sin(t * PI.toFloat()) * 32.dp.toPx()
+        drawCircle(Color(0xFF6D4C41), radius = 9.dp.toPx(), center = Offset(px, py))
+        drawCircle(Color(0xFF4E342E), radius = 5.dp.toPx(), center = Offset(px - 8.dp.toPx(), py + 4.dp.toPx()))
+    } else {
+        drawOval(
+            color = Color(0xFF5D4037).copy(alpha = 0.88f * alpha),
+            topLeft = Offset(targetX - 24.dp.toPx(), targetY - 4.dp.toPx()),
+            size = Size(48.dp.toPx(), 14.dp.toPx())
+        )
+        drawCircle(Color(0xFF795548).copy(alpha = 0.82f * alpha), radius = 6.dp.toPx(), center = Offset(targetX - 16.dp.toPx(), targetY - 10.dp.toPx()))
+        drawCircle(Color(0xFF4E342E).copy(alpha = 0.82f * alpha), radius = 5.dp.toPx(), center = Offset(targetX + 18.dp.toPx(), targetY - 12.dp.toPx()))
+        labelPaint.color = android.graphics.Color.rgb(215, 204, 200)
+        labelPaint.textSize = 10.5.sp.toPx()
+        labelPaint.alpha = (alpha * 255).toInt()
+        drawContext.canvas.nativeCanvas.drawText("LENGKET!", targetX, targetY - 26.dp.toPx(), labelPaint)
+    }
+}
+
+internal fun DrawScope.drawBroadcastFallingRock(
+    targetX: Float,
+    targetY: Float,
+    progress: Float,
+    labelPaint: android.graphics.Paint
+) {
+    val dropT = (progress / 0.45f).coerceIn(0f, 1f)
+    val ry = -20.dp.toPx() + (targetY + 20.dp.toPx()) * (dropT * dropT)
+    val alpha = (1f - (progress - 0.55f).coerceAtLeast(0f) / 0.45f * 0.7f).coerceIn(0f, 1f)
+    if (progress >= 0.45f) {
+        val bp = ((progress - 0.45f) / 0.55f).coerceIn(0f, 1f)
+        drawCircle(Color(0xFFBDBDBD).copy(alpha = 0.45f * alpha), radius = (12.dp.toPx() + bp * 18.dp.toPx()), center = Offset(targetX, targetY))
+    }
+    val rockPath = Path().apply {
+        moveTo(targetX - 13.dp.toPx(), ry)
+        lineTo(targetX - 9.dp.toPx(), ry - 12.dp.toPx())
+        lineTo(targetX + 6.dp.toPx(), ry - 14.dp.toPx())
+        lineTo(targetX + 14.dp.toPx(), ry - 2.dp.toPx())
+        lineTo(targetX + 8.dp.toPx(), ry + 6.dp.toPx())
+        lineTo(targetX - 10.dp.toPx(), ry + 6.dp.toPx())
+        close()
+    }
+    drawPath(rockPath, Color(0xFF757575).copy(alpha = alpha))
+    drawPath(rockPath, Color(0xFF424242).copy(alpha = alpha), style = Stroke(width = 1.6.dp.toPx(), join = StrokeJoin.Round))
+    if (progress >= 0.45f) {
+        labelPaint.color = android.graphics.Color.rgb(255, 224, 130)
+        labelPaint.textSize = 10.5.sp.toPx()
+        labelPaint.alpha = (alpha * 255).toInt()
+        drawContext.canvas.nativeCanvas.drawText("KESANDUNG!", targetX, targetY - 28.dp.toPx(), labelPaint)
+    }
+}
+
+internal fun DrawScope.drawBroadcastGlueSplash(
+    targetX: Float,
+    targetY: Float,
+    progress: Float,
+    labelPaint: android.graphics.Paint
+) {
+    val alpha = (1f - (progress - 0.62f).coerceAtLeast(0f) / 0.38f * 0.65f).coerceIn(0f, 1f)
+    if (progress < 0.62f) {
+        val t = (progress / 0.62f).coerceIn(0f, 1f)
+        val startX = (targetX - 105.dp.toPx()).coerceAtLeast(14.dp.toPx())
+        val startY = (targetY - 64.dp.toPx()).coerceAtLeast(12.dp.toPx())
+        val px = startX + (targetX - startX) * t
+        val py = startY + (targetY - startY) * t - sin(t * PI.toFloat()) * 26.dp.toPx()
+        drawCircle(Color(0xFFFFF9C4), radius = 8.dp.toPx(), center = Offset(px, py))
+        drawCircle(Color.White, radius = 4.dp.toPx(), center = Offset(px - 2.dp.toPx(), py - 2.dp.toPx()))
+    } else {
+        drawOval(
+            color = Color(0xFFFFFDE7).copy(alpha = 0.90f * alpha),
+            topLeft = Offset(targetX - 22.dp.toPx(), targetY - 3.dp.toPx()),
+            size = Size(44.dp.toPx(), 13.dp.toPx())
+        )
+        drawOval(
+            color = Color(0xFFFFE082).copy(alpha = 0.85f * alpha),
+            topLeft = Offset(targetX - 22.dp.toPx(), targetY - 3.dp.toPx()),
+            size = Size(44.dp.toPx(), 13.dp.toPx()),
+            style = Stroke(width = 1.6.dp.toPx())
+        )
+        labelPaint.color = android.graphics.Color.rgb(255, 245, 157)
+        labelPaint.textSize = 10.5.sp.toPx()
+        labelPaint.alpha = (alpha * 255).toInt()
+        drawContext.canvas.nativeCanvas.drawText("NEMPEL!", targetX, targetY - 26.dp.toPx(), labelPaint)
+    }
+}
+
+internal fun DrawScope.drawBroadcastSmokeBomb(
+    targetX: Float,
+    targetY: Float,
+    progress: Float,
+    labelPaint: android.graphics.Paint
+) {
+    val alpha = (1f - progress * 0.65f).coerceIn(0f, 1f)
+    val grow = 1f + progress * 0.85f
+    val puffs = listOf(
+        Offset(-18f, -14f) to 18f,
+        Offset(16f, -18f) to 20f,
+        Offset(0f, -24f) to 22f,
+        Offset(-12f, -4f) to 16f,
+        Offset(14f, -4f) to 16f
+    )
+    puffs.forEachIndexed { idx, (off, r) ->
+        val shade = if (idx % 2 == 0) Color(0xFF90A4AE) else Color(0xFFCFD8DC)
+        drawCircle(
+            color = shade.copy(alpha = 0.68f * alpha),
+            radius = r.dp.toPx() * grow * 0.72f,
+            center = Offset(targetX + off.x.dp.toPx(), targetY + off.y.dp.toPx() - progress * 12.dp.toPx())
+        )
+    }
+    labelPaint.color = android.graphics.Color.rgb(236, 239, 241)
+    labelPaint.textSize = 10.sp.toPx()
+    labelPaint.alpha = (alpha * 255).toInt()
+    drawContext.canvas.nativeCanvas.drawText("KABUR ASAP!", targetX, targetY - 40.dp.toPx(), labelPaint)
+}
+
+internal fun DrawScope.drawBroadcastCartoonHammer(
+    targetX: Float,
+    targetY: Float,
+    progress: Float,
+    labelPaint: android.graphics.Paint
+) {
+    val swingT = (progress / 0.45f).coerceIn(0f, 1f)
+    val alpha = (1f - (progress - 0.55f).coerceAtLeast(0f) / 0.45f * 0.7f).coerceIn(0f, 1f)
+    val hammerY = (targetY - 70.dp.toPx()) + swingT * 46.dp.toPx()
+    // Gagang kayu
+    drawLine(
+        color = Color(0xFF8D6E63).copy(alpha = alpha),
+        start = Offset(targetX + 24.dp.toPx(), hammerY - 12.dp.toPx()),
+        end = Offset(targetX, hammerY),
+        strokeWidth = 4.dp.toPx(),
+        cap = StrokeCap.Round
+    )
+    // Kepala palu merah-hitam kartun
+    drawRoundRect(
+        color = Color(0xFFD50000).copy(alpha = alpha),
+        topLeft = Offset(targetX - 15.dp.toPx(), hammerY - 12.dp.toPx()),
+        size = Size(30.dp.toPx(), 18.dp.toPx()),
+        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+    )
+    drawRoundRect(
+        color = Color(0xFF212121).copy(alpha = alpha),
+        topLeft = Offset(targetX - 15.dp.toPx(), hammerY - 12.dp.toPx()),
+        size = Size(30.dp.toPx(), 18.dp.toPx()),
+        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+        style = Stroke(width = 2.dp.toPx())
+    )
+    if (progress >= 0.45f) {
+        // Bintang emas berputar di sekitar kepala
+        val spin = progress * 8f
+        for (i in 0..2) {
+            val angle = spin + i * (2f * PI.toFloat() / 3f)
+            drawCircle(
+                color = Color(0xFFFFEA00).copy(alpha = alpha),
+                radius = 4.dp.toPx(),
+                center = Offset(
+                    targetX + cos(angle) * 18.dp.toPx(),
+                    targetY - 26.dp.toPx() + sin(angle) * 6.dp.toPx()
+                )
+            )
+        }
+        labelPaint.color = android.graphics.Color.rgb(255, 234, 0)
+        labelPaint.textSize = 11.5.sp.toPx()
+        labelPaint.alpha = (alpha * 255).toInt()
+        drawContext.canvas.nativeCanvas.drawText("BONK!", targetX, targetY - 38.dp.toPx(), labelPaint)
+    }
+}
+
 /**
  * Mahkota emas vektor tajam untuk Host (@deni.ginanjar) di atas avatar kepala pelari & klasemen.
  */

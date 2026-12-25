@@ -70,8 +70,8 @@ class RaceGameController(
     private var pendingOvertakeLeaderKey: String? = null
     private var lastOvertakeCommentaryMs: Long = 0L
     private var breakingBannerJob: Job? = null
-    private var lastBombSabotageMs: Long = 0L
-    private var lastLightningSabotageMs: Long = 0L
+    private val lastSabotageByKindMs: MutableMap<SabotageEffectKind, Long> = mutableMapOf()
+    private val activeRoundLastStateByKey: MutableMap<String, RaceParticipant> = mutableMapOf()
     private var hasAnnouncedSprintAkhir: Boolean = false
     private val winStreakByKey: MutableMap<String, Int> = mutableMapOf()
 
@@ -540,15 +540,61 @@ class RaceGameController(
         stopAutoTapLoop()
         stopCountdown()
         stopTickLoop()
+        val nowMs = System.currentTimeMillis()
         _state.update { current ->
-            val initialParticipants = if (current.settings.includeHostRunner) {
-                listOf(createHostParticipant(0))
-            } else {
-                emptyList()
+            val combinedPool = LinkedHashMap<String, RaceParticipant>()
+            if (current.settings.includeHostRunner) {
+                val existingHost = current.participants.firstOrNull { it.isHost }
+                combinedPool["host"] = existingHost ?: createHostParticipant(0)
             }
-            val snapshot = computeRenderSnapshot(initialParticipants, RaceStatus.LOBBY)
-            val leaderboard = if (current.settings.showLeaderboardTicker && initialParticipants.isNotEmpty()) {
-                buildLeaderboardSnapshot(initialParticipants, RaceStatus.LOBBY, current.settings.totalLaps)
+            for (p in current.participants) {
+                if (!p.isHost) {
+                    combinedPool.putIfAbsent(p.userKey, p)
+                }
+            }
+            for (q in current.waitingQueue) {
+                if (!q.isHost) {
+                    combinedPool.putIfAbsent(q.userKey, q)
+                }
+            }
+            for (spec in current.tribuneSpectators) {
+                if (!spec.isHost) {
+                    combinedPool.putIfAbsent(spec.userKey, spec)
+                }
+            }
+
+            val resetParticipants = combinedPool.values.mapIndexed { idx, p ->
+                p.copy(
+                    laneIndex = idx,
+                    progress = 0f,
+                    boostRemainingSeconds = 0f,
+                    boostMultiplier = 1f,
+                    boostKind = 0,
+                    crowdBoostRemainingSeconds = 0f,
+                    shieldRemainingSeconds = 0f,
+                    stunRemainingSeconds = 0f,
+                    slowRemainingSeconds = 0f,
+                    slowMultiplier = 1f,
+                    activeDebuffKind = null,
+                    isEliminated = false,
+                    totalLikes = 0,
+                    currentSpeed = 0f,
+                    lastTapTimeMs = 0L,
+                    tapIntensity = 0f,
+                    jogCooldownSeconds = 0f,
+                    runPhase = randomPhaseOffset(),
+                    tribuneTapCount = 0,
+                    finishOrder = null,
+                    finishTimeMs = null,
+                    effectPopupText = null,
+                    effectPopupKind = RunnerEffectPopupKind.NONE,
+                    effectPopupRemainingSeconds = 0f,
+                    lastActiveTimeMs = nowMs
+                )
+            }
+            val snapshot = computeRenderSnapshot(resetParticipants, RaceStatus.LOBBY)
+            val leaderboard = if (current.settings.showLeaderboardTicker && resetParticipants.isNotEmpty()) {
+                buildLeaderboardSnapshot(resetParticipants, RaceStatus.LOBBY, current.settings.totalLaps)
             } else {
                 emptyList()
             }
@@ -562,14 +608,13 @@ class RaceGameController(
                 roundResultCountdownSec = 0,
                 countdownLabel = null,
                 isAutoTapTestEnabled = false,
-                participants = initialParticipants,
+                participants = resetParticipants,
                 top10Participants = snapshot.top10,
                 trailingDotSamples = snapshot.trailingDots,
                 trailingRunnerCount = snapshot.trailingCount,
                 leaderboardSnapshot = leaderboard,
                 waitingQueue = emptyList(),
                 tribuneSpectators = emptyList(),
-                everJoinedUsers = emptySet(),
                 results = emptyList(),
                 activeRockets = emptyList(),
                 activeExplosions = emptyList(),
@@ -582,11 +627,10 @@ class RaceGameController(
                 remainingSeconds = current.settings.raceDurationMinutes * 60
             )
         }
-        usedFreeTicketIds.clear()
         tribuneProgress.clear()
         crowdSupportCooldownMs.clear()
-        lastBombSabotageMs = 0L
-        lastLightningSabotageMs = 0L
+        lastSabotageByKindMs.clear()
+        activeRoundLastStateByKey.clear()
         hasAnnouncedSprintAkhir = false
         lastObstacleCommentaryMs = 0L
         lastObstacleNoticeMs = 0L
@@ -594,7 +638,7 @@ class RaceGameController(
         lastLeaderIsHost = false
         boomBannerJob?.cancel()
         breakingBannerJob?.cancel()
-        showNotice("Sesi & lintasan di-reset ke Ronde 1! Semua penonton & tribun dikosongkan.")
+        showNotice("Lintasan di-reset ke Ronde 1 (0m)! Semua peserta tetap siap di garis start.")
     }
 
     fun startNewRound() {
@@ -627,12 +671,12 @@ class RaceGameController(
 
         val combinedPool = LinkedHashMap<String, RaceParticipant>()
         for (q in current.waitingQueue) {
-            if (!q.isHost && (nowMs - q.lastActiveTimeMs) < RACE_INACTIVITY_TIMEOUT_MS) {
+            if (!q.isHost) {
                 combinedPool.putIfAbsent(q.userKey, q)
             }
         }
         for (spec in current.tribuneSpectators) {
-            if (!spec.isHost && (nowMs - spec.lastActiveTimeMs) < RACE_INACTIVITY_TIMEOUT_MS) {
+            if (!spec.isHost) {
                 combinedPool.putIfAbsent(spec.userKey, spec)
             }
         }
@@ -659,6 +703,10 @@ class RaceGameController(
                 crowdBoostRemainingSeconds = 0f,
                 shieldRemainingSeconds = 0f,
                 stunRemainingSeconds = 0f,
+                slowRemainingSeconds = 0f,
+                slowMultiplier = 1f,
+                activeDebuffKind = null,
+                isEliminated = false,
                 totalLikes = 0,
                 currentSpeed = 0f,
                 lastTapTimeMs = 0L,
@@ -670,12 +718,15 @@ class RaceGameController(
                 finishTimeMs = null,
                 effectPopupText = null,
                 effectPopupKind = RunnerEffectPopupKind.NONE,
-                effectPopupRemainingSeconds = 0f
+                effectPopupRemainingSeconds = 0f,
+                lastActiveTimeMs = nowMs
             )
         }
         usedFreeTicketIds.clear()
         tribuneProgress.clear()
         crowdSupportCooldownMs.clear()
+        lastSabotageByKindMs.clear()
+        activeRoundLastStateByKey.clear()
         val snapshot = computeRenderSnapshot(promoted, RaceStatus.LOBBY)
         val leaderboard = buildLeaderboardSnapshot(promoted, RaceStatus.LOBBY)
         val nextTournament = current.roundNumber + 1
@@ -744,6 +795,10 @@ class RaceGameController(
                 crowdBoostRemainingSeconds = 0f,
                 shieldRemainingSeconds = 0f,
                 stunRemainingSeconds = 0f,
+                slowRemainingSeconds = 0f,
+                slowMultiplier = 1f,
+                activeDebuffKind = null,
+                isEliminated = false,
                 totalLikes = 0,
                 currentSpeed = 0f,
                 lastTapTimeMs = 0L,
@@ -759,6 +814,8 @@ class RaceGameController(
             )
         }
         crowdSupportCooldownMs.clear()
+        lastSabotageByKindMs.clear()
+        activeRoundLastStateByKey.clear()
         val snapshot = computeRenderSnapshot(resetQualifiers, RaceStatus.LOBBY)
         val leaderboard = buildLeaderboardSnapshot(resetQualifiers, RaceStatus.LOBBY)
         lastLeaderboardUpdateMs = System.currentTimeMillis()
@@ -961,26 +1018,30 @@ class RaceGameController(
             refreshParticipantIdentityIfBetter(key, cleanName, uniqueId, resolvedAvatar, touchActivityMs = nowMs)
         }
 
-        // Sabotase komentar: "bom" (lempar bom arc -> BOOM!) atau "petir" (sambar petir langit -> ZAP!)
+        // 10 Variasi Sabotase Komentar (case-insensitive): bom, petir, pisang, es, angin, lumpur, batu, lem, asap, palu
         val trimmedComment = comment.trim()
         val lowerComment = trimmedComment.lowercase()
-        val hasBombWord = Regex("""\bbom\b""").containsMatchIn(lowerComment)
-        val hasLightningWord = Regex("""\bpetir\b""").containsMatchIn(lowerComment)
-        if ((hasBombWord || hasLightningWord) && _state.value.status == RaceStatus.RUNNING) {
-            val sabotageKind = if (hasLightningWord && !hasBombWord) {
-                SabotageEffectKind.LIGHTNING
-            } else if (hasBombWord && !hasLightningWord) {
-                SabotageEffectKind.BOMB
-            } else {
-                val bombIdx = lowerComment.indexOf("bom")
-                val petirIdx = lowerComment.indexOf("petir")
-                if (petirIdx in 0 until bombIdx) SabotageEffectKind.LIGHTNING else SabotageEffectKind.BOMB
+        val matchedSabotage = SABOTAGE_KEYWORD_REGEX.find(lowerComment)?.value?.let { kw ->
+            when (kw) {
+                "bom" -> SabotageEffectKind.BOMB
+                "petir" -> SabotageEffectKind.LIGHTNING
+                "pisang" -> SabotageEffectKind.BANANA
+                "es" -> SabotageEffectKind.ICE
+                "angin" -> SabotageEffectKind.WIND
+                "lumpur" -> SabotageEffectKind.MUD
+                "batu" -> SabotageEffectKind.ROCK
+                "lem" -> SabotageEffectKind.GLUE
+                "asap" -> SabotageEffectKind.SMOKE
+                "palu" -> SabotageEffectKind.HAMMER
+                else -> null
             }
+        }
+        if (matchedSabotage != null && _state.value.status == RaceStatus.RUNNING) {
             handleChatSabotage(
                 senderKey = key,
                 senderName = cleanName,
                 rawComment = trimmedComment,
-                kind = sabotageKind,
+                kind = matchedSabotage,
                 nowMs = nowMs
             )
             return
@@ -1103,7 +1164,9 @@ class RaceGameController(
             matchesRunnerIdentity(it, key, cleanName, uniqueId)
         }
         if (inTribuneIndex >= 0) {
-            if (initial.currentRound > 1) {
+            val existingSpec = initial.tribuneSpectators[inTribuneIndex]
+            if (existingSpec.isEliminated || initial.currentRound > 1 || initial.status != RaceStatus.LOBBY) {
+                // Peserta yang gugur (isEliminated) atau lomba sedang berjalan: tap tidak bisa masuk ke lintasan!
                 refreshParticipantIdentityIfBetter(
                     key,
                     cleanName,
@@ -1329,10 +1392,70 @@ class RaceGameController(
             )
         }
 
-        // Saat Ronde 1 LOBBY/RUNNING, penonton Tribun bisa masuk kembali via Mawar/Rosa; saat Ronde 2/3, TIDAK boleh masuk lintasan aktif (hanya boost peserta lintasan)
-        if ((isBoost1Gift || isBoost2Gift) && _state.value.currentRound == 1) {
+        // Comeback / Revive: peserta yang sudah gugur (isEliminated == true) di Tribun BISA masuk kembali saat lomba berjalan HANYA dengan mengirim GIFT (misal Mawar/Rosa)!
+        if (isBoost1Gift || isBoost2Gift || isEntryGift) {
+            val currentBeforeRevive = _state.value
+            val eliminatedInTribune = currentBeforeRevive.tribuneSpectators.firstOrNull {
+                it.isEliminated && matchesRunnerIdentity(it, key, cleanName, uniqueId)
+            }
+            if (eliminatedInTribune != null && currentBeforeRevive.status == RaceStatus.RUNNING) {
+                val reviveLabel = if (isBoost2Gift) settings.boost2GiftName else if (isBoost1Gift) settings.boost1GiftName else settings.entryGiftName
+                var revivedName: String? = null
+                _state.update { st ->
+                    val idx = st.tribuneSpectators.indexOfFirst {
+                        it.isEliminated && matchesRunnerIdentity(it, key, cleanName, uniqueId)
+                    }
+                    if (idx < 0) return@update st
+                    val spec = st.tribuneSpectators[idx]
+                    val remainingTribune = st.tribuneSpectators.toMutableList().apply { removeAt(idx) }
+                    val revivedRunner = spec.copy(
+                        avatarUrl = resolvedAvatar.ifBlank { spec.avatarUrl },
+                        username = cleanName.ifBlank { spec.username },
+                        uniqueId = uniqueId.ifBlank { spec.uniqueId },
+                        laneIndex = st.participants.size,
+                        progress = 0f,
+                        isEliminated = false,
+                        stunRemainingSeconds = 0f,
+                        slowRemainingSeconds = 0f,
+                        slowMultiplier = 1f,
+                        activeDebuffKind = null,
+                        boostRemainingSeconds = if (isBoost2Gift) settings.boost2DurationSeconds.toFloat() else if (isBoost1Gift) settings.boost1DurationSeconds.toFloat() else 3f,
+                        boostMultiplier = if (isBoost2Gift) settings.boost2SpeedMultiplier else settings.boost1SpeedMultiplier,
+                        boostKind = if (isBoost2Gift) 2 else 1,
+                        finishOrder = null,
+                        finishTimeMs = null,
+                        lastActiveTimeMs = giftNowMs
+                    )
+                    activeRoundLastStateByKey[revivedRunner.userKey] = revivedRunner
+                    val updatedParticipants = st.participants + revivedRunner
+                    val snapshot = computeRenderSnapshot(updatedParticipants, st.status)
+                    val nextLeaderboard = if (st.settings.showLeaderboardTicker) {
+                        buildLeaderboardSnapshot(updatedParticipants, st.status)
+                    } else {
+                        st.leaderboardSnapshot
+                    }
+                    revivedName = revivedRunner.username
+                    st.copy(
+                        participants = updatedParticipants,
+                        top10Participants = snapshot.top10,
+                        trailingDotSamples = snapshot.trailingDots,
+                        trailingRunnerCount = snapshot.trailingCount,
+                        leaderboardSnapshot = nextLeaderboard,
+                        tribuneSpectators = remainingTribune
+                    )
+                }
+                revivedName?.let { name ->
+                    showNotice("🔥 @$name COMEBACK/REVIVE ke lintasan via $reviveLabel!")
+                    emitCommentary(RaceCommentaryEvent.TribuneReEntry(runnerName = name, viaGift = reviveLabel))
+                    return
+                }
+            }
+        }
+
+        // Penonton Tribun yang belum gugur hanya bisa masuk lintasan saat LOBBY Ronde 1
+        if ((isBoost1Gift || isBoost2Gift) && _state.value.currentRound == 1 && _state.value.status == RaceStatus.LOBBY) {
             val isInTribune = _state.value.tribuneSpectators.any {
-                matchesRunnerIdentity(it, key, cleanName, uniqueId)
+                !it.isEliminated && matchesRunnerIdentity(it, key, cleanName, uniqueId)
             }
             if (isInTribune) {
                 val label = if (isBoost2Gift) settings.boost2GiftName else settings.boost1GiftName
@@ -1679,15 +1802,45 @@ class RaceGameController(
                 return@update state
             }
 
-            val isKnockoutLocked = state.currentRound > 1 ||
-                state.roundPhase != RaceRoundPhase.RACING ||
-                state.status == RaceStatus.FINISHED
+            // Jika peserta seharusnya aktif pada ronde ini (!isEliminated) namun sempat hilang dari lintasan, kembalikan pada posisi jarak terakhirnya (jangan reset ke 0m!)
+            val savedActiveRunner = activeRoundLastStateByKey[key]
+                ?: activeRoundLastStateByKey.values.firstOrNull { matchesRunnerIdentity(it, key, cleanName, uniqueId) }
+            if (savedActiveRunner != null && !savedActiveRunner.isEliminated) {
+                val restored = savedActiveRunner.copy(
+                    avatarUrl = resolvedAvatar.ifBlank { savedActiveRunner.avatarUrl },
+                    username = cleanName.ifBlank { savedActiveRunner.username },
+                    uniqueId = normUid.ifBlank { savedActiveRunner.uniqueId },
+                    lastActiveTimeMs = nowMs
+                )
+                val updated = state.participants + restored
+                val snapshot = computeRenderSnapshot(updated, state.status)
+                val nextLeaderboard = if (state.settings.showLeaderboardTicker) {
+                    buildLeaderboardSnapshot(updated, state.status)
+                } else {
+                    state.leaderboardSnapshot
+                }
+                val restoredMeters = (restored.progress.coerceIn(0f, 1f) * RACE_TRACK_METERS).toInt()
+                noticeToShow = "🔄 @$cleanName kembali ke lintasan (${restoredMeters}m)!"
+                return@update state.copy(
+                    participants = updated,
+                    top10Participants = snapshot.top10,
+                    trailingDotSamples = snapshot.trailingDots,
+                    trailingRunnerCount = snapshot.trailingCount,
+                    leaderboardSnapshot = nextLeaderboard,
+                    everJoinedUsers = state.everJoinedUsers + identityKeys
+                )
+            }
+
+            // Aturan Turnamen: Penonton BARU saat lomba berlangsung (Ronde 1 RUNNING/COUNTDOWN, Ronde 2, Ronde 3, atau sebelum reset ke Ronde 1 baru)
+            // WAJIB masuk ke Tribun Penonton / Antrean terlebih dahulu (TIDAK boleh langsung masuk lintasan aktif).
+            val isTournamentInProgress = state.status != RaceStatus.LOBBY ||
+                state.currentRound > 1 ||
+                state.roundPhase != RaceRoundPhase.RACING
             val maxPerRound = state.settings.maxParticipantsPerRound
             val nonHostCount = state.participants.count { !it.isHost }
             val isQuotaFull = maxPerRound > 0 && nonHostCount >= maxPerRound
-            val canRespawnDirectly = allowRespawnInActiveRound && !isKnockoutLocked && !isQuotaFull
+            val mustQueue = isTournamentInProgress || isQuotaFull
 
-            // Anti-cheat level sesi: cek usedFreeTicketIds sebelum memberi tiket 1x GRATIS
             val alreadyUsedFree = hasUsedFreeTicket(key, cleanName, uniqueId)
             val isNewViewer = !alreadyUsedFree
             val updatedEverJoined = buildSet {
@@ -1696,41 +1849,7 @@ class RaceGameController(
             }
             markFreeTicketUsed(cleanName, uniqueId)
 
-            // Jika penonton yang terhapus/timeout berinteraksi lagi saat Ronde 1 & masih ada slot, langsung munculkan kembali di lintasan!
-            // Jika sudah Ronde 2/3 atau lintasan penuh, kembalikan ke Tribun dengan progres tap tersimpan agar tetap terlihat aktif.
-            if (!isNewViewer && !canRespawnDirectly && state.settings.registrationMode == RaceRegistrationMode.AUTO_JOIN) {
-                val restoredTaps = readTribuneProgress(cleanName, uniqueId, key)
-                val colorIndex = (state.participants.size + state.waitingQueue.size + state.tribuneSpectators.size) % runnerPaletteColors.size
-                val spectator = RaceParticipant(
-                    userKey = key,
-                    username = cleanName,
-                    uniqueId = normUid,
-                    avatarUrl = resolvedAvatar,
-                    laneIndex = state.tribuneSpectators.size,
-                    colorHex = runnerPaletteColors[colorIndex],
-                    runPhase = randomPhaseOffset(),
-                    tribuneTapCount = restoredTaps,
-                    lastActiveTimeMs = nowMs
-                )
-                noticeToShow = "👋 @$cleanName kembali di Tribun ($restoredTaps/$TRIBUNE_REENTRY_TAP_TARGET tap • Mawar untuk masuk lagi)!"
-                val cappedTribune = (state.tribuneSpectators + spectator)
-                    .sortedByDescending { it.lastActiveTimeMs }
-                    .take(RACE_MAX_ACTIVE_TRIBUNE_DISPLAY)
-                return@update state.copy(
-                    tribuneSpectators = cappedTribune,
-                    everJoinedUsers = updatedEverJoined
-                )
-            }
-
-            val isRaceLocked = if (canRespawnDirectly) {
-                false
-            } else {
-                state.status == RaceStatus.RUNNING ||
-                    state.status == RaceStatus.COUNTDOWN ||
-                    isKnockoutLocked
-            }
-            val mustQueue = isRaceLocked || isQuotaFull
-            val colorIndex = (state.participants.size + state.waitingQueue.size) % runnerPaletteColors.size
+            val colorIndex = (state.participants.size + state.waitingQueue.size + state.tribuneSpectators.size) % runnerPaletteColors.size
             val runner = RaceParticipant(
                 userKey = key,
                 username = cleanName,
@@ -1743,26 +1862,20 @@ class RaceGameController(
                 },
                 colorHex = runnerPaletteColors[colorIndex],
                 runPhase = randomPhaseOffset(),
-                tribuneTapCount = 0,
+                tribuneTapCount = if (mustQueue) readTribuneProgress(cleanName, uniqueId, key) else 0,
                 lastActiveTimeMs = nowMs
             )
 
             if (mustQueue) {
                 noticeToShow = when {
-                    isKnockoutLocked ->
-                        "🏟️ @$cleanName bergabung di Tribun & antre untuk Ronde 1 berikutnya!"
-                    isQuotaFull && !isRaceLocked ->
-                        "🎟️ @$cleanName (1x GRATIS) masuk Antrean (kuota ronde $maxPerRound penuh)!"
+                    isTournamentInProgress ->
+                        "🏟️ @$cleanName masuk Tribun Penonton! Ikut balap saat Ronde 1 baru dimulai."
                     else ->
-                        "🎟️ @$cleanName (1x GRATIS) masuk Antrean ronde berikutnya!"
+                        "🎟️ @$cleanName masuk Antrean Tribun (kuota ronde $maxPerRound penuh)!"
                 }
-                val updatedTribune = if (isKnockoutLocked) {
-                    (state.tribuneSpectators + runner)
-                        .sortedByDescending { it.lastActiveTimeMs }
-                        .take(RACE_MAX_ACTIVE_TRIBUNE_DISPLAY)
-                } else {
-                    state.tribuneSpectators
-                }
+                val updatedTribune = (state.tribuneSpectators + runner)
+                    .sortedByDescending { it.lastActiveTimeMs }
+                    .take(RACE_MAX_ACTIVE_TRIBUNE_DISPLAY)
                 state.copy(
                     waitingQueue = state.waitingQueue + runner,
                     tribuneSpectators = updatedTribune,
@@ -2031,6 +2144,9 @@ class RaceGameController(
                         var crowdBoostLeft = (runner.crowdBoostRemainingSeconds - dtSec).coerceAtLeast(0f)
                         val shieldLeft = (runner.shieldRemainingSeconds - dtSec).coerceAtLeast(0f)
                         var stunLeft = (runner.stunRemainingSeconds - dtSec).coerceAtLeast(0f)
+                        val slowLeft = (runner.slowRemainingSeconds - dtSec).coerceAtLeast(0f)
+                        val activeSlowMult = if (slowLeft > 0.05f) runner.slowMultiplier.coerceIn(0.20f, 1.0f) else 1f
+                        val activeDebuff = if (stunLeft > 0.05f || slowLeft > 0.05f) runner.activeDebuffKind else null
                         var jogLeft = (runner.jogCooldownSeconds - dtSec).coerceAtLeast(0f)
                         val popupLeft = (runner.effectPopupRemainingSeconds - dtSec).coerceAtLeast(0f)
                         val popupText = if (popupLeft > 0.05f) runner.effectPopupText else null
@@ -2066,6 +2182,9 @@ class RaceGameController(
                                 crowdBoostRemainingSeconds = crowdBoostLeft,
                                 shieldRemainingSeconds = shieldLeft,
                                 stunRemainingSeconds = stunLeft,
+                                slowRemainingSeconds = slowLeft,
+                                slowMultiplier = activeSlowMult,
+                                activeDebuffKind = activeDebuff,
                                 currentSpeed = 0f,
                                 tapIntensity = 0f,
                                 jogCooldownSeconds = 0f,
@@ -2098,7 +2217,7 @@ class RaceGameController(
                             val currentLeaderProgress = current.participants.maxOfOrNull { it.progress } ?: 0f
                             val isSprintActive = remaining <= 60 || currentLeaderProgress >= 0.85f
                             val sprintMult = if (isSprintActive) SPRINT_MODE_MULTIPLIER else 1f
-                            val effectiveSpeed = when {
+                            val rawEffectiveSpeed = when {
                                 isBoostingNow -> maxOf(
                                     if (runner.isHost) hostBossPace else BASE_RUN_SPEED_PER_SEC,
                                     decayedTapSpeed,
@@ -2112,15 +2231,16 @@ class RaceGameController(
                                 runner.isHost -> maxOf(hostBossPace, decayedTapSpeed) * sprintMult
                                 else -> maxOf(BASE_RUN_SPEED_PER_SEC, decayedTapSpeed) * sprintMult
                             }
+                            val effectiveSpeed = rawEffectiveSpeed * activeSlowMult
 
                             val nextProgress = (runner.progress + effectiveSpeed * dtSec).coerceAtMost(1f)
-                            val activeStrideIntensity = (effectiveSpeed / MAX_TAP_SPEED).coerceIn(BASE_STRIDE_INTENSITY, 1.85f)
+                            val activeStrideIntensity = (effectiveSpeed / MAX_TAP_SPEED).coerceIn(BASE_STRIDE_INTENSITY * activeSlowMult, 1.85f)
                             val phaseSpeedRad = when {
                                 isBoostingNow -> 48f + (boostMult * 5.0f)
                                 isCrowdBoostingNow -> 44f
                                 effectiveSpeed > BASE_RUN_SPEED_PER_SEC * 1.15f -> 24f + (activeStrideIntensity * 30f)
                                 else -> 22f + (activeStrideIntensity * 26f)
-                            }
+                            } * activeSlowMult
                             val nextPhase = runner.runPhase + (phaseSpeedRad * dtSec)
 
                             if (nextProgress >= 1f) {
@@ -2133,6 +2253,9 @@ class RaceGameController(
                                     crowdBoostRemainingSeconds = 0f,
                                     shieldRemainingSeconds = shieldLeft,
                                     stunRemainingSeconds = stunLeft,
+                                    slowRemainingSeconds = 0f,
+                                    slowMultiplier = 1f,
+                                    activeDebuffKind = null,
                                     currentSpeed = 0f,
                                     tapIntensity = 0f,
                                     jogCooldownSeconds = 0f,
@@ -2152,7 +2275,10 @@ class RaceGameController(
                                     crowdBoostRemainingSeconds = crowdBoostLeft,
                                     shieldRemainingSeconds = shieldLeft,
                                     stunRemainingSeconds = stunLeft,
-                                    currentSpeed = if (runner.isHost) effectiveSpeed else maxOf(decayedTapSpeed, BASE_RUN_SPEED_PER_SEC),
+                                    slowRemainingSeconds = slowLeft,
+                                    slowMultiplier = activeSlowMult,
+                                    activeDebuffKind = activeDebuff,
+                                    currentSpeed = if (runner.isHost) effectiveSpeed else maxOf(decayedTapSpeed, BASE_RUN_SPEED_PER_SEC) * activeSlowMult,
                                     tapIntensity = maxOf(nextIntensity, activeStrideIntensity),
                                     jogCooldownSeconds = maxOf(jogLeft, 0.35f),
                                     runPhase = nextPhase,
@@ -2236,10 +2362,32 @@ class RaceGameController(
                     emptyList()
                 } else {
                     current.activeSabotages.mapNotNull { sab ->
-                        val duration = if (sab.kind == SabotageEffectKind.BOMB) 1.25f else 0.95f
+                        val duration = when (sab.kind) {
+                            SabotageEffectKind.BOMB,
+                            SabotageEffectKind.BANANA,
+                            SabotageEffectKind.MUD -> 1.25f
+                            SabotageEffectKind.HAMMER,
+                            SabotageEffectKind.ROCK,
+                            SabotageEffectKind.GLUE -> 1.10f
+                            SabotageEffectKind.LIGHTNING,
+                            SabotageEffectKind.ICE,
+                            SabotageEffectKind.WIND,
+                            SabotageEffectKind.SMOKE -> 1.00f
+                        }
                         val nextP = (sab.progress + dtSec / duration).coerceAtMost(1f)
                         val liveTarget = collisionOutcome.participants.firstOrNull { it.userKey == sab.targetUserKey }
-                        val triggerPoint = if (sab.kind == SabotageEffectKind.BOMB) 0.68f else 0.08f
+                        val triggerPoint = when (sab.kind) {
+                            SabotageEffectKind.BOMB,
+                            SabotageEffectKind.BANANA,
+                            SabotageEffectKind.MUD,
+                            SabotageEffectKind.GLUE -> 0.62f
+                            SabotageEffectKind.ROCK,
+                            SabotageEffectKind.HAMMER -> 0.45f
+                            SabotageEffectKind.LIGHTNING,
+                            SabotageEffectKind.ICE,
+                            SabotageEffectKind.WIND,
+                            SabotageEffectKind.SMOKE -> 0.12f
+                        }
                         val shouldImpact = !sab.impactTriggered && nextP >= triggerPoint
                         if (shouldImpact) {
                             sabotageImpacts += sab
@@ -2267,55 +2415,141 @@ class RaceGameController(
                             val runner = mutable[idx]
                             if (!runner.isFinished) {
                                 if (runner.isShielded) {
-                                    // Perisai kebal 1x serangan bom/petir lalu habis terpakai
+                                    // Perisai kebal 1x semua serangan sabotase lalu habis terpakai
                                     mutable[idx] = runner.copy(
                                         shieldRemainingSeconds = 0f,
-                                        effectPopupText = "🛡️ KEBAL!",
+                                        effectPopupText = "TANGKIS!",
                                         effectPopupKind = RunnerEffectPopupKind.SHIELD,
-                                        effectPopupRemainingSeconds = 1.8f
-                                    )
-                                } else if (sab.kind == SabotageEffectKind.BOMB) {
-                                    sabotageShakeTriggered = true
-                                    mutable[idx] = runner.copy(
-                                        progress = (runner.progress - 0.032f).coerceAtLeast(0f),
-                                        stunRemainingSeconds = maxOf(runner.stunRemainingSeconds, SABOTAGE_BOMB_STUN_SEC),
-                                        boostRemainingSeconds = 0f,
-                                        crowdBoostRemainingSeconds = 0f,
-                                        currentSpeed = 0f,
-                                        tapIntensity = 0f,
-                                        jogCooldownSeconds = 0f,
-                                        effectPopupText = "BOOM! -STUN",
-                                        effectPopupKind = RunnerEffectPopupKind.BOOM,
-                                        effectPopupRemainingSeconds = 2.0f
-                                    )
-                                    sabotageCommentaries += RaceCommentaryEvent.SabotageHit(
-                                        targetName = runner.username,
-                                        senderName = sab.senderName,
-                                        kind = SabotageEffectKind.BOMB
+                                        effectPopupRemainingSeconds = 1.9f
                                     )
                                 } else {
-                                    sabotageShakeTriggered = true
-                                    mutable[idx] = runner.copy(
-                                        stunRemainingSeconds = maxOf(runner.stunRemainingSeconds, SABOTAGE_LIGHTNING_STUN_SEC),
-                                        boostRemainingSeconds = 0f,
-                                        crowdBoostRemainingSeconds = 0f,
-                                        currentSpeed = 0f,
-                                        tapIntensity = 0f,
-                                        jogCooldownSeconds = 0f,
-                                        effectPopupText = "ZAP! KESETRUM",
-                                        effectPopupKind = RunnerEffectPopupKind.ZAP,
-                                        effectPopupRemainingSeconds = 2.0f
-                                    )
+                                    val updatedRunner = when (sab.kind) {
+                                        SabotageEffectKind.BOMB -> {
+                                            sabotageShakeTriggered = true
+                                            runner.copy(
+                                                progress = (runner.progress - 0.032f).coerceAtLeast(0f),
+                                                stunRemainingSeconds = maxOf(runner.stunRemainingSeconds, SABOTAGE_BOMB_STUN_SEC),
+                                                activeDebuffKind = SabotageEffectKind.BOMB,
+                                                boostRemainingSeconds = 0f,
+                                                crowdBoostRemainingSeconds = 0f,
+                                                currentSpeed = 0f,
+                                                tapIntensity = 0f,
+                                                jogCooldownSeconds = 0f,
+                                                effectPopupText = "BOOM! -STUN",
+                                                effectPopupKind = RunnerEffectPopupKind.BOOM,
+                                                effectPopupRemainingSeconds = 2.2f
+                                            )
+                                        }
+                                        SabotageEffectKind.LIGHTNING -> {
+                                            sabotageShakeTriggered = true
+                                            runner.copy(
+                                                stunRemainingSeconds = maxOf(runner.stunRemainingSeconds, SABOTAGE_LIGHTNING_STUN_SEC),
+                                                activeDebuffKind = SabotageEffectKind.LIGHTNING,
+                                                boostRemainingSeconds = 0f,
+                                                crowdBoostRemainingSeconds = 0f,
+                                                currentSpeed = 0f,
+                                                tapIntensity = 0f,
+                                                jogCooldownSeconds = 0f,
+                                                effectPopupText = "ZAP! KESETRUM",
+                                                effectPopupKind = RunnerEffectPopupKind.ZAP,
+                                                effectPopupRemainingSeconds = 2.2f
+                                            )
+                                        }
+                                        SabotageEffectKind.BANANA -> runner.copy(
+                                            slowRemainingSeconds = maxOf(runner.slowRemainingSeconds, 2.0f),
+                                            slowMultiplier = minOf(runner.slowMultiplier, 0.25f),
+                                            activeDebuffKind = SabotageEffectKind.BANANA,
+                                            effectPopupText = "TERPELESET!",
+                                            effectPopupKind = RunnerEffectPopupKind.BANANA,
+                                            effectPopupRemainingSeconds = 2.0f
+                                        )
+                                        SabotageEffectKind.ICE -> runner.copy(
+                                            stunRemainingSeconds = maxOf(runner.stunRemainingSeconds, 2.5f),
+                                            activeDebuffKind = SabotageEffectKind.ICE,
+                                            boostRemainingSeconds = 0f,
+                                            crowdBoostRemainingSeconds = 0f,
+                                            currentSpeed = 0f,
+                                            tapIntensity = 0f,
+                                            jogCooldownSeconds = 0f,
+                                            effectPopupText = "BEKU!",
+                                            effectPopupKind = RunnerEffectPopupKind.ICE,
+                                            effectPopupRemainingSeconds = 2.5f
+                                        )
+                                        SabotageEffectKind.WIND -> {
+                                            sabotageShakeTriggered = true
+                                            runner.copy(
+                                                progress = (runner.progress - 0.045f).coerceAtLeast(0f),
+                                                activeDebuffKind = SabotageEffectKind.WIND,
+                                                effectPopupText = "TERTIUP!",
+                                                effectPopupKind = RunnerEffectPopupKind.WIND,
+                                                effectPopupRemainingSeconds = 1.9f
+                                            )
+                                        }
+                                        SabotageEffectKind.MUD -> runner.copy(
+                                            slowRemainingSeconds = maxOf(runner.slowRemainingSeconds, 3.0f),
+                                            slowMultiplier = minOf(runner.slowMultiplier, 0.50f),
+                                            activeDebuffKind = SabotageEffectKind.MUD,
+                                            effectPopupText = "LENGKET!",
+                                            effectPopupKind = RunnerEffectPopupKind.MUD,
+                                            effectPopupRemainingSeconds = 2.4f
+                                        )
+                                        SabotageEffectKind.ROCK -> runner.copy(
+                                            stunRemainingSeconds = maxOf(runner.stunRemainingSeconds, 1.5f),
+                                            activeDebuffKind = SabotageEffectKind.ROCK,
+                                            currentSpeed = 0f,
+                                            tapIntensity = 0f,
+                                            jogCooldownSeconds = 0f,
+                                            effectPopupText = "KESANDUNG!",
+                                            effectPopupKind = RunnerEffectPopupKind.ROCK,
+                                            effectPopupRemainingSeconds = 1.8f
+                                        )
+                                        SabotageEffectKind.GLUE -> runner.copy(
+                                            slowRemainingSeconds = maxOf(runner.slowRemainingSeconds, 3.0f),
+                                            slowMultiplier = minOf(runner.slowMultiplier, 0.45f),
+                                            activeDebuffKind = SabotageEffectKind.GLUE,
+                                            effectPopupText = "NEMPEL!",
+                                            effectPopupKind = RunnerEffectPopupKind.GLUE,
+                                            effectPopupRemainingSeconds = 2.4f
+                                        )
+                                        SabotageEffectKind.SMOKE -> runner.copy(
+                                            slowRemainingSeconds = maxOf(runner.slowRemainingSeconds, 2.0f),
+                                            slowMultiplier = minOf(runner.slowMultiplier, 0.55f),
+                                            activeDebuffKind = SabotageEffectKind.SMOKE,
+                                            effectPopupText = "KABUR ASAP!",
+                                            effectPopupKind = RunnerEffectPopupKind.SMOKE,
+                                            effectPopupRemainingSeconds = 2.0f
+                                        )
+                                        SabotageEffectKind.HAMMER -> {
+                                            sabotageShakeTriggered = true
+                                            runner.copy(
+                                                stunRemainingSeconds = maxOf(runner.stunRemainingSeconds, 2.0f),
+                                                activeDebuffKind = SabotageEffectKind.HAMMER,
+                                                boostRemainingSeconds = 0f,
+                                                crowdBoostRemainingSeconds = 0f,
+                                                currentSpeed = 0f,
+                                                tapIntensity = 0f,
+                                                jogCooldownSeconds = 0f,
+                                                effectPopupText = "BONK!",
+                                                effectPopupKind = RunnerEffectPopupKind.HAMMER,
+                                                effectPopupRemainingSeconds = 2.0f
+                                            )
+                                        }
+                                    }
+                                    mutable[idx] = updatedRunner
                                     sabotageCommentaries += RaceCommentaryEvent.SabotageHit(
                                         targetName = runner.username,
                                         senderName = sab.senderName,
-                                        kind = SabotageEffectKind.LIGHTNING
+                                        kind = sab.kind
                                     )
                                 }
                             }
                         }
                     }
                     mutable
+                }
+                // Simpan posisi jarak terakhir peserta aktif agar tidak pernah hilang/ter-reset ke 0m saat masih satu ronde
+                for (p in finalParticipantsWithSabotage) {
+                    activeRoundLastStateByKey[p.userKey] = p
                 }
                 val sabotagesChanged = current.activeSabotages.isNotEmpty() || nextSabotages.isNotEmpty()
                 val leaderProgNow = finalParticipantsWithSabotage.maxOfOrNull { it.progress } ?: 0f
@@ -2327,7 +2561,7 @@ class RaceGameController(
                 if (sabotageImpacts.isNotEmpty()) {
                     val lastImpact = sabotageImpacts.last()
                     _soundEvents.tryEmit(
-                        if (lastImpact.kind == SabotageEffectKind.BOMB) {
+                        if (lastImpact.kind == SabotageEffectKind.BOMB || lastImpact.kind == SabotageEffectKind.HAMMER) {
                             RaceSoundEvent.RocketExplosion
                         } else {
                             RaceSoundEvent.ObstacleSlip
@@ -2491,6 +2725,7 @@ class RaceGameController(
             val nowMs = System.currentTimeMillis()
             val relegated = if (isTransitionToNextRound && ranked.size > advanceLimit) {
                 ranked.drop(advanceLimit).map { runner ->
+                    activeRoundLastStateByKey.remove(runner.userKey)
                     runner.copy(
                         progress = 0f,
                         boostRemainingSeconds = 0f,
@@ -2499,6 +2734,10 @@ class RaceGameController(
                         crowdBoostRemainingSeconds = 0f,
                         shieldRemainingSeconds = 0f,
                         stunRemainingSeconds = 0f,
+                        slowRemainingSeconds = 0f,
+                        slowMultiplier = 1f,
+                        activeDebuffKind = null,
+                        isEliminated = true,
                         currentSpeed = 0f,
                         tapIntensity = 0f,
                         jogCooldownSeconds = 0f,
@@ -2515,7 +2754,6 @@ class RaceGameController(
             val existingTribuneKeys = current.tribuneSpectators.mapTo(HashSet()) { it.userKey }
             val mergedTribune = (current.tribuneSpectators.filter { it.userKey !in qualifierKeys } +
                 relegated.filter { it.userKey !in existingTribuneKeys && it.userKey !in qualifierKeys })
-                .filter { it.isHost || (nowMs - it.lastActiveTimeMs) < RACE_INACTIVITY_TIMEOUT_MS }
                 .sortedByDescending { it.lastActiveTimeMs }
                 .take(RACE_MAX_ACTIVE_TRIBUNE_DISPLAY)
             val updatedEverJoined = buildSet {
@@ -3108,31 +3346,29 @@ class RaceGameController(
 
     internal fun pruneInactiveViewers(nowMs: Long = System.currentTimeMillis()) {
         _state.update { state ->
-            val isLobby = state.status == RaceStatus.LOBBY && state.currentRound == 1
-            val timedOutLobbyKeys = mutableSetOf<String>()
-            val nextParticipants = if (isLobby) {
-                state.participants.filter { p ->
-                    val keep = p.isHost || (nowMs - p.lastActiveTimeMs) < RACE_INACTIVITY_TIMEOUT_MS
-                    if (!keep) {
-                        timedOutLobbyKeys.add(p.userKey)
-                        timedOutLobbyKeys.addAll(resolveIdentityKeys(p.username, p.uniqueId))
-                    }
-                    keep
-                }
-            } else {
-                state.participants
+            val isLobbyRound1 = state.status == RaceStatus.LOBBY &&
+                state.currentRound == 1 &&
+                state.roundPhase == RaceRoundPhase.RACING
+            if (!isLobbyRound1) {
+                // Jangan hapus peserta lintasan, antrean, atau tribun selama perlombaan / ronde aktif berlangsung
+                return@update state
             }
-            val nextWaitingQueue = if (isLobby) {
-                state.waitingQueue.filter { p ->
-                    val keep = p.isHost || (nowMs - p.lastActiveTimeMs) < RACE_INACTIVITY_TIMEOUT_MS
-                    if (!keep) {
-                        timedOutLobbyKeys.add(p.userKey)
-                        timedOutLobbyKeys.addAll(resolveIdentityKeys(p.username, p.uniqueId))
-                    }
-                    keep
+            val timedOutLobbyKeys = mutableSetOf<String>()
+            val nextParticipants = state.participants.filter { p ->
+                val keep = p.isHost || (nowMs - p.lastActiveTimeMs) < RACE_INACTIVITY_TIMEOUT_MS
+                if (!keep) {
+                    timedOutLobbyKeys.add(p.userKey)
+                    timedOutLobbyKeys.addAll(resolveIdentityKeys(p.username, p.uniqueId))
                 }
-            } else {
-                state.waitingQueue
+                keep
+            }
+            val nextWaitingQueue = state.waitingQueue.filter { p ->
+                val keep = p.isHost || (nowMs - p.lastActiveTimeMs) < RACE_INACTIVITY_TIMEOUT_MS
+                if (!keep) {
+                    timedOutLobbyKeys.add(p.userKey)
+                    timedOutLobbyKeys.addAll(resolveIdentityKeys(p.username, p.uniqueId))
+                }
+                keep
             }
             val activeTribune = state.tribuneSpectators
                 .filter { !it.isHost && (nowMs - it.lastActiveTimeMs) < RACE_INACTIVITY_TIMEOUT_MS }
@@ -3239,12 +3475,12 @@ class RaceGameController(
         kind: SabotageEffectKind,
         nowMs: Long
     ) {
-        val lastAt = if (kind == SabotageEffectKind.BOMB) lastBombSabotageMs else lastLightningSabotageMs
+        val lastAt = lastSabotageByKindMs[kind] ?: 0L
         if (nowMs - lastAt < SABOTAGE_COOLDOWN_MS) return
 
         val stateSnapshot = _state.value
         if (stateSnapshot.status != RaceStatus.RUNNING || stateSnapshot.participants.isEmpty()) return
-        // Batasi maksimal 1 efek aktif per jenis (1 bom & 1 petir) agar layar ringan 60fps
+        // Batasi maksimal 1 efek aktif per jenis agar tetap ringan 60fps
         if (stateSnapshot.activeSabotages.any { it.kind == kind }) return
 
         val sortedStandings = stateSnapshot.participants.sortedWith(raceRankingComparator)
@@ -3263,11 +3499,7 @@ class RaceGameController(
             else -> activeRunners.random()
         }
 
-        if (kind == SabotageEffectKind.BOMB) {
-            lastBombSabotageMs = nowMs
-        } else {
-            lastLightningSabotageMs = nowMs
-        }
+        lastSabotageByKindMs[kind] = nowMs
 
         val effect = ActiveSabotageEffect(
             kind = kind,
@@ -3285,8 +3517,18 @@ class RaceGameController(
             cur.copy(activeSabotages = capped)
         }
 
-        val verb = if (kind == SabotageEffectKind.BOMB) "melempar BOM ke" else "menyambar PETIR ke"
-        val icon = if (kind == SabotageEffectKind.BOMB) "💣" else "⚡"
+        val (icon, verb) = when (kind) {
+            SabotageEffectKind.BOMB -> "💣" to "melempar BOM ke"
+            SabotageEffectKind.LIGHTNING -> "⚡" to "menyambar PETIR ke"
+            SabotageEffectKind.BANANA -> "🍌" to "melempar KULIT PISANG ke"
+            SabotageEffectKind.ICE -> "🧊" to "membekukan dengan ES"
+            SabotageEffectKind.WIND -> "💨" to "meniup ANGIN TOPAN ke"
+            SabotageEffectKind.MUD -> "💩" to "mencipratkan LUMPUR ke"
+            SabotageEffectKind.ROCK -> "🪨" to "menjatuhkan BATU ke"
+            SabotageEffectKind.GLUE -> "🧴" to "menumpahkan LEM ke"
+            SabotageEffectKind.SMOKE -> "🌫️" to "melempar BOM ASAP ke"
+            SabotageEffectKind.HAMMER -> "🔨" to "menggeplak PALU ke"
+        }
         showNotice("$icon @$senderName $verb @${target.username.removePrefix("@")}!")
     }
 
@@ -3601,10 +3843,11 @@ class RaceGameController(
         private const val OVERTAKE_VISUAL_SYNC_DELAY_MS = 1_500L
         private const val OVERTAKE_COMMENTARY_COOLDOWN_MS = 1_500L
         private const val ROUND_TRANSITION_SECONDS = 5
+        private val SABOTAGE_KEYWORD_REGEX = Regex("""\b(bom|petir|pisang|es|angin|lumpur|batu|lem|asap|palu)\b""")
         private const val SABOTAGE_COOLDOWN_MS = 4_000L
         private const val SABOTAGE_BOMB_STUN_SEC = 2.5f
-        private const val SABOTAGE_LIGHTNING_STUN_SEC = 2.3f
-        private const val MAX_CONCURRENT_SABOTAGES = 2
+        private const val SABOTAGE_LIGHTNING_STUN_SEC = 2.5f
+        private const val MAX_CONCURRENT_SABOTAGES = 3
         private const val SPRINT_MODE_MULTIPLIER = 2.0f
         private const val BREAKING_BANNER_DURATION_MS = 4_500L
     }

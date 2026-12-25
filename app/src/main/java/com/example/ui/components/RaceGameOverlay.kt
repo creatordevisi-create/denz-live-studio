@@ -2182,8 +2182,8 @@ private fun RaceTrackStadiumBoard(
                                 avatarUrl = runner.avatarUrl,
                                 username = runner.username,
                                 fallbackColor = if (runner.isHost) Color(0xFF8C1D18) else runnerColor,
-                                ringColor = avatarRing,
-                                ringWidth = if (runner.isHost || rankNumber == 1 || isTurboActive) 2.4.dp else 1.6.dp,
+                                ringColor = if (runner.isFrozen) Color(0xFF81D4FA) else avatarRing,
+                                ringWidth = if (runner.isHost || rankNumber == 1 || isTurboActive || runner.isFrozen) 2.4.dp else 1.6.dp,
                                 sizeDp = headSizeDp,
                                 modifier = Modifier
                                     .then(if (runner.isHost) Modifier.padding(top = 8.dp) else Modifier)
@@ -2191,8 +2191,21 @@ private fun RaceTrackStadiumBoard(
                                         val s = if (isTurboActive) 1.12f else 1.0f
                                         scaleX = s
                                         scaleY = s
+                                        if (runner.activeDebuffKind == SabotageEffectKind.BANANA && runner.isSlowed) {
+                                            rotationZ = sin(animClockSec * 16f) * 16f
+                                        }
                                     }
                             )
+                            if (runner.isFrozen) {
+                                Box(
+                                    modifier = Modifier
+                                        .then(if (runner.isHost) Modifier.padding(top = 8.dp) else Modifier)
+                                        .size(headSizeDp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF4FC3F7).copy(alpha = 0.42f))
+                                        .border(1.8.dp, Color(0xFFE1F5FE), CircleShape)
+                                )
+                            }
                             if (runner.isHost) {
                                 BroadcastGoldCrown(modifier = Modifier.size(width = 18.dp, height = 11.dp))
                             }
@@ -2376,6 +2389,14 @@ private fun RaceTrackStadiumBoard(
                         RunnerEffectPopupKind.SLIP -> Color(0xFFC62828)
                         RunnerEffectPopupKind.BOOM -> BroadcastRedAccent
                         RunnerEffectPopupKind.ZAP -> Color(0xFF0288D1)
+                        RunnerEffectPopupKind.BANANA -> Color(0xFFF9A825)
+                        RunnerEffectPopupKind.ICE -> Color(0xFF0277BD)
+                        RunnerEffectPopupKind.WIND -> Color(0xFF455A64)
+                        RunnerEffectPopupKind.MUD -> Color(0xFF5D4037)
+                        RunnerEffectPopupKind.ROCK -> Color(0xFF616161)
+                        RunnerEffectPopupKind.GLUE -> Color(0xFF9E9D24)
+                        RunnerEffectPopupKind.SMOKE -> Color(0xFF37474F)
+                        RunnerEffectPopupKind.HAMMER -> Color(0xFFD50000)
                         RunnerEffectPopupKind.NONE -> Color(0xFF263238)
                     }
                     val borderColor = when (runner.effectPopupKind) {
@@ -2384,6 +2405,14 @@ private fun RaceTrackStadiumBoard(
                         RunnerEffectPopupKind.SLIP -> Color(0xFFFFE082)
                         RunnerEffectPopupKind.BOOM -> Color(0xFFFFEA00)
                         RunnerEffectPopupKind.ZAP -> Color(0xFFE1F5FE)
+                        RunnerEffectPopupKind.BANANA -> Color(0xFFFFF59D)
+                        RunnerEffectPopupKind.ICE -> Color(0xFFE1F5FE)
+                        RunnerEffectPopupKind.WIND -> Color(0xFFECEFF1)
+                        RunnerEffectPopupKind.MUD -> Color(0xFFD7CCC8)
+                        RunnerEffectPopupKind.ROCK -> Color(0xFFE0E0E0)
+                        RunnerEffectPopupKind.GLUE -> Color(0xFFFFFDE7)
+                        RunnerEffectPopupKind.SMOKE -> Color(0xFFCFD8DC)
+                        RunnerEffectPopupKind.HAMMER -> Color(0xFFFFEA00)
                         RunnerEffectPopupKind.NONE -> Color.White
                     }
                     Surface(
@@ -2564,19 +2593,66 @@ private fun RaceTrackStadiumBoard(
                         val targetProg = smoothedProgressByKey[sab.targetUserKey] ?: sab.targetProgress
                         val tx = runnerScreenX(targetProg, camX)
                         val ty = runnerScreenY(slot?.yFraction ?: ((sab.targetLaneIndex.mod(visibleLaneCount) + 0.5f) / visibleLaneCount))
-                        if (sab.kind == SabotageEffectKind.BOMB) {
-                            drawBroadcastBombArc(
+                        when (sab.kind) {
+                            SabotageEffectKind.BOMB -> drawBroadcastBombArc(
                                 targetX = tx,
                                 targetY = ty - 14.dp.toPx(),
                                 progress = sab.progress,
                                 boomPaint = boomPaint
                             )
-                        } else {
-                            drawBroadcastLightningStrike(
+                            SabotageEffectKind.LIGHTNING -> drawBroadcastLightningStrike(
                                 targetX = tx,
                                 targetY = ty,
                                 progress = sab.progress,
                                 zapPaint = zapPaint
+                            )
+                            SabotageEffectKind.BANANA -> drawBroadcastBananaPeel(
+                                targetX = tx,
+                                targetY = ty,
+                                progress = sab.progress,
+                                labelPaint = boomPaint
+                            )
+                            SabotageEffectKind.ICE -> drawBroadcastIceFreeze(
+                                targetX = tx,
+                                targetY = ty,
+                                progress = sab.progress,
+                                labelPaint = zapPaint
+                            )
+                            SabotageEffectKind.WIND -> drawBroadcastWindGust(
+                                targetX = tx,
+                                targetY = ty,
+                                progress = sab.progress,
+                                labelPaint = zapPaint
+                            )
+                            SabotageEffectKind.MUD -> drawBroadcastMudSplash(
+                                targetX = tx,
+                                targetY = ty,
+                                progress = sab.progress,
+                                labelPaint = boomPaint
+                            )
+                            SabotageEffectKind.ROCK -> drawBroadcastFallingRock(
+                                targetX = tx,
+                                targetY = ty,
+                                progress = sab.progress,
+                                labelPaint = boomPaint
+                            )
+                            SabotageEffectKind.GLUE -> drawBroadcastGlueSplash(
+                                targetX = tx,
+                                targetY = ty,
+                                progress = sab.progress,
+                                labelPaint = boomPaint
+                            )
+                            SabotageEffectKind.SMOKE -> drawBroadcastSmokeBomb(
+                                targetX = tx,
+                                targetY = ty,
+                                progress = sab.progress,
+                                labelPaint = zapPaint
+                            )
+                            SabotageEffectKind.HAMMER -> drawBroadcastCartoonHammer(
+                                targetX = tx,
+                                targetY = ty,
+                                progress = sab.progress,
+                                labelPaint = boomPaint
                             )
                         }
                     }
@@ -3231,28 +3307,38 @@ private fun RaceGuideMarqueeBar(
 
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = BroadcastPanelDark.copy(alpha = 0.88f),
+        color = BroadcastPanelDark.copy(alpha = 0.90f),
         border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.16f)),
         shadowElevation = 4.dp,
-        modifier = modifier.testTag("race_guide_marquee_bar")
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("race_guide_marquee_bar")
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+        Box(
+            contentAlignment = Alignment.CenterStart,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
             Text(
                 text = buildAnnotatedString {
                     withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) {
-                        append("Komen angka = Dukung • \"bom\" / \"petir\" = Ganggu Pelari! • ")
+                        append("🏃 Komen angka (1/2/3) = Dukung Pelari • Tap-tap layar = Lari Cepat • Ganggu Pelari: ketik \"bom\", \"petir\", \"pisang\", \"es\", \"angin\", \"lumpur\", \"batu\", \"lem\", \"asap\", \"palu\" • ")
                     }
                     withStyle(SpanStyle(color = BroadcastGoldAccent, fontWeight = FontWeight.ExtraBold)) {
-                        append("$boost1Display = Turbo Api")
+                        append("$boost1Display = Turbo Api / Revive")
+                    }
+                    withStyle(SpanStyle(color = Color(0xFFB2F5EA), fontWeight = FontWeight.Bold)) {
+                        append(" • Peserta baru masuk Tribun dulu sampai Ronde 3 selesai!")
                     }
                 },
                 fontSize = 9.5.sp,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                modifier = Modifier.basicMarquee(
+                    iterations = Int.MAX_VALUE,
+                    velocity = 42.dp
+                )
             )
         }
     }

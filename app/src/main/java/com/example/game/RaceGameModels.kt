@@ -41,12 +41,28 @@ enum class RunnerEffectPopupKind {
     SHIELD,
     SLIP,
     BOOM,
-    ZAP
+    ZAP,
+    BANANA,
+    ICE,
+    WIND,
+    MUD,
+    ROCK,
+    GLUE,
+    SMOKE,
+    HAMMER
 }
 
 enum class SabotageEffectKind {
     BOMB,
-    LIGHTNING
+    LIGHTNING,
+    BANANA,
+    ICE,
+    WIND,
+    MUD,
+    ROCK,
+    GLUE,
+    SMOKE,
+    HAMMER
 }
 
 data class ActiveSabotageEffect(
@@ -165,6 +181,9 @@ data class RaceParticipant(
     val crowdBoostRemainingSeconds: Float = 0f,
     val shieldRemainingSeconds: Float = 0f,
     val stunRemainingSeconds: Float = 0f,
+    val slowRemainingSeconds: Float = 0f,
+    val slowMultiplier: Float = 1f,
+    val activeDebuffKind: SabotageEffectKind? = null,
     val totalLikes: Int = 0,
     val currentSpeed: Float = 0f,
     val lastTapTimeMs: Long = 0L,
@@ -173,6 +192,7 @@ data class RaceParticipant(
     val runPhase: Float = 0f,
     val tribuneTapCount: Int = 0,
     val isHost: Boolean = false,
+    val isEliminated: Boolean = false,
     val finishOrder: Int? = null,
     val finishTimeMs: Long? = null,
     val effectPopupText: String? = null,
@@ -185,6 +205,8 @@ data class RaceParticipant(
     val isCrowdBoosted: Boolean get() = crowdBoostRemainingSeconds > 0.05f
     val isShielded: Boolean get() = shieldRemainingSeconds > 0.05f
     val isStunned: Boolean get() = stunRemainingSeconds > 0.05f
+    val isSlowed: Boolean get() = slowRemainingSeconds > 0.05f
+    val isFrozen: Boolean get() = isStunned && activeDebuffKind == SabotageEffectKind.ICE
     val hasEffectPopup: Boolean get() = !effectPopupText.isNullOrBlank() && effectPopupRemainingSeconds > 0.05f
     val isFinished: Boolean get() = finishOrder != null || progress >= 1f
     val isJogging: Boolean get() = !isStunned && !isFinished && jogCooldownSeconds > 0.05f
