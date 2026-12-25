@@ -371,4 +371,101 @@ class DenzLiveStudioFeatureTest {
             testScope.coroutineContext.cancelChildren()
         }
     }
+
+    @Test
+    fun `race 3-round knockout eliminates outside top 10 in r1, top 5 in r2, shows podium in r3, and allows tribune boosts`() = runBlocking {
+        val testScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default
+        )
+        val controller = com.example.game.RaceGameController(testScope)
+        try {
+            // Join 12 viewers (+ Host = 13 runners in Round 1)
+            for (i in 1..12) {
+                controller.onJoin("pelari_$i", uniqueId = "p_$i")
+            }
+            assertEquals(1, controller.state.value.currentRound)
+            assertEquals(13, controller.state.value.participants.size)
+
+            controller.startRace()
+            val deadline1 = System.currentTimeMillis() + 8000L
+            while (controller.state.value.status != com.example.game.RaceStatus.RUNNING &&
+                System.currentTimeMillis() < deadline1
+            ) {
+                kotlinx.coroutines.delay(50L)
+            }
+            assertEquals(com.example.game.RaceStatus.RUNNING, controller.state.value.status)
+
+            // Give pelari_1..10 more likes so they finish Top 10
+            for (i in 1..10) {
+                controller.onLike("pelari_$i", 20 + i, uniqueId = "p_$i")
+            }
+
+            // Finish Round 1 -> should enter ROUND_RESULT with 10 qualifiers and 3 relegated to tribune
+            controller.simulateFinishRace()
+            assertEquals(com.example.game.RaceRoundPhase.ROUND_RESULT, controller.state.value.roundPhase)
+            assertEquals("10 BESAR LOLOS KE RONDE 2!", controller.state.value.roundResultBannerTitle)
+            assertEquals(10, controller.state.value.roundResultQualifiers.size)
+            assertEquals(3, controller.state.value.tribuneSpectators.size)
+
+            // Advance immediately to Round 2 (Semifinal)
+            controller.startNewRound()
+            val deadline2 = System.currentTimeMillis() + 8000L
+            while (controller.state.value.status != com.example.game.RaceStatus.RUNNING &&
+                System.currentTimeMillis() < deadline2
+            ) {
+                kotlinx.coroutines.delay(50L)
+            }
+            assertEquals(2, controller.state.value.currentRound)
+            assertEquals(com.example.game.RaceStatus.RUNNING, controller.state.value.status)
+            assertEquals(10, controller.state.value.participants.size)
+
+            // New viewer joining in Round 2 goes to waitingQueue (Tribune), NOT active track
+            controller.onJoin("pendatang_r2", uniqueId = "p_r2")
+            assertEquals(10, controller.state.value.participants.size)
+            assertTrue(controller.state.value.waitingQueue.any { it.userKey == "p_r2" })
+
+            // Tribune viewer commenting "1" still boosts #1 on track during Round 2
+            val leaderBefore = controller.state.value.top10Participants.first()
+            controller.onChat("pendatang_r2", uniqueId = "p_r2", comment = "1")
+            val leaderAfter = controller.state.value.participants.first { it.userKey == leaderBefore.userKey }
+            assertTrue(leaderAfter.isCrowdBoosted)
+
+            // Tribune viewer sending Mawar during Round 2 boosts a track runner without entering R2 track
+            controller.onGift("pendatang_r2", "", "Mawar", uniqueId = "p_r2")
+            assertEquals(10, controller.state.value.participants.size)
+            assertTrue(controller.state.value.participants.any { it.isBoosted })
+
+            // Finish Round 2 -> ROUND_RESULT with 5 qualifiers
+            controller.simulateFinishRace()
+            assertEquals(com.example.game.RaceRoundPhase.ROUND_RESULT, controller.state.value.roundPhase)
+            assertEquals("5 BESAR MENUJU FINAL!", controller.state.value.roundResultBannerTitle)
+            assertEquals(5, controller.state.value.roundResultQualifiers.size)
+
+            // Advance immediately to Round 3 (Final)
+            controller.startNewRound()
+            val deadline3 = System.currentTimeMillis() + 8000L
+            while (controller.state.value.status != com.example.game.RaceStatus.RUNNING &&
+                System.currentTimeMillis() < deadline3
+            ) {
+                kotlinx.coroutines.delay(50L)
+            }
+            assertEquals(3, controller.state.value.currentRound)
+            assertEquals(5, controller.state.value.participants.size)
+
+            // Finish Round 3 -> FINAL_PODIUM
+            controller.simulateFinishRace()
+            assertEquals(com.example.game.RaceRoundPhase.FINAL_PODIUM, controller.state.value.roundPhase)
+
+            // Reset tournament back to Round 1 -> tribune & waitingQueue can compete again
+            controller.startNewRound()
+            assertEquals(1, controller.state.value.currentRound)
+            assertEquals(com.example.game.RaceRoundPhase.RACING, controller.state.value.roundPhase)
+            assertEquals(com.example.game.RaceStatus.LOBBY, controller.state.value.status)
+            assertTrue(controller.state.value.tribuneSpectators.isEmpty())
+            assertTrue(controller.state.value.participants.any { it.userKey == "p_r2" })
+        } finally {
+            controller.clear()
+            testScope.coroutineContext.cancelChildren()
+        }
+    }
 }

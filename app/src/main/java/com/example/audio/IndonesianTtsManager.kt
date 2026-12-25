@@ -60,10 +60,39 @@ class IndonesianTtsManager(
 
     private val startDeck = NoRepeatDeck(
         listOf(
-            "Bersedia, siap, mulailah balapan seru kita kali ini! Ayo tap-tap layar!",
-            "Peluit berbunyi! Balap Lari Live resmi dimulai, gaspol semuanya!",
-            "Saatnya tancap gas! Lomba sudah dimulai, siapa yang paling cepat hari ini?",
-            "Ayo melesat! Balapan dimulai sekarang, terus tap-tap layar biar makin kencang!"
+            "Ronde satu penyisihan dimulai! Semua peserta berlomba merebut sepuluh besar menuju semifinal, ayo tap-tap layar!",
+            "Peluit berbunyi! Ronde satu penyisihan Balap Lari Live resmi dimulai! Sepuluh teratas akan lolos ke ronde dua!",
+            "Saatnya tancap gas! Ronde penyisihan dimulai sekarang, kejar sepuluh besar untuk lanjut ke semifinal!"
+        )
+    )
+
+    private val round2StartDeck = NoRepeatDeck(
+        listOf(
+            "Ronde dua semifinal dimulai! Sepuluh pelari terbaik bertarung memperebutkan lima tiket ke final penentuan!",
+            "Semifinal resmi dimulai! Hanya lima besar yang lolos ke babak final, ayo tap-tap lebih kencang!",
+            "Peluit semifinal berbunyi! Sepuluh besar kembali dari nol meter, kejar lima besar menuju final!"
+        )
+    )
+
+    private val round3StartDeck = NoRepeatDeck(
+        listOf(
+            "Ronde tiga final penentuan dimulai! Lima pelari terkuat beradu cepat memperebutkan gelar juara satu!",
+            "Babak final resmi dimulai! Siapa di antara lima besar yang akan naik podium juara satu hari ini?",
+            "Saatnya penentuan juara! Final lima besar Balap Lari Live dimulai sekarang, gaspol sampai garis finis!"
+        )
+    )
+
+    private val round1ResultDeck = NoRepeatDeck(
+        listOf(
+            "Ronde satu selesai! %1\$s finis terdepan, dan %2\$d pelari terbaik resmi lolos ke ronde dua semifinal! Yang belum lolos ke tribun dulu ya, tetap dukung dengan angka atau gift!",
+            "Penyisihan berakhir! Selamat kepada %2\$d besar yang dipimpin %1\$s lolos ke ronde dua semifinal! Penonton di tribun tetap bisa memberi boost ke lintasan!"
+        )
+    )
+
+    private val round2ResultDeck = NoRepeatDeck(
+        listOf(
+            "Semifinal selesai! %1\$s tampil gemilang dan %2\$d besar resmi melaju ke ronde tiga final penentuan! Bersiap untuk perebutan piala juara!",
+            "Luar biasa! %2\$d pelari terbaik dipimpin %1\$s lolos ke babak final! Yang lain ke tribun dulu dan dukung jagoanmu di final!"
         )
     )
 
@@ -117,11 +146,10 @@ class IndonesianTtsManager(
 
     private val finishDeck = NoRepeatDeck(
         listOf(
-            "Dan pemenangnya adalah %s! Sepuluh teratas otomatis lolos ke babak berikutnya, sedangkan sisanya harus ke tribun. Kirim mawar atau tiga ratus tap untuk kembali ke lintasan!",
-            "Luar biasa! %s resmi finis pertama! Top sepuluh langsung lanjut ronde berikutnya, dan yang lainnya masuk tribun penonton. Ayo kirim mawar atau tap tiga ratus kali biar bisa main lagi!",
-            "Selamat untuk %s sebagai juara! Sepuluh pelari teratas otomatis bertahan, sisanya ke tribun dulu ya. Kirim mawar atau kumpulkan tiga ratus tap untuk kembali beraksi!",
-            "Balapan selesai! Tepuk tangan meriah untuk sang juara, %s! Top sepuluh lanjut ke babak berikutnya, dan peserta lain pindah ke tribun. Kirim mawar atau tiga ratus tap untuk balik ke lintasan!",
-            "Kemenangan gemilang diraih oleh %s! Sepuluh besar otomatis lolos, yang lain siap-siap di tribun dan kirim mawar atau tiga ratus tap untuk masuk lagi!"
+            "Final selesai! Dan juara satu turnamen kali ini adalah %s! Turnamen akan segera kembali ke ronde satu untuk semua penonton!",
+            "Luar biasa! %s resmi menjadi juara satu di babak final! Sebentar lagi kita mulai ulang dari ronde satu penyisihan!",
+            "Selamat untuk %s sebagai juara utama! Tepuk tangan meriah untuk seluruh finalis, sebentar lagi semua penonton bisa ikut lagi di ronde satu!",
+            "Balapan final berakhir! Kemenangan gemilang diraih oleh %s! Siapkan jarimu untuk turnamen ronde satu berikutnya!"
         )
     )
 
@@ -355,10 +383,14 @@ class IndonesianTtsManager(
             if (isCommentaryMuted) return false
 
             when (event) {
-                RaceCommentaryEvent.RaceStart -> {
+                is RaceCommentaryEvent.RaceStart -> {
                     isCritical = true
                     priority = PRIORITY_HIGH
-                    sentence = startDeck.next()
+                    sentence = when (event.round) {
+                        2 -> round2StartDeck.next()
+                        3 -> round3StartDeck.next()
+                        else -> startDeck.next()
+                    }
                 }
                 is RaceCommentaryEvent.LeaderOvertake -> {
                     isCritical = false
@@ -385,6 +417,13 @@ class IndonesianTtsManager(
                     isCritical = true
                     priority = PRIORITY_HIGH
                     sentence = finalStretchDeck.next()
+                }
+                is RaceCommentaryEvent.RoundResult -> {
+                    isCritical = true
+                    priority = PRIORITY_HIGH
+                    val leaderClean = sanitizeDisplayName(event.leaderName)
+                    val deck = if (event.completedRound == 1) round1ResultDeck else round2ResultDeck
+                    sentence = String.format(ID_LOCALE, deck.next(), leaderClean, event.qualifierCount)
                 }
                 is RaceCommentaryEvent.RaceFinished -> {
                     isCritical = true
@@ -439,7 +478,7 @@ class IndonesianTtsManager(
             lastCommentaryAtMs = now
 
             // Bersihkan komentar medium/hype lama jika sudah masuk momen penting baru
-            if (event is RaceCommentaryEvent.RaceFinished) {
+            if (event is RaceCommentaryEvent.RaceFinished || event is RaceCommentaryEvent.RoundResult) {
                 pendingQueue.removeAll { it.isCommentary }
             } else if (event is RaceCommentaryEvent.RaceStart || event is RaceCommentaryEvent.FinalStretch) {
                 pendingQueue.removeAll { it.isCommentary && it.priority <= PRIORITY_MEDIUM }

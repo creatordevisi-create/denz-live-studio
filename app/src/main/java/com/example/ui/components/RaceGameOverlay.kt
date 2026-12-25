@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -109,6 +111,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -128,6 +131,7 @@ import com.example.game.RaceGameUiState
 import com.example.game.RaceLeaderboardEntry
 import com.example.game.RaceParticipant
 import com.example.game.RaceRegistrationMode
+import com.example.game.RaceRoundPhase
 import com.example.game.RaceStatus
 import com.example.game.RunnerEffectPopupKind
 import com.example.game.TrackObstacle
@@ -203,10 +207,12 @@ fun RaceGameOverlay(
     val isCountdown = state.status == RaceStatus.COUNTDOWN
     val isFinished = state.status == RaceStatus.FINISHED
 
-    // Beri jeda singkat (~1.15 detik) saat pelari #1 menembus garis FINISH agar momen finis terlihat jelas sebelum Podium muncul
+    // Beri jeda singkat (~1.15 detik) saat Final (Ronde 3) finis sebelum Podium Akhir muncul
     var showWinnerPodium by remember { mutableStateOf(false) }
-    LaunchedEffect(isFinished) {
-        if (isFinished) {
+    val isFinalPodiumPhase = isFinished && state.roundPhase == RaceRoundPhase.FINAL_PODIUM
+    val isRoundResultPhase = isFinished && state.roundPhase == RaceRoundPhase.ROUND_RESULT
+    LaunchedEffect(isFinalPodiumPhase) {
+        if (isFinalPodiumPhase) {
             showWinnerPodium = false
             delay(1150L)
             showWinnerPodium = true
@@ -264,6 +270,7 @@ fun RaceGameOverlay(
             queueCount = state.waitingQueue.size,
             leaderLap = leaderMetersForHeader,
             totalLaps = RACE_TRACK_METERS,
+            currentRound = state.currentRound,
             status = state.status,
             isCleanScreenMode = isCleanScreenMode,
             isTestPanelOpen = state.isTestPanelOpen,
@@ -345,8 +352,9 @@ fun RaceGameOverlay(
                         explosions = state.activeExplosions,
                         trackObstacles = state.trackObstacles,
                         rocketCameraHoldSeconds = state.rocketCameraHoldSeconds,
+                        currentRound = state.currentRound,
                         status = state.status,
-                        isPodiumVisible = showWinnerPodium,
+                        isPodiumVisible = showWinnerPodium || isRoundResultPhase,
                         totalLaps = totalLaps,
                         registrationMode = state.settings.registrationMode,
                         entryGiftName = state.settings.entryGiftName,
@@ -439,9 +447,33 @@ fun RaceGameOverlay(
                 )
             }
 
-            // Overlay Podium Perayaan Pemenang tampil tepat di atas area lintasan setelah jeda momen melintasi garis finis
+            // Banner jeda transisi antar-ronde (4-5 detik): "10 BESAR LOLOS KE RONDE 2!" / "5 BESAR MENUJU FINAL!"
             androidx.compose.animation.AnimatedVisibility(
-                visible = isFinished && showWinnerPodium,
+                visible = isRoundResultPhase && !state.roundResultBannerTitle.isNullOrBlank(),
+                enter = fadeIn(tween(220)) + scaleIn(
+                    initialScale = 0.92f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                RaceRoundTransitionOverlay(
+                    completedRound = state.currentRound,
+                    bannerTitle = state.roundResultBannerTitle.orEmpty(),
+                    bannerSubtitle = state.roundResultBannerSubtitle.orEmpty(),
+                    qualifiers = state.roundResultQualifiers,
+                    countdownSeconds = state.roundResultCountdownSec,
+                    onContinueNow = onStartNewRound,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Overlay Podium Perayaan Pemenang Akhir (#1, #2, #3) tampil setelah Ronde 3 Final selesai
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isFinalPodiumPhase && showWinnerPodium,
                 enter = fadeIn(tween(280)) + scaleIn(
                     initialScale = 0.94f,
                     animationSpec = spring(
@@ -455,7 +487,7 @@ fun RaceGameOverlay(
                 RaceWinnerOverlay(
                     roundNumber = state.roundNumber,
                     results = state.results,
-                    waitingQueueCount = state.waitingQueue.size,
+                    waitingQueueCount = state.waitingQueue.size + state.tribuneSpectators.size,
                     onStartNewRound = onStartNewRound,
                     onReset = onResetRace,
                     modifier = Modifier.fillMaxSize()
@@ -586,6 +618,7 @@ private fun RaceScoreboardHeader(
     queueCount: Int,
     leaderLap: Int,
     totalLaps: Int,
+    currentRound: Int,
     status: RaceStatus,
     isCleanScreenMode: Boolean,
     isTestPanelOpen: Boolean,
@@ -605,13 +638,18 @@ private fun RaceScoreboardHeader(
         label = "race_live_dot_alpha"
     )
 
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val isCompactHeader = maxWidth < 620.dp
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isCompactHeader = maxWidth < 620.dp
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
             // Kiri atas: PESERTA, ANTREAN & badge LIVE (kompak horizontal di landscape)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(if (isCompactHeader) 4.dp else 6.dp),
@@ -985,6 +1023,54 @@ private fun RaceScoreboardHeader(
             }
         }
         }
+        }
+
+        // Indikator babak aktif 3 Ronde Gugur di bawah bar skor agar selalu terbaca jelas
+        val safeRound = currentRound.coerceIn(1, 3)
+        val roundBadgeText = when (safeRound) {
+            2 -> stringResource(R.string.race_round_badge_2)
+            3 -> stringResource(R.string.race_round_badge_3)
+            else -> stringResource(R.string.race_round_badge_1)
+        }
+        val roundAccent = when (safeRound) {
+            2 -> ConnectingAmber
+            3 -> GiftGold
+            else -> TikTokCyan
+        }
+        val roundBg = when (safeRound) {
+            2 -> Color(0xFF3E2723).copy(alpha = 0.86f)
+            3 -> Color(0xFF4A1014).copy(alpha = 0.90f)
+            else -> ScoreboardFrameDark.copy(alpha = 0.86f)
+        }
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = roundBg,
+            border = BorderStroke(1.2.dp, roundAccent.copy(alpha = 0.88f)),
+            shadowElevation = 4.dp,
+            modifier = Modifier.testTag("race_round_indicator_badge")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.EmojiEvents,
+                    contentDescription = null,
+                    tint = roundAccent,
+                    modifier = Modifier.size(12.dp)
+                )
+                Text(
+                    text = roundBadgeText,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.4.sp,
+                    color = if (safeRound == 3) Color(0xFFFFF8E1) else Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 
@@ -1119,6 +1205,7 @@ private fun RaceTrackStadiumBoard(
     explosions: List<ActiveExplosionEffect>,
     trackObstacles: List<TrackObstacle> = emptyList(),
     rocketCameraHoldSeconds: Float,
+    currentRound: Int = 1,
     status: RaceStatus,
     isPodiumVisible: Boolean = false,
     totalLaps: Int = RACE_TOTAL_LAPS,
@@ -1857,6 +1944,7 @@ private fun RaceTrackStadiumBoard(
             RaceTopSpectatorStand(
                 waitingQueue = waitingQueue,
                 tribuneSpectators = tribuneSpectators,
+                currentRound = currentRound,
                 spectatorPhaseSecProvider = { spectatorPhaseSec },
                 frameTickProvider = { frameTick },
                 isHyped = isTribuneHyped,
@@ -3081,14 +3169,18 @@ private fun RaceBottomInfoAndControls(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = stringResource(
-                            when {
-                                isFinished -> R.string.race_btn_new_round
-                                isCountdown -> R.string.race_status_countdown
-                                isRunning -> R.string.race_status_running
-                                else -> R.string.race_btn_start
-                            }
-                        ),
+                        text = when {
+                            isFinished && state.roundPhase == RaceRoundPhase.ROUND_RESULT ->
+                                "Lanjut Ronde ${(state.currentRound + 1).coerceAtMost(3)}"
+                            isFinished ->
+                                stringResource(R.string.race_btn_play_again)
+                            isCountdown ->
+                                stringResource(R.string.race_status_countdown)
+                            isRunning ->
+                                stringResource(R.string.race_status_running)
+                            else ->
+                                stringResource(R.string.race_btn_start)
+                        },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -3189,11 +3281,11 @@ private fun RaceGuideMarqueeBar(
     }
 
     val guideText = remember(registrationMode, entryGiftName, boost1Display, boost2Display, rocketDisplay) {
-        val coreGuide = "Komen angka posisi (1, 2, 3...) = Dukung Klasemen! • $boost1Display = Boost • $rocketDisplay = Roket"
+        val coreGuide = "3 Ronde Gugur: R1 Top 10 → R2 Top 5 → R3 Final! • Komen angka (1, 2, 3...) & Gift dari Tribun tetap bisa Boost pelari! • $boost1Display = Boost • $rocketDisplay = Roket"
         if (registrationMode == RaceRegistrationMode.AUTO_JOIN) {
-            "$coreGuide • Baru masuk: 1x GRATIS! • Top 10 lanjut • Tribun: $boost1Display / 300 Tap        "
+            "$coreGuide • Ronde 1: Masuk/komen/tap otomatis ikut!        "
         } else {
-            "$coreGuide • Follow + [$entryGiftName] untuk ikut • Top 10 lanjut • Tribun: $boost1Display / 300 Tap        "
+            "$coreGuide • Ronde 1: Follow + [$entryGiftName] untuk ikut!        "
         }
     }
 
@@ -3273,6 +3365,223 @@ private fun RaceBoomPopupBanner(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RaceRoundTransitionOverlay(
+    completedRound: Int,
+    bannerTitle: String,
+    bannerSubtitle: String,
+    qualifiers: List<RaceParticipant>,
+    countdownSeconds: Int,
+    onContinueNow: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val nextRound = (completedRound + 1).coerceIn(2, 3)
+    val accentColor = if (nextRound == 3) GiftGold else TikTokCyan
+    val context = LocalContext.current
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xFF07111A).copy(alpha = 0.78f))
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent()
+                    }
+                }
+            }
+            .testTag("race_round_transition_overlay"),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color(0xFF111D29).copy(alpha = 0.94f),
+            border = BorderStroke(2.dp, Brush.horizontalGradient(listOf(GiftGold, accentColor, GiftGold))),
+            shadowElevation = 20.dp,
+            modifier = Modifier
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .fillMaxWidth()
+                .widthIn(max = 600.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.EmojiEvents,
+                        contentDescription = null,
+                        tint = GiftGold,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Text(
+                        text = bannerTitle,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Black,
+                        color = GiftGold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (bannerSubtitle.isNotBlank()) {
+                    Text(
+                        text = bannerSubtitle,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFE2E8F0),
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                Text(
+                    text = stringResource(R.string.race_round_qualifiers_title, nextRound),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.6.sp,
+                    color = accentColor
+                )
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    qualifiers.forEachIndexed { index, runner ->
+                        val rank = index + 1
+                        val runnerColor = if (runner.isHost) GiftGold else Color(runner.colorHex)
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xFF1A2836),
+                            border = BorderStroke(
+                                1.1.dp,
+                                if (rank <= 3) GiftGold.copy(alpha = 0.85f) else runnerColor.copy(alpha = 0.65f)
+                            )
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "#$rank",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (rank == 1) GiftGold else accentColor
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(runnerColor.copy(alpha = 0.85f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = runner.username.removePrefix("@").take(1).uppercase().ifBlank { "?" },
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color(0xFF0E1720)
+                                    )
+                                    if (runner.avatarUrl.isNotBlank()) {
+                                        val req = remember(runner.avatarUrl, context) {
+                                            buildAvatarImageRequest(
+                                                context = context,
+                                                avatarUrl = runner.avatarUrl,
+                                                sizePx = 64,
+                                                crossfade = false
+                                            )
+                                        }
+                                        AsyncImage(
+                                            model = req,
+                                            contentDescription = stringResource(R.string.cd_user_avatar),
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(CircleShape)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (runner.isHost) {
+                                        "👑 @${runner.username.removePrefix("@")}"
+                                    } else {
+                                        "@${runner.username.removePrefix("@")}"
+                                    },
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 110.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = accentColor.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.7f))
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.race_round_transition_next,
+                                nextRound,
+                                countdownSeconds.coerceAtLeast(1)
+                            ),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFFFFF8E1),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    Button(
+                        onClick = onContinueNow,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ConnectedGreen,
+                            contentColor = StudioCharcoal
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("race_round_continue_now_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.race_round_transition_btn_now),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+            }
         }
     }
 }

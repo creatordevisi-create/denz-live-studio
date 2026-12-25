@@ -250,6 +250,7 @@ private data class TribuneSlotModel(
 internal fun RaceTopSpectatorStand(
     waitingQueue: List<RaceParticipant>,
     tribuneSpectators: List<RaceParticipant> = emptyList(),
+    currentRound: Int = 1,
     spectatorPhaseSecProvider: () -> Float,
     frameTickProvider: () -> Long,
     isHyped: Boolean,
@@ -290,7 +291,11 @@ internal fun RaceTopSpectatorStand(
                     .padding(top = 2.dp)
             ) {
                 Text(
-                    text = "🏟️ Tribun Penonton • Baru masuk 1x GRATIS • Eliminasi: Mawar / 300 Tap",
+                    text = if (currentRound > 1) {
+                        "🏟️ Tribun Penonton (Ronde $currentRound) • Ketik angka 1,2,3 atau Gift untuk Boost pelari!"
+                    } else {
+                        "🏟️ Tribun Penonton • Baru masuk 1x GRATIS • Ketik angka / Gift dukung pelari!"
+                    },
                     fontSize = 7.8.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White.copy(alpha = 0.82f),
@@ -316,6 +321,7 @@ internal fun RaceTopSpectatorStand(
                     TribuneSupporterUnit(
                         supporter = supporter,
                         isEliminated = slot.isEliminated,
+                        currentRound = currentRound,
                         phaseOffset = phaseOffset,
                         spectatorPhaseSecProvider = spectatorPhaseSecProvider,
                         frameTickProvider = frameTickProvider,
@@ -374,6 +380,7 @@ internal fun RaceTopSpectatorStand(
 private fun TribuneSupporterUnit(
     supporter: RaceParticipant,
     isEliminated: Boolean,
+    currentRound: Int,
     phaseOffset: Float,
     spectatorPhaseSecProvider: () -> Float,
     frameTickProvider: () -> Long,
@@ -386,8 +393,8 @@ private fun TribuneSupporterUnit(
         val clean = supporter.username.removePrefix("@").trim().ifBlank { "Fans" }
         if (clean.length > 7) clean.take(6) + "…" else clean
     }
-    val labelText = remember(shortName, isEliminated, supporter.tribuneTapCount) {
-        if (isEliminated && supporter.tribuneTapCount > 0) {
+    val labelText = remember(shortName, isEliminated, currentRound, supporter.tribuneTapCount) {
+        if (isEliminated && currentRound == 1 && supporter.tribuneTapCount > 0) {
             "$shortName ${supporter.tribuneTapCount}/$TRIBUNE_REENTRY_TAP_TARGET"
         } else {
             shortName

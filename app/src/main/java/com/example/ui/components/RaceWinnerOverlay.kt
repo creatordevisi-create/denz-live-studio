@@ -449,23 +449,18 @@ fun RaceWinnerOverlay(
                     }
                 }
 
-                // Ringkasan Top 10 & Tribun + tombol buka/tutup daftar peringkat #4..#N
+                // Ringkasan Final Podium + tombol buka/tutup daftar peringkat #4..#N
                 if (results.isNotEmpty()) {
-                    val eliminatedCount = (results.count { !it.isHost } - RACE_TOP_ADVANCE_LIMIT).coerceAtLeast(0)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Text(
-                            text = if (eliminatedCount > 0) {
-                                "Top 10 otomatis lanjut • $eliminatedCount ke Tribun"
-                            } else {
-                                "Semua Top 10 otomatis lanjut ke babak berikutnya!"
-                            },
+                            text = "Final Selesai! Kembali ke Ronde 1 — Semua penonton bisa ikut lagi!",
                             fontSize = if (isCompactHeight) 10.sp else 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (eliminatedCount > 0) ConnectingAmber else ConnectedGreen,
+                            color = ConnectedGreen,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
@@ -536,22 +531,12 @@ fun RaceWinnerOverlay(
                             ) { index, runner ->
                                 val rankNumber = index + 4
                                 val runnerMeters = (runner.progress.coerceIn(0f, 1f) * RACE_TRACK_METERS).roundToInt()
-                                val viewerRank = results.take(rankNumber).count { !it.isHost }
-                                val advances = !runner.isHost && viewerRank <= RACE_TOP_ADVANCE_LIMIT
-                                val pillLabel = when {
-                                    runner.isHost -> "👑 HOST"
-                                    advances -> "LOLOS"
-                                    else -> "TRIBUN"
-                                }
-                                val pillColor = when {
-                                    runner.isHost -> GiftGold
-                                    advances -> ConnectedGreen
-                                    else -> ConnectingAmber
-                                }
-                                val pillBg = when {
-                                    runner.isHost -> Color(0xFFD50000).copy(alpha = 0.85f)
-                                    advances -> ConnectedGreen.copy(alpha = 0.22f)
-                                    else -> ConnectingAmber.copy(alpha = 0.22f)
+                                val pillLabel = if (runner.isHost) "👑 HOST" else "FINALIS"
+                                val pillColor = if (runner.isHost) GiftGold else TikTokCyan
+                                val pillBg = if (runner.isHost) {
+                                    Color(0xFFD50000).copy(alpha = 0.85f)
+                                } else {
+                                    TikTokCyan.copy(alpha = 0.22f)
                                 }
                                 Row(
                                     modifier = Modifier

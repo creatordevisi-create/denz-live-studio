@@ -12,6 +12,12 @@ enum class RaceStatus {
     FINISHED
 }
 
+enum class RaceRoundPhase {
+    RACING,
+    ROUND_RESULT,
+    FINAL_PODIUM
+}
+
 enum class RaceRegistrationMode {
     AUTO_JOIN,
     STRICT_FOLLOW_GIFT
@@ -81,12 +87,19 @@ sealed class RaceSoundEvent {
 }
 
 sealed class RaceCommentaryEvent {
-    data object RaceStart : RaceCommentaryEvent()
+    data class RaceStart(val round: Int = 1) : RaceCommentaryEvent()
     data class LeaderOvertake(val runnerName: String) : RaceCommentaryEvent()
     data class Boost(val runnerName: String, val giftLabel: String) : RaceCommentaryEvent()
     data class Rocket(val senderName: String) : RaceCommentaryEvent()
     data class PeriodicHype(val leaderName: String) : RaceCommentaryEvent()
     data object FinalStretch : RaceCommentaryEvent()
+    data class RoundResult(
+        val completedRound: Int,
+        val nextRound: Int,
+        val qualifierCount: Int,
+        val leaderName: String,
+        val eliminatedCount: Int = 0
+    ) : RaceCommentaryEvent()
     data class RaceFinished(val winnerName: String, val eliminatedCount: Int = 0) : RaceCommentaryEvent()
     data class TribuneReEntry(val runnerName: String, val viaGift: String? = null) : RaceCommentaryEvent()
     data object HostLeading : RaceCommentaryEvent()
@@ -194,6 +207,12 @@ data class RaceGameUiState(
     val settings: RaceGameSettings = RaceGameSettings(),
     val remainingSeconds: Int = 300,
     val roundNumber: Int = 1,
+    val currentRound: Int = 1,
+    val roundPhase: RaceRoundPhase = RaceRoundPhase.RACING,
+    val roundResultBannerTitle: String? = null,
+    val roundResultBannerSubtitle: String? = null,
+    val roundResultQualifiers: List<RaceParticipant> = emptyList(),
+    val roundResultCountdownSec: Int = 0,
     val followedUsers: Set<String> = emptySet(),
     val participants: List<RaceParticipant> = emptyList(),
     val top10Participants: List<RaceParticipant> = emptyList(),
@@ -216,6 +235,8 @@ data class RaceGameUiState(
 const val RACE_VISIBLE_LANES: Int = 6
 const val RACE_TOP_RENDER_LIMIT: Int = 10
 const val RACE_TOP_ADVANCE_LIMIT: Int = 10
+const val RACE_ROUND1_ADVANCE_LIMIT: Int = 10
+const val RACE_ROUND2_ADVANCE_LIMIT: Int = 5
 const val TRIBUNE_REENTRY_TAP_TARGET: Int = 300
 const val RACE_HOST_USERNAME: String = "@deni.ginanjar"
 const val RACE_HOST_UNIQUE_ID: String = "deni.ginanjar"

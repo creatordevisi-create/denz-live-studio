@@ -39,6 +39,7 @@ class RaceGameController(
     private var tickJob: Job? = null
     private var countdownJob: Job? = null
     private var autoTapJob: Job? = null
+    private var roundTransitionJob: Job? = null
     private var noticeJob: Job? = null
     private var boomBannerJob: Job? = null
     private var raceStartElapsedMs: Long = 0L
@@ -310,8 +311,9 @@ class RaceGameController(
                 current.remainingSeconds
             }
             val updatedParticipants = when {
-                !sanitized.includeHostRunner -> current.participants.filter { !it.isHost }
+                !sanitized.includeHostRunner && current.currentRound == 1 -> current.participants.filter { !it.isHost }
                 sanitized.includeHostRunner &&
+                    current.currentRound == 1 &&
                     current.participants.none { it.isHost } &&
                     (current.status == RaceStatus.LOBBY || current.status == RaceStatus.COUNTDOWN) -> {
                     listOf(createHostParticipant(0)) + current.participants.mapIndexed { idx, p ->
@@ -384,15 +386,16 @@ class RaceGameController(
         }
 
         val runnersToStart = when {
-            current.settings.includeHostRunner && baseRunners.none { it.isHost } -> {
+            current.currentRound == 1 && current.settings.includeHostRunner && baseRunners.none { it.isHost } -> {
                 listOf(createHostParticipant(0)) + baseRunners
             }
-            !current.settings.includeHostRunner -> {
+            current.currentRound == 1 && !current.settings.includeHostRunner -> {
                 baseRunners.filter { !it.isHost }
             }
             else -> baseRunners
         }
 
+        stopRoundTransition()
         stopTickLoop()
         stopCountdown()
 
@@ -439,6 +442,11 @@ class RaceGameController(
             state.copy(
                 isGameModeVisible = true,
                 status = RaceStatus.COUNTDOWN,
+                roundPhase = RaceRoundPhase.RACING,
+                roundResultBannerTitle = null,
+                roundResultBannerSubtitle = null,
+                roundResultQualifiers = emptyList(),
+                roundResultCountdownSec = 0,
                 countdownLabel = "3",
                 participants = preparedRunners,
                 top10Participants = snapshot.top10,
@@ -481,6 +489,7 @@ class RaceGameController(
                 val startedSnapshot = computeRenderSnapshot(startedRunners, RaceStatus.RUNNING)
                 state.copy(
                     status = RaceStatus.RUNNING,
+                    roundPhase = RaceRoundPhase.RACING,
                     countdownLabel = null,
                     participants = startedRunners,
                     top10Participants = startedSnapshot.top10,
@@ -489,8 +498,14 @@ class RaceGameController(
                     remainingSeconds = state.settings.raceDurationMinutes * 60
                 )
             }
-            showNotice("Lomba Ronde #${_state.value.roundNumber} (${RACE_TRACK_METERS}m) DIMULAI! Tap-tap layar untuk melesat!")
-            emitCommentary(RaceCommentaryEvent.RaceStart)
+            val activeRound = _state.value.currentRound.coerceIn(1, 3)
+            val startNotice = when (activeRound) {
+                2 -> "🔥 RONDE 2 SEMIFINAL (${RACE_TRACK_METERS}m) DIMULAI! Rebut 5 Besar menuju Final!"
+                3 -> "🏆 RONDE 3 FINAL PENENTUAN (${RACE_TRACK_METERS}m) DIMULAI! Rebut Juara 1!"
+                else -> "🏁 RONDE 1 PENYISIHAN (${RACE_TRACK_METERS}m) DIMULAI! Top 10 lolos ke Semifinal!"
+            }
+            showNotice(startNotice)
+            emitCommentary(RaceCommentaryEvent.RaceStart(round = activeRound))
             startTickLoop()
             if (_state.value.isAutoTapTestEnabled) {
                 startAutoTapLoop()
@@ -499,6 +514,7 @@ class RaceGameController(
     }
 
     fun resetRace() {
+        stopRoundTransition()
         stopAutoTapLoop()
         stopCountdown()
         stopTickLoop()
@@ -516,6 +532,12 @@ class RaceGameController(
             }
             current.copy(
                 status = RaceStatus.LOBBY,
+                currentRound = 1,
+                roundPhase = RaceRoundPhase.RACING,
+                roundResultBannerTitle = null,
+                roundResultBannerSubtitle = null,
+                roundResultQualifiers = emptyList(),
+                roundResultCountdownSec = 0,
                 countdownLabel = null,
                 isAutoTapTestEnabled = false,
                 participants = initialParticipants,
@@ -543,38 +565,61 @@ class RaceGameController(
         lastLeaderKey = null
         lastLeaderIsHost = false
         boomBannerJob?.cancel()
-        showNotice("Sesi & lintasan di-reset! Semua tiket gratis & tribun dikosongkan.")
+        showNotice("Sesi & lintasan di-reset ke Ronde 1! Semua penonton & tribun dikosongkan.")
     }
 
     fun startNewRound() {
+        stopRoundTransition()
         stopAutoTapLoop()
         stopCountdown()
         stopTickLoop()
         val current = _state.value
-        val quota = current.settings.maxParticipantsPerRound
 
-        // Top 10 penonton (non-Host) dari ronde sebelumnya otomatis lanjut ke babak berikutnya
-        val advancingSource = if (current.results.isNotEmpty()) {
-            current.results.filter { !it.isHost }.take(RACE_TOP_ADVANCE_LIMIT)
-        } else {
-            emptyList()
+        // Jika masih berada di layar jeda antar-ronde (R1->R2 atau R2->R3), langsung lanjutkan ke ronde berikutnya
+        if (current.roundPhase == RaceRoundPhase.ROUND_RESULT &&
+            current.roundResultQualifiers.isNotEmpty() &&
+            current.currentRound in 1..2
+        ) {
+            advanceToNextKnockoutRound(
+                nextRound = current.currentRound + 1,
+                qualifiers = current.roundResultQualifiers
+            )
+            return
         }
-        val advancingKeys = advancingSource.mapTo(HashSet()) { it.userKey }
-        val filteredQueue = current.waitingQueue.filter { !it.isHost && it.userKey !in advancingKeys }
-        val remainingSlots = if (quota > 0) {
-            (quota - advancingSource.size).coerceAtLeast(0)
-        } else {
-            filteredQueue.size
-        }
-        val toPromote = filteredQueue.take(remainingSlots)
-        val remainingQueue = filteredQueue.drop(remainingSlots)
+
+        // Setelah Ronde 3 (Final Podium) selesai, reset turnamen kembali ke Ronde 1 agar semua penonton di tribun & antrean bisa ikut lagi
+        val quota = current.settings.maxParticipantsPerRound
+        val nowMs = System.currentTimeMillis()
         val hostRunnerList = if (current.settings.includeHostRunner) {
             listOf(createHostParticipant(0))
         } else {
             emptyList()
         }
-        val combinedRunners = hostRunnerList + advancingSource + toPromote
 
+        val combinedPool = LinkedHashMap<String, RaceParticipant>()
+        for (q in current.waitingQueue) {
+            if (!q.isHost && (nowMs - q.lastActiveTimeMs) < RACE_INACTIVITY_TIMEOUT_MS) {
+                combinedPool.putIfAbsent(q.userKey, q)
+            }
+        }
+        for (spec in current.tribuneSpectators) {
+            if (!spec.isHost && (nowMs - spec.lastActiveTimeMs) < RACE_INACTIVITY_TIMEOUT_MS) {
+                combinedPool.putIfAbsent(spec.userKey, spec)
+            }
+        }
+        val poolList = combinedPool.values.toList()
+        val toPromote = if (quota > 0 && poolList.size > quota) {
+            poolList.take(quota)
+        } else {
+            poolList
+        }
+        val remainingQueue = if (quota > 0 && poolList.size > quota) {
+            poolList.drop(quota)
+        } else {
+            emptyList()
+        }
+
+        val combinedRunners = hostRunnerList + toPromote
         val promoted = combinedRunners.mapIndexed { idx, p ->
             p.copy(
                 laneIndex = idx,
@@ -599,22 +644,32 @@ class RaceGameController(
                 effectPopupRemainingSeconds = 0f
             )
         }
+        usedFreeTicketIds.clear()
+        tribuneProgress.clear()
         crowdSupportCooldownMs.clear()
         val snapshot = computeRenderSnapshot(promoted, RaceStatus.LOBBY)
         val leaderboard = buildLeaderboardSnapshot(promoted, RaceStatus.LOBBY)
-        val nextRound = current.roundNumber + 1
+        val nextTournament = current.roundNumber + 1
         lastLeaderboardUpdateMs = System.currentTimeMillis()
         _state.update { state ->
             state.copy(
                 status = RaceStatus.LOBBY,
                 countdownLabel = null,
-                roundNumber = nextRound,
+                roundNumber = nextTournament,
+                currentRound = 1,
+                roundPhase = RaceRoundPhase.RACING,
+                roundResultBannerTitle = null,
+                roundResultBannerSubtitle = null,
+                roundResultQualifiers = emptyList(),
+                roundResultCountdownSec = 0,
                 participants = promoted,
                 top10Participants = snapshot.top10,
                 trailingDotSamples = snapshot.trailingDots,
                 trailingRunnerCount = snapshot.trailingCount,
                 leaderboardSnapshot = leaderboard,
                 waitingQueue = remainingQueue,
+                tribuneSpectators = emptyList(),
+                everJoinedUsers = emptySet(),
                 results = emptyList(),
                 activeRockets = emptyList(),
                 activeExplosions = emptyList(),
@@ -625,25 +680,87 @@ class RaceGameController(
             )
         }
         boomBannerJob?.cancel()
-        val tribuneCount = current.tribuneSpectators.size
         val msg = when {
-            advancingSource.isNotEmpty() && toPromote.isNotEmpty() ->
-                "Ronde #$nextRound siap! ${advancingSource.size} Top 10 lanjut, ${toPromote.size} naik dari antrean, $tribuneCount di Tribun"
-            advancingSource.isNotEmpty() ->
-                "Ronde #$nextRound siap! ${advancingSource.size} Top 10 lanjut • $tribuneCount di Tribun (Mawar / 300 tap untuk masuk lagi)"
-            promoted.isNotEmpty() && remainingQueue.isNotEmpty() ->
-                "Ronde #$nextRound siap! ${promoted.size} turun, ${remainingQueue.size} masih di antrean"
-            promoted.isNotEmpty() ->
-                "Ronde #$nextRound siap! ${promoted.size} peserta antrean masuk lintasan"
+            toPromote.isNotEmpty() && remainingQueue.isNotEmpty() ->
+                "Turnamen #$nextTournament • Ronde 1 siap! ${promoted.size} di lintasan, ${remainingQueue.size} di antrean"
+            toPromote.isNotEmpty() ->
+                "Turnamen #$nextTournament • Ronde 1 siap! ${promoted.size} peserta (termasuk dari Tribun) masuk lintasan!"
             else -> {
                 if (current.settings.registrationMode == RaceRegistrationMode.AUTO_JOIN) {
-                    "Ronde #$nextRound siap! Penonton baru dapat 1x tiket GRATIS!"
+                    "Turnamen #$nextTournament • Ronde 1 Penyisihan siap! Masuk/komen/tap langsung ikut!"
                 } else {
-                    "Ronde #$nextRound siap! Follow + kirim \"${current.settings.entryGiftName}\""
+                    "Turnamen #$nextTournament • Ronde 1 siap! Follow + kirim \"${current.settings.entryGiftName}\""
                 }
             }
         }
         showNotice(msg)
+    }
+
+    private fun advanceToNextKnockoutRound(
+        nextRound: Int,
+        qualifiers: List<RaceParticipant>
+    ) {
+        stopRoundTransition()
+        stopAutoTapLoop()
+        stopCountdown()
+        stopTickLoop()
+        val safeNextRound = nextRound.coerceIn(2, 3)
+        val resetQualifiers = qualifiers.mapIndexed { idx, runner ->
+            runner.copy(
+                laneIndex = idx,
+                progress = 0f,
+                boostRemainingSeconds = 0f,
+                boostMultiplier = 1f,
+                boostKind = 0,
+                crowdBoostRemainingSeconds = 0f,
+                shieldRemainingSeconds = 0f,
+                stunRemainingSeconds = 0f,
+                totalLikes = 0,
+                currentSpeed = 0f,
+                lastTapTimeMs = 0L,
+                tapIntensity = 0f,
+                jogCooldownSeconds = 0f,
+                runPhase = randomPhaseOffset(),
+                tribuneTapCount = 0,
+                finishOrder = null,
+                finishTimeMs = null,
+                effectPopupText = null,
+                effectPopupKind = RunnerEffectPopupKind.NONE,
+                effectPopupRemainingSeconds = 0f
+            )
+        }
+        crowdSupportCooldownMs.clear()
+        val snapshot = computeRenderSnapshot(resetQualifiers, RaceStatus.LOBBY)
+        val leaderboard = buildLeaderboardSnapshot(resetQualifiers, RaceStatus.LOBBY)
+        lastLeaderboardUpdateMs = System.currentTimeMillis()
+        _state.update { state ->
+            state.copy(
+                status = RaceStatus.LOBBY,
+                currentRound = safeNextRound,
+                roundPhase = RaceRoundPhase.RACING,
+                roundResultBannerTitle = null,
+                roundResultBannerSubtitle = null,
+                roundResultQualifiers = emptyList(),
+                roundResultCountdownSec = 0,
+                countdownLabel = null,
+                participants = resetQualifiers,
+                top10Participants = snapshot.top10,
+                trailingDotSamples = snapshot.trailingDots,
+                trailingRunnerCount = snapshot.trailingCount,
+                leaderboardSnapshot = leaderboard,
+                results = emptyList(),
+                activeRockets = emptyList(),
+                activeExplosions = emptyList(),
+                trackObstacles = emptyList(),
+                rocketCameraHoldSeconds = 0f,
+                rocketBoomBanner = null,
+                remainingSeconds = state.settings.raceDurationMinutes * 60
+            )
+        }
+        boomBannerJob?.cancel()
+        if (resetQualifiers.isNotEmpty()) {
+            startRace()
+        }
     }
 
     private fun resolveUserKey(cleanName: String, uniqueId: String): String {
@@ -755,11 +872,15 @@ class RaceGameController(
         }
         if (existingInTribune != null) {
             refreshParticipantIdentityIfBetter(key, cleanName, uniqueId, resolvedAvatar, touchActivityMs = nowMs)
-            val savedTaps = maxOf(
-                existingInTribune.tribuneTapCount,
-                readTribuneProgress(cleanName, uniqueId, existingInTribune.userKey)
-            )
-            showNotice("👋 Selamat datang kembali di Tribun, @$cleanName! ($savedTaps/$TRIBUNE_REENTRY_TAP_TARGET tap • Mawar untuk masuk lagi)")
+            if (current.currentRound > 1) {
+                showNotice("👋 @$cleanName di Tribun (Ronde ${current.currentRound}) • Ketik 1,2,3 atau kirim Gift untuk Boost pelari!")
+            } else {
+                val savedTaps = maxOf(
+                    existingInTribune.tribuneTapCount,
+                    readTribuneProgress(cleanName, uniqueId, existingInTribune.userKey)
+                )
+                showNotice("👋 Selamat datang kembali di Tribun, @$cleanName! ($savedTaps/$TRIBUNE_REENTRY_TAP_TARGET tap • Mawar untuk masuk lagi)")
+            }
             return
         }
         if (current.settings.registrationMode != RaceRegistrationMode.AUTO_JOIN) {
@@ -914,11 +1035,21 @@ class RaceGameController(
             updateHostAvatar(resolvedAvatar)
         }
 
-        // Cek apakah akun berada di Tribun (tereliminasi peringkat 11+): akumulasi 300 tap untuk kembali masuk
+        // Cek apakah akun berada di Tribun: saat Ronde 1 bisa akumulasi 300 tap; saat Ronde 2/3 tetap di Tribun menunggu Ronde 1 baru
         val inTribuneIndex = initial.tribuneSpectators.indexOfFirst {
             matchesRunnerIdentity(it, key, cleanName, uniqueId)
         }
         if (inTribuneIndex >= 0) {
+            if (initial.currentRound > 1) {
+                refreshParticipantIdentityIfBetter(
+                    key,
+                    cleanName,
+                    uniqueId,
+                    resolvedAvatar,
+                    touchActivityMs = System.currentTimeMillis()
+                )
+                return
+            }
             var reachedTarget = false
             var milestoneNotice: String? = null
             _state.update { state ->
@@ -1118,8 +1249,8 @@ class RaceGameController(
             handleEntryGift(key, cleanName, uniqueId, resolvedAvatar, settings.entryGiftName)
         }
 
-        // Penonton di Tribun (peringkat 11+) dapat langsung masuk lagi lewat gift Mawar/Rosa kapan pun (prioritas!)
-        if (isBoost1Gift || isBoost2Gift) {
+        // Saat Ronde 1 LOBBY/RUNNING, penonton Tribun bisa masuk kembali via Mawar/Rosa; saat Ronde 2/3, TIDAK boleh masuk lintasan aktif (hanya boost peserta lintasan)
+        if ((isBoost1Gift || isBoost2Gift) && _state.value.currentRound == 1) {
             val isInTribune = _state.value.tribuneSpectators.any {
                 matchesRunnerIdentity(it, key, cleanName, uniqueId)
             }
@@ -1141,8 +1272,18 @@ class RaceGameController(
             return
         }
 
-        val isRegisteredActive = _state.value.participants.any {
+        val currentState = _state.value
+        val isRegisteredActive = currentState.participants.any {
             !it.isFinished && matchesRunnerIdentity(it, key, cleanName, uniqueId)
+        }
+        val isInTribuneOrQueue = currentState.tribuneSpectators.any { matchesRunnerIdentity(it, key, cleanName, uniqueId) } ||
+            currentState.waitingQueue.any { matchesRunnerIdentity(it, key, cleanName, uniqueId) }
+        val canSupportFromTribune = !isRegisteredActive &&
+            (isInTribuneOrQueue || currentState.currentRound > 1 || settings.registrationMode == RaceRegistrationMode.AUTO_JOIN)
+        val tribuneBoostTarget = if (canSupportFromTribune) {
+            pickTribuneBoostTarget(currentState.participants)
+        } else {
+            null
         }
 
         if (isBoost2Gift) {
@@ -1155,6 +1296,17 @@ class RaceGameController(
                     durationSeconds = settings.boost2DurationSeconds,
                     multiplier = settings.boost2SpeedMultiplier,
                     boostKind = 2
+                )
+            } else if (tribuneBoostTarget != null) {
+                applyBoost(
+                    userKey = tribuneBoostTarget.userKey,
+                    username = tribuneBoostTarget.username,
+                    uniqueId = tribuneBoostTarget.uniqueId,
+                    giftLabel = settings.boost2GiftName,
+                    durationSeconds = settings.boost2DurationSeconds,
+                    multiplier = settings.boost2SpeedMultiplier,
+                    boostKind = 2,
+                    customNotice = "🎁 @$cleanName (Tribun) beri ${settings.boost2GiftName} BOOST ke @${tribuneBoostTarget.username.removePrefix("@")}!"
                 )
             } else {
                 notifyUnregisteredGift(cleanName, giftName, safeCoins, settings)
@@ -1173,6 +1325,17 @@ class RaceGameController(
                     multiplier = settings.boost1SpeedMultiplier,
                     boostKind = 1
                 )
+            } else if (tribuneBoostTarget != null) {
+                applyBoost(
+                    userKey = tribuneBoostTarget.userKey,
+                    username = tribuneBoostTarget.username,
+                    uniqueId = tribuneBoostTarget.uniqueId,
+                    giftLabel = settings.boost1GiftName,
+                    durationSeconds = settings.boost1DurationSeconds,
+                    multiplier = settings.boost1SpeedMultiplier,
+                    boostKind = 1,
+                    customNotice = "🎁 @$cleanName (Tribun) beri ${settings.boost1GiftName} BOOST ke @${tribuneBoostTarget.username.removePrefix("@")}!"
+                )
             } else {
                 notifyUnregisteredGift(cleanName, giftName, safeCoins, settings)
             }
@@ -1180,7 +1343,7 @@ class RaceGameController(
         }
 
         if (isRocketGift) {
-            if (isRegisteredActive) {
+            if (isRegisteredActive || canSupportFromTribune) {
                 launchRocket(senderKey = key, senderName = cleanName)
             } else {
                 notifyUnregisteredGift(cleanName, giftName, safeCoins, settings)
@@ -1190,71 +1353,97 @@ class RaceGameController(
 
         // Fallback otomatis berdasarkan harga koin untuk semua gift lain di luar daftar khusus
         if (!isKnownSpecialGift) {
-            if (!isRegisteredActive) {
+            val targetRunnerKey = when {
+                isRegisteredActive -> key
+                tribuneBoostTarget != null -> tribuneBoostTarget.userKey
+                else -> null
+            }
+            val targetRunnerName = when {
+                isRegisteredActive -> cleanName
+                tribuneBoostTarget != null -> tribuneBoostTarget.username
+                else -> cleanName
+            }
+            val targetUniqueId = when {
+                isRegisteredActive -> uniqueId
+                tribuneBoostTarget != null -> tribuneBoostTarget.uniqueId
+                else -> uniqueId
+            }
+            val fromTribuneTag = if (!isRegisteredActive && tribuneBoostTarget != null) {
+                " (Tribun → @${targetRunnerName.removePrefix("@")})"
+            } else {
+                ""
+            }
+            if (targetRunnerKey == null) {
                 notifyUnregisteredGift(cleanName, giftName, safeCoins, settings)
                 return
             }
             when {
                 safeCoins >= 99 -> {
-                    // Efek Sultan: Badai Roket (8 pelari acak) + Boost kencang & Perisai untuk pengirim
+                    // Efek Sultan: Badai Roket (8 pelari acak) + Boost kencang & Perisai
                     applyBoost(
-                        userKey = key,
-                        username = cleanName,
-                        uniqueId = uniqueId,
+                        userKey = targetRunnerKey,
+                        username = targetRunnerName,
+                        uniqueId = targetUniqueId,
                         giftLabel = "$giftName ($safeCoins koin)",
                         durationSeconds = 18,
                         multiplier = 4.2f,
                         boostKind = 2,
                         shieldSeconds = 18,
-                        customNotice = "👑 SULTAN @$cleanName ($giftName • $safeCoins koin): BADAI ROKET + BOOST!"
+                        customNotice = "👑 SULTAN @$cleanName$fromTribuneTag ($giftName • $safeCoins koin): BADAI ROKET + BOOST!"
                     )
                     launchSultanRocketStorm(senderKey = key, senderName = cleanName, totalTargets = 8)
                 }
                 safeCoins in 30..98 -> applyBoost(
-                    userKey = key,
-                    username = cleanName,
-                    uniqueId = uniqueId,
+                    userKey = targetRunnerKey,
+                    username = targetRunnerName,
+                    uniqueId = targetUniqueId,
                     giftLabel = "$giftName ($safeCoins koin)",
                     durationSeconds = 25,
                     multiplier = 3.8f,
                     boostKind = 2,
                     shieldSeconds = 25,
-                    customNotice = "🛡️🔥 @$cleanName MEGA BOOST + PERISAI 25d ($giftName • $safeCoins koin)!"
+                    customNotice = "🛡️🔥 @$cleanName$fromTribuneTag MEGA BOOST + PERISAI 25d ($giftName • $safeCoins koin)!"
                 )
                 safeCoins in 10..29 -> applyBoost(
-                    userKey = key,
-                    username = cleanName,
-                    uniqueId = uniqueId,
+                    userKey = targetRunnerKey,
+                    username = targetRunnerName,
+                    uniqueId = targetUniqueId,
                     giftLabel = "$giftName ($safeCoins koin)",
                     durationSeconds = 15,
                     multiplier = 3.2f,
                     boostKind = 2,
-                    customNotice = "⚡ @$cleanName SUPER BOOST 15d ($giftName • $safeCoins koin)!"
+                    customNotice = "⚡ @$cleanName$fromTribuneTag SUPER BOOST 15d ($giftName • $safeCoins koin)!"
                 )
                 safeCoins in 5..9 -> applyBoost(
-                    userKey = key,
-                    username = cleanName,
-                    uniqueId = uniqueId,
+                    userKey = targetRunnerKey,
+                    username = targetRunnerName,
+                    uniqueId = targetUniqueId,
                     giftLabel = "$giftName ($safeCoins koin)",
                     durationSeconds = 10,
                     multiplier = 1.35f,
                     boostKind = 1,
                     shieldSeconds = 10,
-                    customNotice = "🛡️ @$cleanName PERISAI KEBAL ROKET 10d + Boost ($giftName • $safeCoins koin)!"
+                    customNotice = "🛡️ @$cleanName$fromTribuneTag PERISAI KEBAL ROKET 10d + Boost ($giftName • $safeCoins koin)!"
                 )
                 safeCoins in 1..4 -> applyBoost(
-                    userKey = key,
-                    username = cleanName,
-                    uniqueId = uniqueId,
+                    userKey = targetRunnerKey,
+                    username = targetRunnerName,
+                    uniqueId = targetUniqueId,
                     giftLabel = "$giftName ($safeCoins koin)",
                     durationSeconds = 8,
                     multiplier = 2.0f,
                     boostKind = 1,
-                    customNotice = "🚀 @$cleanName SPEED BOOST 8d ($giftName • $safeCoins koin)!"
+                    customNotice = "🚀 @$cleanName$fromTribuneTag SPEED BOOST 8d ($giftName • $safeCoins koin)!"
                 )
                 else -> showNotice("@$cleanName mengirim gift \"$giftName\"!")
             }
         }
+    }
+
+    private fun pickTribuneBoostTarget(participants: List<RaceParticipant>): RaceParticipant? {
+        val active = participants.filter { !it.isFinished && !it.isStunned }
+        val pool = active.ifEmpty { participants.filter { !it.isFinished } }
+        return pool.randomOrNull()
     }
 
     private fun notifyUnregisteredGift(
@@ -1334,6 +1523,8 @@ class RaceGameController(
             )
             val maxPerRound = state.settings.maxParticipantsPerRound
             val canJoinTrackNow = state.status == RaceStatus.LOBBY &&
+                state.currentRound == 1 &&
+                state.roundPhase == RaceRoundPhase.RACING &&
                 (maxPerRound <= 0 || state.participants.size < maxPerRound)
             if (canJoinTrackNow) {
                 enteredTrackDirectly = true
@@ -1441,7 +1632,12 @@ class RaceGameController(
                 )
             }
 
-            val isRaceLocked = state.status == RaceStatus.RUNNING || state.status == RaceStatus.COUNTDOWN
+            val isKnockoutLocked = state.currentRound > 1 ||
+                state.roundPhase != RaceRoundPhase.RACING ||
+                state.status == RaceStatus.FINISHED
+            val isRaceLocked = state.status == RaceStatus.RUNNING ||
+                state.status == RaceStatus.COUNTDOWN ||
+                isKnockoutLocked
             val maxPerRound = state.settings.maxParticipantsPerRound
             val nonHostCount = state.participants.count { !it.isHost }
             val isQuotaFull = maxPerRound > 0 && nonHostCount >= maxPerRound
@@ -1464,10 +1660,13 @@ class RaceGameController(
             )
 
             if (mustQueue) {
-                noticeToShow = if (isQuotaFull && !isRaceLocked) {
-                    "🎟️ @$cleanName (1x GRATIS) masuk Antrean (kuota ronde $maxPerRound penuh)!"
-                } else {
-                    "🎟️ @$cleanName (1x GRATIS) masuk Antrean ronde berikutnya!"
+                noticeToShow = when {
+                    isKnockoutLocked ->
+                        "🏟️ @$cleanName bergabung di Tribun & antre untuk Ronde 1 berikutnya!"
+                    isQuotaFull && !isRaceLocked ->
+                        "🎟️ @$cleanName (1x GRATIS) masuk Antrean (kuota ronde $maxPerRound penuh)!"
+                    else ->
+                        "🎟️ @$cleanName (1x GRATIS) masuk Antrean ronde berikutnya!"
                 }
                 state.copy(
                     waitingQueue = state.waitingQueue + runner,
@@ -2038,10 +2237,15 @@ class RaceGameController(
     }
 
     private fun finishRace() {
+        stopRoundTransition()
         stopAutoTapLoop()
         stopCountdown()
         stopTickLoop()
         var eliminatedCount = 0
+        var transitionQualifiers: List<RaceParticipant> = emptyList()
+        var isTransitionToNextRound = false
+        var completedRound = 1
+
         _state.update { current ->
             val ranked = current.participants.sortedWith(raceRankingComparator)
             val snapshot = computeRenderSnapshot(ranked, RaceStatus.FINISHED)
@@ -2058,11 +2262,18 @@ class RaceGameController(
                     avatarUrl = runner.avatarUrl
                 )
             }
-            // Host kebal eliminasi & tidak memakan kuota 10 slot penonton Top 10
-            val nonHostRanked = ranked.filter { !it.isHost }
-            val advancingViewers = nonHostRanked.take(RACE_TOP_ADVANCE_LIMIT)
-            val relegated = if (nonHostRanked.size > RACE_TOP_ADVANCE_LIMIT) {
-                nonHostRanked.drop(RACE_TOP_ADVANCE_LIMIT).map { runner ->
+            completedRound = current.currentRound.coerceIn(1, 3)
+            val canAdvanceRound1 = completedRound == 1 && ranked.size >= 2
+            val canAdvanceRound2 = completedRound == 2 && ranked.size >= 2
+            isTransitionToNextRound = canAdvanceRound1 || canAdvanceRound2
+
+            val advanceLimit = if (completedRound == 1) RACE_ROUND1_ADVANCE_LIMIT else RACE_ROUND2_ADVANCE_LIMIT
+            val qualifiers = if (isTransitionToNextRound) ranked.take(advanceLimit) else emptyList()
+            transitionQualifiers = qualifiers
+            val qualifierKeys = qualifiers.mapTo(HashSet()) { it.userKey }
+            val nowMs = System.currentTimeMillis()
+            val relegated = if (isTransitionToNextRound && ranked.size > advanceLimit) {
+                ranked.drop(advanceLimit).map { runner ->
                     runner.copy(
                         progress = 0f,
                         boostRemainingSeconds = 0f,
@@ -2076,7 +2287,8 @@ class RaceGameController(
                         jogCooldownSeconds = 0f,
                         tribuneTapCount = 0,
                         finishOrder = null,
-                        finishTimeMs = null
+                        finishTimeMs = null,
+                        lastActiveTimeMs = nowMs
                     )
                 }
             } else {
@@ -2084,29 +2296,56 @@ class RaceGameController(
             }
             eliminatedCount = relegated.size
             val existingTribuneKeys = current.tribuneSpectators.mapTo(HashSet()) { it.userKey }
-            val top10ViewerKeys = advancingViewers.mapTo(HashSet()) { it.userKey }
-            val mergedTribune = (current.tribuneSpectators.filter { !it.isHost && it.userKey !in top10ViewerKeys } +
-                relegated.filter { it.userKey !in existingTribuneKeys && it.userKey !in top10ViewerKeys })
-                .filter { (System.currentTimeMillis() - it.lastActiveTimeMs) < RACE_INACTIVITY_TIMEOUT_MS }
+            val mergedTribune = (current.tribuneSpectators.filter { it.userKey !in qualifierKeys } +
+                relegated.filter { it.userKey !in existingTribuneKeys && it.userKey !in qualifierKeys })
+                .filter { it.isHost || (nowMs - it.lastActiveTimeMs) < RACE_INACTIVITY_TIMEOUT_MS }
                 .sortedByDescending { it.lastActiveTimeMs }
                 .take(RACE_MAX_ACTIVE_TRIBUNE_DISPLAY)
             val updatedEverJoined = buildSet {
                 addAll(current.everJoinedUsers)
-                for (r in nonHostRanked) {
-                    val ids = resolveIdentityKeys(r.username, r.uniqueId)
-                    addAll(ids)
-                    add(r.userKey)
-                    usedFreeTicketIds.addAll(ids)
-                    usedFreeTicketIds.add(r.userKey)
+                for (r in ranked) {
+                    if (!r.isHost) {
+                        val ids = resolveIdentityKeys(r.username, r.uniqueId)
+                        addAll(ids)
+                        add(r.userKey)
+                        usedFreeTicketIds.addAll(ids)
+                        usedFreeTicketIds.add(r.userKey)
+                    }
                 }
             }
             for (r in relegated) {
-                if (r.userKey !in existingTribuneKeys && r.userKey !in top10ViewerKeys) {
+                if (!r.isHost && r.userKey !in existingTribuneKeys && r.userKey !in qualifierKeys) {
                     writeTribuneProgress(r.username, r.uniqueId, r.userKey, 0)
                 }
             }
+
+            val nextPhase = if (isTransitionToNextRound) RaceRoundPhase.ROUND_RESULT else RaceRoundPhase.FINAL_PODIUM
+            val bannerTitle = when {
+                canAdvanceRound1 -> "10 BESAR LOLOS KE RONDE 2!"
+                canAdvanceRound2 -> "5 BESAR MENUJU FINAL!"
+                else -> null
+            }
+            val bannerSubtitle = when {
+                canAdvanceRound1 -> if (eliminatedCount > 0) {
+                    "${qualifiers.size} pelari lanjut ke Semifinal • $eliminatedCount pindah ke Tribun"
+                } else {
+                    "${qualifiers.size} pelari lanjut ke Semifinal (Ronde 2)!"
+                }
+                canAdvanceRound2 -> if (eliminatedCount > 0) {
+                    "${qualifiers.size} pelari menuju Final • $eliminatedCount pindah ke Tribun"
+                } else {
+                    "${qualifiers.size} pelari bertarung di Final Penentuan (Ronde 3)!"
+                }
+                else -> null
+            }
+
             current.copy(
                 status = RaceStatus.FINISHED,
+                roundPhase = nextPhase,
+                roundResultBannerTitle = bannerTitle,
+                roundResultBannerSubtitle = bannerSubtitle,
+                roundResultQualifiers = qualifiers,
+                roundResultCountdownSec = if (isTransitionToNextRound) ROUND_TRANSITION_SECONDS else 0,
                 countdownLabel = null,
                 isAutoTapTestEnabled = false,
                 results = ranked,
@@ -2130,17 +2369,51 @@ class RaceGameController(
         boomBannerJob?.cancel()
         val winner = _state.value.results.firstOrNull()?.username
         _soundEvents.tryEmit(RaceSoundEvent.RaceFinished)
-        if (!winner.isNullOrBlank()) {
-            emitCommentary(RaceCommentaryEvent.RaceFinished(winnerName = winner, eliminatedCount = eliminatedCount))
+
+        if (isTransitionToNextRound && transitionQualifiers.isNotEmpty()) {
+            val nextRound = completedRound + 1
+            if (!winner.isNullOrBlank()) {
+                emitCommentary(
+                    RaceCommentaryEvent.RoundResult(
+                        completedRound = completedRound,
+                        nextRound = nextRound,
+                        qualifierCount = transitionQualifiers.size,
+                        leaderName = winner,
+                        eliminatedCount = eliminatedCount
+                    )
+                )
+            }
+            val noticeText = if (completedRound == 1) {
+                "RONDE 1 SELESAI! ${transitionQualifiers.size} besar lolos ke Semifinal!"
+            } else {
+                "SEMIFINAL SELESAI! ${transitionQualifiers.size} besar melaju ke Final!"
+            }
+            showNotice(noticeText)
+
+            roundTransitionJob = scope.launch {
+                for (sec in ROUND_TRANSITION_SECONDS downTo 1) {
+                    if (_state.value.roundPhase != RaceRoundPhase.ROUND_RESULT) return@launch
+                    _state.update { it.copy(roundResultCountdownSec = sec) }
+                    delay(1000L)
+                }
+                if (_state.value.roundPhase == RaceRoundPhase.ROUND_RESULT) {
+                    advanceToNextKnockoutRound(
+                        nextRound = nextRound,
+                        qualifiers = transitionQualifiers
+                    )
+                }
+            }
+        } else {
+            if (!winner.isNullOrBlank()) {
+                emitCommentary(RaceCommentaryEvent.RaceFinished(winnerName = winner, eliminatedCount = eliminatedCount))
+            }
+            val noticeText = if (winner != null) {
+                "🏆 FINAL SELESAI! Juara 1: @$winner • Turnamen segera kembali ke Ronde 1!"
+            } else {
+                "Waktu habis! Lomba selesai"
+            }
+            showNotice(noticeText)
         }
-        val noticeText = when {
-            winner != null && eliminatedCount > 0 ->
-                "SELESAI! Juara 1: @$winner • Top 10 lanjut, $eliminatedCount ke Tribun (Mawar / 300 tap)"
-            winner != null ->
-                "SELESAI! Juara 1: @$winner • Top 10 lanjut ronde berikutnya!"
-            else -> "Waktu habis! Lomba selesai"
-        }
-        showNotice(noticeText)
     }
 
     private fun buildLeaderboardSnapshot(
@@ -2413,6 +2686,11 @@ class RaceGameController(
         tickJob = null
     }
 
+    private fun stopRoundTransition() {
+        roundTransitionJob?.cancel()
+        roundTransitionJob = null
+    }
+
     private fun matchesGift(normalizedIncoming: String, configured: String, aliases: List<String>): Boolean {
         val target = configured.trim().lowercase()
         if (target.isNotBlank() && normalizedIncoming == target) return true
@@ -2591,7 +2869,7 @@ class RaceGameController(
 
     internal fun pruneInactiveViewers(nowMs: Long = System.currentTimeMillis()) {
         _state.update { state ->
-            val isLobby = state.status == RaceStatus.LOBBY
+            val isLobby = state.status == RaceStatus.LOBBY && state.currentRound == 1
             val timedOutLobbyKeys = mutableSetOf<String>()
             val nextParticipants = if (isLobby) {
                 state.participants.filter { p ->
@@ -2700,6 +2978,7 @@ class RaceGameController(
     }
 
     fun clear() {
+        stopRoundTransition()
         stopAutoTapLoop()
         stopCountdown()
         stopTickLoop()
@@ -3007,5 +3286,6 @@ class RaceGameController(
         private const val INACTIVITY_SWEEP_INTERVAL_MS = 5_000L
         private const val OVERTAKE_VISUAL_SYNC_DELAY_MS = 1_500L
         private const val OVERTAKE_COMMENTARY_COOLDOWN_MS = 1_500L
+        private const val ROUND_TRANSITION_SECONDS = 5
     }
 }
