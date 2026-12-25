@@ -157,6 +157,7 @@ internal fun DrawScope.drawCartoonRunnerSprite(
     compactMode: Boolean = false,
     showHeadDot: Boolean = false,
     facingLeft: Boolean = false,
+    skipHeadDraw: Boolean = false,
     scratch: RunnerScratchPaths = RunnerScratchPaths()
 ) {
     val skinColor = runnerSkinTones[laneIndex.mod(runnerSkinTones.size)]
@@ -302,9 +303,11 @@ internal fun DrawScope.drawCartoonRunnerSprite(
             drawLine(outline, Offset(cx + w * 0.05f, shoulderY), Offset(cx + armSw + w * 0.05f, shoulderY + h * 0.10f - abs(swing) * h * 0.04f), strokeWidth = limbW + 1.5f, cap = StrokeCap.Round)
             drawLine(skinColor, Offset(cx + w * 0.05f, shoulderY), Offset(cx + armSw + w * 0.05f, shoulderY + h * 0.10f - abs(swing) * h * 0.04f), strokeWidth = limbW, cap = StrokeCap.Round)
 
-            drawCircle(skinColor, radius = headRadius, center = Offset(cx + w * 0.01f, headCenterY))
-            drawCircle(outline, radius = headRadius, center = Offset(cx + w * 0.01f, headCenterY), style = scratch.outlineStrokeThin)
-            drawCircle(hairColor, radius = headRadius * 0.76f, center = Offset(cx - headRadius * 0.16f, headCenterY - headRadius * 0.34f))
+            if (!skipHeadDraw) {
+                drawCircle(skinColor, radius = headRadius, center = Offset(cx + w * 0.01f, headCenterY))
+                drawCircle(outline, radius = headRadius, center = Offset(cx + w * 0.01f, headCenterY), style = scratch.outlineStrokeThin)
+                drawCircle(hairColor, radius = headRadius * 0.76f, center = Offset(cx - headRadius * 0.16f, headCenterY - headRadius * 0.34f))
+            }
         }
 
         if (showHeadDot) {
@@ -530,7 +533,8 @@ internal fun DrawScope.drawCartoonRunnerSprite(
         drawCircle(outline, radius = strokeW * 1.15f, center = frontArmEnd)
         drawCircle(headbandColor, radius = strokeW * 0.85f, center = frontArmEnd)
 
-        // Kepala Chibi Besar-Lucu dengan rambut/kuncir & outline hitam tebal
+        // Kepala Chibi Besar-Lucu dengan rambut/kuncir & outline hitam tebal (dilewati jika diganti foto profil asli Coil AsyncImage)
+        if (!skipHeadDraw) {
         val headCenter = Offset(cx + w * 0.01f, headCenterY)
         if (isPonytailStyle) {
             val hairBounce = if (isVisiblyRunning) sin(effectivePhase * 1.6f) * (headRadius * 0.25f) else 0f
@@ -700,6 +704,7 @@ internal fun DrawScope.drawCartoonRunnerSprite(
                 )
             }
         }
+        } // end if (!skipHeadDraw)
     }
 
     // Ikon kecil Mawar (Rose) atau Donat (Doughnut) tepat di sebelah pelari yang sedang Speed Boost

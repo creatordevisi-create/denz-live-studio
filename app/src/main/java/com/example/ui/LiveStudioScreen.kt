@@ -408,11 +408,11 @@ fun LiveStudioScreen(
                     }
 
                     if (raceGameState.isGameModeVisible) {
-                        // MODE BALAP LARI LIVE (LANDSCAPE FULLSCREEN - latar rumput stadion penuh)
-                        Row(
+                        // MODE BALAP LARI LIVE (LANDSCAPE FULLSCREEN - Sport Broadcast Pro Night Stadium)
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color(0xFF1E4822))
+                                .background(Color(0xFF0A111E))
                                 .statusBarsPadding()
                                 .navigationBarsPadding()
                                 .displayCutoutPadding()
@@ -426,6 +426,8 @@ fun LiveStudioScreen(
                                 wsLastEventLabel = uiState.wsLastEventLabel,
                                 isCleanScreenMode = uiState.isCleanScreenMode,
                                 onToggleCleanScreenMode = onToggleCleanScreenMode,
+                                isTtsGreetingEnabled = uiState.isTtsGreetingEnabled,
+                                onToggleTtsGreeting = onToggleTtsGreeting,
                                 onStartRace = onStartRaceGame,
                                 onResetRace = onResetRaceGame,
                                 onStartNewRound = onStartNewRaceRound,
@@ -444,77 +446,8 @@ fun LiveStudioScreen(
                                 onSimulateBoost2 = onSimulateRaceBoost2,
                                 onSimulateRocket = onSimulateRaceRocket,
                                 onSimulateFinish = onSimulateRaceFinish,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
+                                modifier = Modifier.fillMaxSize()
                             )
-
-                            // Panel Kontrol Siaran Utama tampil di samping kanan (tanpa bertumpuk dengan lintasan)
-                            // hanya saat Mode Bersih dimatikan.
-                            if (!uiState.isCleanScreenMode) {
-                                Surface(
-                                    color = StudioObsidian.copy(alpha = 0.94f),
-                                    border = BorderStroke(1.dp, StudioOutline),
-                                    modifier = Modifier
-                                        .width(268.dp)
-                                        .fillMaxHeight()
-                                        .testTag("landscape_studio_controls_panel")
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.label_studio_controls_panel),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = TikTokCyan,
-                                            fontWeight = FontWeight.Bold
-                                        )
-
-                                        LandscapeStudioStatusHeader(
-                                            uiState = uiState,
-                                            onSwitchCamera = onSwitchCamera,
-                                            onOpenSettings = onOpenSettings,
-                                            onToggleCleanScreenMode = onToggleCleanScreenMode
-                                        )
-
-                                        JoinGreetingBanner(
-                                            viewerName = uiState.activeJoinGreeting,
-                                            avatarUrl = uiState.activeJoinAvatarUrl,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-
-                                        TikTokCommentOverlay(
-                                            comments = uiState.comments,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(104.dp)
-                                        )
-
-                                        BottomControlDock(
-                                            uiState = uiState,
-                                            isRaceGameVisible = raceGameState.isGameModeVisible,
-                                            isTugOfWarVisible = tugOfWarState.isGameModeVisible,
-                                            onToggleLive = onToggleLive,
-                                            onToggleStreamMode = onToggleStreamMode,
-                                            onToggleTextOverlay = onToggleTextOverlay,
-                                            onToggleGiftOverlay = onToggleGiftOverlay,
-                                            onOpenCameraEffects = onOpenCameraEffects,
-                                            onToggleRaceGame = onToggleRaceGame,
-                                            onToggleTugOfWarGame = onToggleTugOfWarGame,
-                                            onOpenGiftMappingSheet = onOpenGiftMappingSheet,
-                                            onSimulateComment = onSimulateComment,
-                                            onSimulateGift = onSimulateGift,
-                                            onSimulateGiftRose = onSimulateGiftRose,
-                                            onSimulateJoin = onSimulateJoin,
-                                            onSimulateLike = onSimulateLike
-                                        )
-                                    }
-                                }
-                            }
                         }
 
                         // Banner notifikasi Gift tetap muncul ringkas di atas tanpa menutupi seluruh lintasan

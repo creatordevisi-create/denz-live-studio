@@ -3,6 +3,7 @@ package com.example.audio
 import android.content.Context
 import com.example.game.MysteryBoxEffectKind
 import com.example.game.RaceCommentaryEvent
+import com.example.game.SabotageEffectKind
 import com.example.game.TrackObstacleKind
 import com.example.game.TugCommentaryEvent
 import com.example.game.TugTeam
@@ -470,6 +471,22 @@ class IndonesianTtsManager(
                     }
                     sentence = String.format(ID_LOCALE, deck.next(), sanitizeDisplayName(event.runnerName))
                 }
+                is RaceCommentaryEvent.SabotageHit -> {
+                    isCritical = true
+                    priority = PRIORITY_HIGH
+                    val targetClean = sanitizeDisplayName(event.targetName)
+                    val senderClean = sanitizeDisplayName(event.senderName)
+                    sentence = if (event.kind == SabotageEffectKind.BOMB) {
+                        "Awas! $targetClean kena bom dari $senderClean!"
+                    } else {
+                        "Wah! Petir menyambar $targetClean!"
+                    }
+                }
+                RaceCommentaryEvent.SprintAkhir -> {
+                    isCritical = true
+                    priority = PRIORITY_HIGH
+                    sentence = "Waktunya Sprint Akhir! Ayo bantu tap-tap, semua poin jadi dua kali lipat!"
+                }
             }
 
             if (!isCritical && now - lastCommentaryAtMs < COMMENTARY_COOLDOWN_MS) {
@@ -480,7 +497,10 @@ class IndonesianTtsManager(
             // Bersihkan komentar medium/hype lama jika sudah masuk momen penting baru
             if (event is RaceCommentaryEvent.RaceFinished || event is RaceCommentaryEvent.RoundResult) {
                 pendingQueue.removeAll { it.isCommentary }
-            } else if (event is RaceCommentaryEvent.RaceStart || event is RaceCommentaryEvent.FinalStretch) {
+            } else if (event is RaceCommentaryEvent.RaceStart ||
+                event is RaceCommentaryEvent.FinalStretch ||
+                event is RaceCommentaryEvent.SprintAkhir
+            ) {
                 pendingQueue.removeAll { it.isCommentary && it.priority <= PRIORITY_MEDIUM }
             }
 

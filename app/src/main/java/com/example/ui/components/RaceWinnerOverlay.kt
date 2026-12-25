@@ -764,6 +764,22 @@ fun RaceWinnerOverlay(
                 }
             }
         }
+
+        // 4. Hujan konfeti depan tipis agar perayaan terasa memenuhi seluruh layar podium
+        if (results.isNotEmpty()) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+            ) {
+                drawPodiumConfettiAndSparkles(
+                    clockSec = celebrationClockSec * 1.15f + 2.3f,
+                    scratch = scratchPaths,
+                    confettiCount = 24,
+                    alphaScale = 0.55f
+                )
+            }
+        }
     }
 }
 
@@ -991,14 +1007,15 @@ private fun formatRunnerResultMetric(participant: RaceParticipant, meters: Int):
  */
 private fun DrawScope.drawPodiumConfettiAndSparkles(
     clockSec: Float,
-    scratch: RunnerScratchPaths
+    scratch: RunnerScratchPaths,
+    confettiCount: Int = 72,
+    alphaScale: Float = 1f
 ) {
     val w = size.width
     val h = size.height
     if (w <= 0f || h <= 0f) return
 
-    // 48 partikel confetti pita + lingkaran warna-warni berjatuhan dari atas layar
-    val confettiCount = 48
+    // Partikel confetti pita + lingkaran warna-warni berjatuhan dari atas layar
     for (i in 0 until confettiCount) {
         val baseX = ((i * 67 + 13) % 100) / 100f
         val fallSpeed = 0.16f + ((i * 23) % 12) * 0.022f
@@ -1016,7 +1033,7 @@ private fun DrawScope.drawPodiumConfettiAndSparkles(
                 val rectH = 4.2.dp.toPx()
                 rotate(degrees = tiltDeg, pivot = Offset(cx, cy)) {
                     drawRect(
-                        color = color.copy(alpha = 0.90f),
+                        color = color.copy(alpha = 0.90f * alphaScale),
                         topLeft = Offset(cx - rectW * 0.5f, cy - rectH * 0.5f),
                         size = Size(rectW, rectH)
                     )
@@ -1024,7 +1041,7 @@ private fun DrawScope.drawPodiumConfettiAndSparkles(
             }
             1 -> {
                 drawCircle(
-                    color = color.copy(alpha = 0.85f),
+                    color = color.copy(alpha = 0.85f * alphaScale),
                     radius = (2.6.dp.toPx() * (0.65f + 0.35f * flutter)),
                     center = Offset(cx, cy)
                 )
@@ -1034,7 +1051,7 @@ private fun DrawScope.drawPodiumConfettiAndSparkles(
                 val ribbonH = (8.5.dp.toPx() * (0.4f + 0.6f * flutter)).coerceAtLeast(3f)
                 rotate(degrees = -tiltDeg, pivot = Offset(cx, cy)) {
                     drawRect(
-                        color = color.copy(alpha = 0.88f),
+                        color = color.copy(alpha = 0.88f * alphaScale),
                         topLeft = Offset(cx - ribbonW * 0.5f, cy - ribbonH * 0.5f),
                         size = Size(ribbonW, ribbonH)
                     )

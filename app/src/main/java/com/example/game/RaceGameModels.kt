@@ -39,8 +39,27 @@ enum class RunnerEffectPopupKind {
     NONE,
     TURBO,
     SHIELD,
-    SLIP
+    SLIP,
+    BOOM,
+    ZAP
 }
+
+enum class SabotageEffectKind {
+    BOMB,
+    LIGHTNING
+}
+
+data class ActiveSabotageEffect(
+    val id: String = UUID.randomUUID().toString(),
+    val kind: SabotageEffectKind,
+    val senderName: String,
+    val targetUserKey: String,
+    val targetUsername: String,
+    val targetLaneIndex: Int,
+    val targetProgress: Float,
+    val progress: Float = 0f,
+    val impactTriggered: Boolean = false
+)
 
 data class TrackObstacle(
     val id: String = UUID.randomUUID().toString(),
@@ -106,6 +125,12 @@ sealed class RaceCommentaryEvent {
     data class HostOvertaken(val runnerName: String) : RaceCommentaryEvent()
     data class MysteryBoxEffect(val runnerName: String, val effectKind: MysteryBoxEffectKind) : RaceCommentaryEvent()
     data class ObstacleSlip(val runnerName: String, val obstacleKind: TrackObstacleKind) : RaceCommentaryEvent()
+    data class SabotageHit(
+        val targetName: String,
+        val senderName: String,
+        val kind: SabotageEffectKind
+    ) : RaceCommentaryEvent()
+    data object SprintAkhir : RaceCommentaryEvent()
 }
 
 data class TrailingDotSample(
@@ -121,7 +146,8 @@ data class RaceLeaderboardEntry(
     val lap: Int = 1,
     val totalLaps: Int = RACE_TOTAL_LAPS,
     val isHost: Boolean = false,
-    val avatarUrl: String = ""
+    val avatarUrl: String = "",
+    val winStreak: Int = 0
 )
 
 data class RaceParticipant(
@@ -151,6 +177,7 @@ data class RaceParticipant(
     val effectPopupText: String? = null,
     val effectPopupKind: RunnerEffectPopupKind = RunnerEffectPopupKind.NONE,
     val effectPopupRemainingSeconds: Float = 0f,
+    val winStreak: Int = 0,
     val lastActiveTimeMs: Long = System.currentTimeMillis()
 ) {
     val isBoosted: Boolean get() = boostRemainingSeconds > 0.05f
@@ -225,10 +252,13 @@ data class RaceGameUiState(
     val results: List<RaceParticipant> = emptyList(),
     val activeRockets: List<ActiveRocketProjectile> = emptyList(),
     val activeExplosions: List<ActiveExplosionEffect> = emptyList(),
+    val activeSabotages: List<ActiveSabotageEffect> = emptyList(),
     val trackObstacles: List<TrackObstacle> = emptyList(),
     val rocketCameraHoldSeconds: Float = 0f,
     val screenShakeTrigger: Long = 0L,
     val rocketBoomBanner: String? = null,
+    val breakingBannerText: String? = null,
+    val isSprintModeActive: Boolean = false,
     val noticeMessage: String? = null
 )
 

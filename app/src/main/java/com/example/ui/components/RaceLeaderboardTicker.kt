@@ -2,39 +2,38 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Leaderboard
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -43,305 +42,111 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.example.R
 import com.example.game.RACE_TRACK_METERS
 import com.example.game.RaceLeaderboardEntry
-import com.example.ui.theme.GiftGold
 
-private val TickerBgDark = Color(0xFF0D2317)
-private val SilverRankText = Color(0xFFD9E2EC)
-private val BronzeRankText = Color(0xFFE09F67)
+private val SilverMedalColor = Color(0xFFD1D9E6)
+private val BronzeMedalColor = Color(0xFFDF8D50)
 
 /**
- * Panel semi-transparan "KLASEMEN LIVE" dengan 2 bagian:
- * - Bagian ATAS (FIXED / DIAM): selalu menampilkan #1 (Emas), #2 (Perak), #3 (Perunggu)
- * - Bagian BAWAH (AUTO-SCROLL LOOPING): urutan #4 sampai peserta terakhir bergulir halus dari bawah ke atas
- * Murni teks (tanpa avatar) agar tetap 60fps untuk 70–1.000+ peserta.
+ * Panel kiri melayang gaya Sport Broadcast Pro: "KLASEMEN LIVE"
+ * - Menampilkan Top 5 peserta teratas dengan badge bulat (01..05), foto profil asli (Coil AsyncImage),
+ *   mahkota + tag [HOST] untuk @deni.ginanjar, progress bar mini merah-emas, dan jarak meter.
  */
 @Composable
 fun RaceLeaderboardTicker(
     entries: List<RaceLeaderboardEntry>,
     modifier: Modifier = Modifier
 ) {
-    val topThree = remember(entries) { entries.take(3) }
-    val restEntries = remember(entries) { if (entries.size > 3) entries.drop(3) else emptyList() }
-
-    val listState = rememberLazyListState()
-    val density = LocalDensity.current
-    val scrollSpeedPxPerSec = with(density) { 26.dp.toPx() }
-    val currentRestEntries by rememberUpdatedState(restEntries)
-    val shouldLoop = restEntries.size > 3
-    val virtualCount = if (shouldLoop) Int.MAX_VALUE else restEntries.size
-
-    // Reset ke indeks awal bila daftar #4+ kosong atau pendek
-    LaunchedEffect(shouldLoop, restEntries.isEmpty()) {
-        if (restEntries.isEmpty() || !shouldLoop) {
-            listState.scrollToItem(0)
-        }
-    }
-
-    // Animasi scroll mulus kontinu dari bawah ke atas (looping tak terbatas) untuk peringkat #4+
-    LaunchedEffect(shouldLoop, restEntries.isNotEmpty(), scrollSpeedPxPerSec) {
-        if (!shouldLoop || restEntries.isEmpty()) return@LaunchedEffect
-        var lastFrameNs = 0L
-        while (true) {
-            val deltaPx = withFrameNanos { frameNs ->
-                val dtSec = if (lastFrameNs != 0L) {
-                    ((frameNs - lastFrameNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
-                } else {
-                    0f
-                }
-                lastFrameNs = frameNs
-                scrollSpeedPxPerSec * dtSec
-            }
-            if (deltaPx > 0f && currentRestEntries.isNotEmpty()) {
-                listState.scrollBy(deltaPx)
-            }
-        }
-    }
+    val topFive = remember(entries) { entries.take(5) }
+    val restEntries = remember(entries) { if (entries.size > 5) entries.drop(5).take(20) else emptyList() }
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = TickerBgDark.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, GiftGold.copy(alpha = 0.55f)),
+        shape = RoundedCornerShape(14.dp),
+        color = BroadcastPanelDark.copy(alpha = 0.84f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        shadowElevation = 8.dp,
         modifier = modifier.testTag("race_leaderboard_ticker")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Header mini "KLASEMEN LIVE"
+            // Header: Ikon trofi emas + KLASEMEN LIVE + aksen garis merah-emas
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.36f))
-                    .padding(horizontal = 5.dp, vertical = 3.dp)
+                    .background(Color(0xFF161D29).copy(alpha = 0.90f))
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Leaderboard,
+                    imageVector = Icons.Rounded.EmojiEvents,
                     contentDescription = null,
-                    tint = GiftGold,
-                    modifier = Modifier.size(10.dp)
+                    tint = BroadcastGoldAccent,
+                    modifier = Modifier.size(14.dp)
                 )
                 Text(
                     text = stringResource(R.string.race_ticker_title),
-                    fontSize = 8.5.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.Black,
-                    letterSpacing = 0.4.sp,
-                    color = GiftGold,
+                    letterSpacing = 0.6.sp,
+                    color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            HorizontalDivider(
-                thickness = 0.8.dp,
-                color = GiftGold.copy(alpha = 0.30f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                BroadcastRedAccent,
+                                BroadcastGoldAccent,
+                                Color.Transparent
+                            )
+                        )
+                    )
             )
 
-            // Bagian ATAS (FIXED / DIAM): #1, #2, #3 disorot Emas, Perak, Perunggu
-            if (topThree.isNotEmpty()) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(1.5.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.24f))
-                        .padding(horizontal = 4.dp, vertical = 2.5.dp)
-                        .testTag("race_ticker_fixed_top3")
-                ) {
-                    topThree.forEach { entry ->
-                        val accentColor = when (entry.rank) {
-                            1 -> GiftGold
-                            2 -> SilverRankText
-                            else -> BronzeRankText
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = accentColor.copy(alpha = 0.16f),
-                            border = BorderStroke(0.7.dp, accentColor.copy(alpha = 0.55f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 3.5.dp, vertical = 1.5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(3.dp),
-                                    color = accentColor,
-                                ) {
-                                    Text(
-                                        text = if (entry.rank == 1 && entry.meters >= RACE_TRACK_METERS) {
-                                            "🏆#1"
-                                        } else {
-                                            "#${entry.rank}"
-                                        },
-                                        fontSize = 7.5.sp,
-                                        lineHeight = 8.5.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = Color(0xFF10161B),
-                                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.5.dp)
-                                    )
-                                }
-                                LeaderboardAvatar(
-                                    avatarUrl = entry.avatarUrl,
-                                    username = entry.username,
-                                    accentColor = accentColor,
-                                    sizeDp = 13.dp
-                                )
-                                val displayName = if (entry.isHost) {
-                                    "👑 ${entry.username}"
-                                } else {
-                                    "@${entry.username.removePrefix("@")}"
-                                }
-                                Text(
-                                    text = displayName,
-                                    fontSize = 8.8.sp,
-                                    lineHeight = 10.5.sp,
-                                    fontWeight = if (entry.rank == 1 || entry.isHost) FontWeight.Black else FontWeight.ExtraBold,
-                                    color = if (entry.isHost) Color(0xFFFFD54F) else accentColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (entry.isHost) {
-                                    Surface(
-                                        shape = RoundedCornerShape(3.dp),
-                                        color = Color(0xFFD50000),
-                                        border = BorderStroke(0.6.dp, GiftGold)
-                                    ) {
-                                        Text(
-                                            text = "HOST",
-                                            fontSize = 6.2.sp,
-                                            lineHeight = 7.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = GiftGold,
-                                            modifier = Modifier.padding(horizontal = 2.5.dp, vertical = 0.5.dp)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = "${entry.meters}m",
-                                    fontSize = 8.sp,
-                                    lineHeight = 9.5.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = Color(0xFFFFF8DC),
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
+            if (topFive.isEmpty()) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .padding(horizontal = 6.dp)
+                        .padding(horizontal = 8.dp)
                 ) {
                     Text(
                         text = stringResource(R.string.race_ticker_empty),
-                        fontSize = 8.2.sp,
+                        fontSize = 9.sp,
                         fontWeight = FontWeight.Medium,
-                        color = Color.White.copy(alpha = 0.72f)
+                        color = Color.White.copy(alpha = 0.65f)
                     )
                 }
-            }
-
-            // Pemisah tegas antara Top 3 tetap & daftar scroll #4+
-            if (restEntries.isNotEmpty()) {
-                HorizontalDivider(
-                    thickness = 0.9.dp,
-                    color = GiftGold.copy(alpha = 0.35f)
-                )
-
-                // Bagian BAWAH (AUTO-SCROLL LOOPING): peringkat #4 sampai terakhir
-                Box(
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                        .testTag("race_ticker_scroll_rest")
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .testTag("race_ticker_fixed_top3")
                 ) {
-                    LazyColumn(
-                        state = listState,
-                        userScrollEnabled = false,
-                        verticalArrangement = Arrangement.spacedBy(1.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(count = virtualCount) { idx ->
-                            val activeEntries = currentRestEntries
-                            if (activeEntries.isNotEmpty()) {
-                                val entry = activeEntries[idx % activeEntries.size]
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 0.5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(3.dp),
-                                        color = Color(0xFF23323E),
-                                        border = BorderStroke(0.6.dp, GiftGold.copy(alpha = 0.50f))
-                                    ) {
-                                        Text(
-                                            text = "#${entry.rank}",
-                                            fontSize = 7.2.sp,
-                                            lineHeight = 8.5.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = GiftGold,
-                                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.5.dp)
-                                        )
-                                    }
-                                    LeaderboardAvatar(
-                                        avatarUrl = entry.avatarUrl,
-                                        username = entry.username,
-                                        accentColor = if (entry.isHost) GiftGold else Color(0xFF4F6D7A),
-                                        sizeDp = 11.dp
-                                    )
-                                    Text(
-                                        text = if (entry.isHost) {
-                                            "👑 ${entry.username}"
-                                        } else {
-                                            "@${entry.username.removePrefix("@")}"
-                                        },
-                                        fontSize = 8.6.sp,
-                                        lineHeight = 10.sp,
-                                        fontWeight = if (entry.isHost) FontWeight.ExtraBold else FontWeight.Medium,
-                                        color = if (entry.isHost) GiftGold else Color.White.copy(alpha = 0.90f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (entry.isHost) {
-                                        Surface(
-                                            shape = RoundedCornerShape(3.dp),
-                                            color = Color(0xFFD50000),
-                                            border = BorderStroke(0.5.dp, GiftGold)
-                                        ) {
-                                            Text(
-                                                text = "HOST",
-                                                fontSize = 6.sp,
-                                                lineHeight = 7.sp,
-                                                fontWeight = FontWeight.Black,
-                                                color = GiftGold,
-                                                modifier = Modifier.padding(horizontal = 2.dp, vertical = 0.5.dp)
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = "${entry.meters}m",
-                                        fontSize = 7.6.sp,
-                                        lineHeight = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = GiftGold.copy(alpha = 0.90f),
-                                        maxLines = 1
-                                    )
-                                }
-                            }
+                    items(topFive, key = { it.userKey }) { entry ->
+                        BroadcastLeaderboardRow(entry = entry)
+                    }
+                    if (restEntries.isNotEmpty()) {
+                        item(key = "rest_divider") {
+                            HorizontalDivider(
+                                thickness = 0.6.dp,
+                                color = Color.White.copy(alpha = 0.12f),
+                                modifier = Modifier.padding(vertical = 2.dp)
+                            )
+                        }
+                        items(restEntries, key = { "rest_${it.userKey}" }) { entry ->
+                            BroadcastCompactRankRow(entry = entry)
                         }
                     }
                 }
@@ -351,37 +156,233 @@ fun RaceLeaderboardTicker(
 }
 
 @Composable
+private fun BroadcastLeaderboardRow(entry: RaceLeaderboardEntry) {
+    val rank = entry.rank
+    val rankText = String.format("%02d", rank)
+    val badgeBg = when (rank) {
+        1 -> BroadcastGoldAccent
+        2 -> SilverMedalColor
+        3 -> BronzeMedalColor
+        else -> Color(0xFF232C3D)
+    }
+    val badgeFg = if (rank <= 3) Color(0xFF141923) else Color(0xFFD0D8E5)
+    val avatarRingColor = when {
+        entry.isHost || rank == 1 -> BroadcastGoldAccent
+        rank == 2 -> SilverMedalColor
+        rank == 3 -> BronzeMedalColor
+        else -> Color.White.copy(alpha = 0.55f)
+    }
+    val rowBg = when {
+        rank == 1 -> Color(0xFF1E2430).copy(alpha = 0.90f)
+        else -> Color(0xFF161C27).copy(alpha = 0.68f)
+    }
+    val progressFrac = (entry.meters.toFloat() / RACE_TRACK_METERS.toFloat()).coerceIn(0f, 1f)
+    val displayName = "@${entry.username.removePrefix("@")}"
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(rowBg)
+            .border(
+                width = if (rank == 1) 1.dp else 0.5.dp,
+                color = if (rank == 1) BroadcastGoldAccent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
+                shape = RoundedCornerShape(8.dp)
+            )
+            .padding(horizontal = 5.dp, vertical = 4.dp)
+    ) {
+        // Badge peringkat bulat (01, 02, 03, 04, 05)
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(20.dp)
+                .clip(CircleShape)
+                .background(badgeBg)
+                .border(
+                    width = if (rank <= 3) 1.dp else 0.6.dp,
+                    color = if (rank <= 3) Color.White.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.22f),
+                    shape = CircleShape
+                )
+        ) {
+            Text(
+                text = rankText,
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Black,
+                color = badgeFg,
+                maxLines = 1
+            )
+        }
+
+        // Foto profil asli bulat (Coil AsyncImage) + mahkota emas untuk Host
+        Box(contentAlignment = Alignment.TopCenter) {
+            LeaderboardAvatar(
+                avatarUrl = entry.avatarUrl,
+                username = entry.username,
+                accentColor = avatarRingColor,
+                sizeDp = 24.dp,
+                ringWidth = if (entry.isHost || rank == 1) 1.5.dp else 1.dp,
+                modifier = if (entry.isHost) Modifier.padding(top = 4.dp) else Modifier
+            )
+            if (entry.isHost) {
+                BroadcastGoldCrown(modifier = Modifier.size(width = 13.dp, height = 8.dp))
+            }
+        }
+
+        // Nama + tag [HOST] + progress bar mini + angka meter
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = displayName,
+                    fontSize = 9.sp,
+                    lineHeight = 10.sp,
+                    fontWeight = if (rank == 1 || entry.isHost) FontWeight.ExtraBold else FontWeight.Bold,
+                    color = if (entry.isHost) Color(0xFFFFE082) else Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (entry.winStreak >= 2) {
+                    Text(
+                        text = "🔥 ${entry.winStreak}x",
+                        fontSize = 7.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color(0xFFFFAB40),
+                        maxLines = 1
+                    )
+                }
+            }
+            if (entry.isHost) {
+                Text(
+                    text = "[HOST]",
+                    fontSize = 7.sp,
+                    lineHeight = 7.5.sp,
+                    fontWeight = FontWeight.Black,
+                    color = BroadcastGoldAccent,
+                    maxLines = 1
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xFF283142))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(progressFrac.coerceAtLeast(0.06f))
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(BroadcastRedAccent, Color(0xFFFF7A2E), BroadcastGoldAccent)
+                                )
+                            )
+                    )
+                }
+                Text(
+                    text = "${entry.meters}m",
+                    fontSize = 7.8.sp,
+                    lineHeight = 8.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (rank == 1) BroadcastGoldAccent else Color(0xFFE2E8F0),
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BroadcastCompactRankRow(entry: RaceLeaderboardEntry) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 1.dp)
+    ) {
+        Text(
+            text = String.format("%02d", entry.rank),
+            fontSize = 7.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF94A3B8)
+        )
+        LeaderboardAvatar(
+            avatarUrl = entry.avatarUrl,
+            username = entry.username,
+            accentColor = if (entry.isHost) BroadcastGoldAccent else Color(0xFF475569),
+            sizeDp = 15.dp,
+            ringWidth = 0.8.dp
+        )
+        Text(
+            text = "@${entry.username.removePrefix("@")}",
+            fontSize = 8.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.White.copy(alpha = 0.85f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(2.dp))
+        Text(
+            text = "${entry.meters}m",
+            fontSize = 7.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFFCBD5E1),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 private fun LeaderboardAvatar(
     avatarUrl: String,
     username: String,
     accentColor: Color,
-    sizeDp: Dp
+    sizeDp: Dp,
+    ringWidth: Dp = 1.dp,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val initial = remember(username) {
         username.removePrefix("@").take(1).uppercase().ifBlank { "?" }
     }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(sizeDp)
             .clip(CircleShape)
-            .background(accentColor.copy(alpha = 0.35f))
-            .border(0.6.dp, Color.White.copy(alpha = 0.72f), CircleShape),
+            .background(Color(0xFF283448))
+            .border(ringWidth, accentColor, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = initial,
-            fontSize = 6.5.sp,
+            fontSize = (sizeDp.value * 0.42f).sp,
             fontWeight = FontWeight.Black,
             color = Color.White,
-            lineHeight = 7.sp
+            maxLines = 1
         )
         if (avatarUrl.isNotBlank()) {
             val request = remember(avatarUrl, context) {
                 buildAvatarImageRequest(
                     context = context,
                     avatarUrl = avatarUrl,
-                    sizePx = 48,
+                    sizePx = 72,
                     crossfade = false
                 )
             }
