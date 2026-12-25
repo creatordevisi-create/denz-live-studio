@@ -54,6 +54,7 @@ enum class StreamConnectionState {
 enum class WebSocketStatus {
     DISCONNECTED,
     CONNECTING,
+    RECONNECTING,
     CONNECTED,
     ERROR
 }
@@ -140,6 +141,7 @@ data class LiveStudioUiState(
     val wsLogs: List<WsLogEntry> = emptyList(),
     val wsRawMessageCount: Int = 0,
     val wsParsedEventCount: Int = 0,
+    val wsChatMessageCount: Int = 0,
     val wsLastEventLabel: String = "",
     val hostAvatarUrl: String = "",
     val viewerCount: Int = 0,

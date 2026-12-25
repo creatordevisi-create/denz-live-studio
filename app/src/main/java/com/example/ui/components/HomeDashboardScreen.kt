@@ -481,7 +481,8 @@ private fun HomeTikTokConnectionCard(
         .ifBlank { uiState.config.tiktokUsername.trim().removePrefix("@").ifBlank { "deni.ginanjar" } }
 
     val isConnected = uiState.wsStatus == WebSocketStatus.CONNECTED
-    val isConnecting = uiState.wsStatus == WebSocketStatus.CONNECTING
+    val isReconnecting = uiState.wsStatus == WebSocketStatus.RECONNECTING
+    val isConnecting = uiState.wsStatus == WebSocketStatus.CONNECTING || isReconnecting
 
     val pillBg = when {
         isConnected -> Color(0xFF103224)
@@ -500,6 +501,7 @@ private fun HomeTikTokConnectionCard(
     }
     val statusText = when {
         isConnected -> stringResource(R.string.home_ws_status_connected)
+        isReconnecting -> stringResource(R.string.home_ws_status_reconnecting)
         isConnecting -> stringResource(R.string.home_ws_status_connecting)
         else -> stringResource(R.string.home_ws_status_disconnected)
     }

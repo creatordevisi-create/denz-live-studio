@@ -251,6 +251,22 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            webSocketManager.comments.collect { liveComments ->
+                _uiState.update { state ->
+                    if (state.comments === liveComments) state else state.copy(comments = liveComments)
+                }
+            }
+        }
+
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            webSocketManager.chatMessageCount.collect { chatCount ->
+                _uiState.update { state ->
+                    if (state.wsChatMessageCount == chatCount) state else state.copy(wsChatMessageCount = chatCount)
+                }
+            }
+        }
+
         viewModelScope.launch {
             webSocketManager.giftEvents.collect { gift ->
                 giftBannerJob?.cancel()

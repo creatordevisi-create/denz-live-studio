@@ -423,6 +423,7 @@ fun LiveStudioScreen(
                                 wsStatus = uiState.wsStatus,
                                 wsRawMessageCount = uiState.wsRawMessageCount,
                                 wsParsedEventCount = uiState.wsParsedEventCount,
+                                wsChatMessageCount = uiState.wsChatMessageCount,
                                 wsLastEventLabel = uiState.wsLastEventLabel,
                                 isCleanScreenMode = uiState.isCleanScreenMode,
                                 onToggleCleanScreenMode = onToggleCleanScreenMode,
@@ -948,7 +949,7 @@ private fun LandscapeStudioStatusHeader(
                         1.dp,
                         when (uiState.wsStatus) {
                             WebSocketStatus.CONNECTED -> ConnectedGreen.copy(alpha = 0.65f)
-                            WebSocketStatus.CONNECTING -> ConnectingAmber.copy(alpha = 0.65f)
+                            WebSocketStatus.CONNECTING, WebSocketStatus.RECONNECTING -> ConnectingAmber.copy(alpha = 0.65f)
                             WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed.copy(alpha = 0.55f)
                         }
                     )
@@ -965,7 +966,7 @@ private fun LandscapeStudioStatusHeader(
                                 .background(
                                     when (uiState.wsStatus) {
                                         WebSocketStatus.CONNECTED -> ConnectedGreen
-                                        WebSocketStatus.CONNECTING -> ConnectingAmber
+                                        WebSocketStatus.CONNECTING, WebSocketStatus.RECONNECTING -> ConnectingAmber
                                         WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed
                                     }
                                 )
@@ -974,12 +975,13 @@ private fun LandscapeStudioStatusHeader(
                             text = when (uiState.wsStatus) {
                                 WebSocketStatus.CONNECTED -> stringResource(R.string.tiktok_ws_connected)
                                 WebSocketStatus.CONNECTING -> stringResource(R.string.tiktok_ws_connecting)
+                                WebSocketStatus.RECONNECTING -> stringResource(R.string.tiktok_ws_reconnecting)
                                 WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> stringResource(R.string.tiktok_ws_disconnected)
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = when (uiState.wsStatus) {
                                 WebSocketStatus.CONNECTED -> ConnectedGreen
-                                WebSocketStatus.CONNECTING -> ConnectingAmber
+                                WebSocketStatus.CONNECTING, WebSocketStatus.RECONNECTING -> ConnectingAmber
                                 WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> TextPrimary
                             }
                         )
@@ -1238,7 +1240,7 @@ internal fun TopBroadcastBar(
                             1.dp,
                             when (uiState.wsStatus) {
                                 WebSocketStatus.CONNECTED -> ConnectedGreen.copy(alpha = 0.65f)
-                                WebSocketStatus.CONNECTING -> ConnectingAmber.copy(alpha = 0.65f)
+                                WebSocketStatus.CONNECTING, WebSocketStatus.RECONNECTING -> ConnectingAmber.copy(alpha = 0.65f)
                                 WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed.copy(alpha = 0.55f)
                             }
                         ),
@@ -1256,7 +1258,7 @@ internal fun TopBroadcastBar(
                                     .background(
                                         when (uiState.wsStatus) {
                                             WebSocketStatus.CONNECTED -> ConnectedGreen
-                                            WebSocketStatus.CONNECTING -> ConnectingAmber
+                                            WebSocketStatus.CONNECTING, WebSocketStatus.RECONNECTING -> ConnectingAmber
                                             WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed
                                         }
                                     )
@@ -1265,12 +1267,13 @@ internal fun TopBroadcastBar(
                                 text = when (uiState.wsStatus) {
                                     WebSocketStatus.CONNECTED -> stringResource(R.string.tiktok_ws_connected)
                                     WebSocketStatus.CONNECTING -> stringResource(R.string.tiktok_ws_connecting)
+                                    WebSocketStatus.RECONNECTING -> stringResource(R.string.tiktok_ws_reconnecting)
                                     WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> stringResource(R.string.tiktok_ws_disconnected)
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = when (uiState.wsStatus) {
                                     WebSocketStatus.CONNECTED -> ConnectedGreen
-                                    WebSocketStatus.CONNECTING -> ConnectingAmber
+                                    WebSocketStatus.CONNECTING, WebSocketStatus.RECONNECTING -> ConnectingAmber
                                     WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> TextPrimary
                                 }
                             )
@@ -2799,7 +2802,7 @@ internal fun StreamSettingsBottomSheet(
             // Kartu Diagnosa Status & Log Koneksi WebSocket
             val wsStatusColor = when (uiState.wsStatus) {
                 WebSocketStatus.DISCONNECTED -> TextSecondary
-                WebSocketStatus.CONNECTING -> ConnectingAmber
+                WebSocketStatus.CONNECTING, WebSocketStatus.RECONNECTING -> ConnectingAmber
                 WebSocketStatus.CONNECTED -> ConnectedGreen
                 WebSocketStatus.ERROR -> LiveRed
             }
@@ -2809,6 +2812,7 @@ internal fun StreamSettingsBottomSheet(
             val wsStatusLabel = when (uiState.wsStatus) {
                 WebSocketStatus.DISCONNECTED -> stringResource(R.string.ws_diag_status_disconnected)
                 WebSocketStatus.CONNECTING -> stringResource(R.string.ws_diag_status_connecting)
+                WebSocketStatus.RECONNECTING -> stringResource(R.string.ws_diag_status_reconnecting)
                 WebSocketStatus.CONNECTED -> {
                     if (cleanConnectedUser.isNotBlank()) {
                         stringResource(R.string.ws_diag_status_connected, cleanConnectedUser)

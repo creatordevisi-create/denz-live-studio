@@ -69,6 +69,7 @@
     <string name="placeholder_tiktok_username">\@deni.ginanjar</string>
     <string name="tiktok_ws_connected">TikTok Terhubung</string>
     <string name="tiktok_ws_connecting">Menghubungkan…</string>
+    <string name="tiktok_ws_reconnecting">Menyambung ulang…</string>
     <string name="tiktok_ws_disconnected">Terputus</string>
     <string name="btn_camera_effects">Efek Kamera</string>
     <string name="cd_camera_effects">Buka menu Efek Kamera</string>
@@ -236,6 +237,7 @@
     <string name="ws_diag_empty_logs">Belum ada log koneksi.</string>
     <string name="ws_diag_status_disconnected">Terputus</string>
     <string name="ws_diag_status_connecting">Menghubungkan…</string>
+    <string name="ws_diag_status_reconnecting">Menyambung ulang…</string>
     <string name="ws_diag_status_connected">Terhubung ke @%1$s</string>
     <string name="ws_diag_status_connected_plain">Terhubung</string>
     <string name="ws_diag_status_error">Gagal</string>
@@ -267,6 +269,7 @@
     <string name="home_ws_card_title">KONEKSI TIKTOK LIVE</string>
     <string name="home_ws_status_connected">TERHUBUNG</string>
     <string name="home_ws_status_connecting">MENGHUBUNGKAN</string>
+    <string name="home_ws_status_reconnecting">MENYAMBUNG ULANG</string>
     <string name="home_ws_status_disconnected">TERPUTUS</string>
     <string name="home_ws_viewers_count">%1$d Penonton</string>
     <string name="home_ws_live_room_label">Live Room:</string>

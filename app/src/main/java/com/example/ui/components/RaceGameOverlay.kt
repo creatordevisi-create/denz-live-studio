@@ -202,6 +202,7 @@ fun RaceGameOverlay(
     wsStatus: WebSocketStatus = WebSocketStatus.DISCONNECTED,
     wsRawMessageCount: Int = 0,
     wsParsedEventCount: Int = 0,
+    wsChatMessageCount: Int = 0,
     wsLastEventLabel: String = "",
     isCleanScreenMode: Boolean = false,
     onToggleCleanScreenMode: () -> Unit = {},
@@ -470,6 +471,7 @@ fun RaceGameOverlay(
                     wsStatus = wsStatus,
                     wsRawMessageCount = wsRawMessageCount,
                     wsParsedEventCount = wsParsedEventCount,
+                    wsChatMessageCount = wsChatMessageCount,
                     wsLastEventLabel = wsLastEventLabel,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
@@ -618,13 +620,14 @@ private fun RaceScoreboardHeader(
 
     val wsColor = when (wsStatus) {
         WebSocketStatus.CONNECTED -> ConnectedGreen
-        WebSocketStatus.CONNECTING -> ConnectingAmber
+        WebSocketStatus.CONNECTING, WebSocketStatus.RECONNECTING -> ConnectingAmber
         WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> BroadcastRedAccent
     }
     val wsLabel = when (wsStatus) {
         WebSocketStatus.CONNECTED -> "WS: Terhubung"
         WebSocketStatus.CONNECTING -> "WS: Menghubungkan"
-        WebSocketStatus.ERROR -> "WS: Error"
+        WebSocketStatus.RECONNECTING -> "Menyambung ulang..."
+        WebSocketStatus.ERROR -> "WS: Terputus"
         WebSocketStatus.DISCONNECTED -> "WS: Terputus"
     }
 

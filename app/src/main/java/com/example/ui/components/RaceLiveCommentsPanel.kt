@@ -49,6 +49,8 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.TikTokComment
 import com.example.model.WebSocketStatus
+import com.example.ui.theme.ConnectedGreen
+import com.example.ui.theme.ConnectingAmber
 import com.example.ui.theme.GiftGold
 import com.example.ui.theme.TikTokCyan
 
@@ -71,6 +73,7 @@ fun RaceLiveCommentsPanel(
     wsStatus: WebSocketStatus = WebSocketStatus.DISCONNECTED,
     wsRawMessageCount: Int = 0,
     wsParsedEventCount: Int = 0,
+    wsChatMessageCount: Int = 0,
     wsLastEventLabel: String = "",
     supportHintText: String? = null,
     modifier: Modifier = Modifier
@@ -126,6 +129,50 @@ fun RaceLiveCommentsPanel(
             HorizontalDivider(
                 thickness = 0.8.dp,
                 color = Color.White.copy(alpha = 0.12f)
+            )
+            // Indikator debug ringkas status WS + jumlah chat yang benar-benar masuk
+            val statusDotColor = when (wsStatus) {
+                WebSocketStatus.CONNECTED -> ConnectedGreen
+                WebSocketStatus.CONNECTING, WebSocketStatus.RECONNECTING -> ConnectingAmber
+                WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> BroadcastRedAccent
+            }
+            val statusShortLabel = when (wsStatus) {
+                WebSocketStatus.CONNECTED -> "WS: Terhubung"
+                WebSocketStatus.CONNECTING -> "WS: Menghubungkan"
+                WebSocketStatus.RECONNECTING -> "Menyambung ulang..."
+                WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> "WS: Terputus"
+            }
+            val effectiveChatCount = maxOf(
+                wsChatMessageCount,
+                recentComments.count { !it.isGift }
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF0E141E).copy(alpha = 0.86f))
+                    .padding(horizontal = 8.dp, vertical = 2.5.dp)
+                    .testTag("race_comments_ws_debug_status")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(5.5.dp)
+                        .clip(CircleShape)
+                        .background(statusDotColor)
+                )
+                Text(
+                    text = "$statusShortLabel • $effectiveChatCount chat",
+                    fontSize = 7.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White.copy(alpha = 0.80f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            HorizontalDivider(
+                thickness = 0.6.dp,
+                color = Color.White.copy(alpha = 0.08f)
             )
 
             // Daftar komentar dan gift real-time bersih
