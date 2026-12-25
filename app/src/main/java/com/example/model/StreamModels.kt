@@ -141,6 +141,7 @@ data class LiveStudioUiState(
     val wsRawMessageCount: Int = 0,
     val wsParsedEventCount: Int = 0,
     val wsLastEventLabel: String = "",
+    val hostAvatarUrl: String = "",
     val viewerCount: Int = 0,
     val likeCount: Int = 0,
     val liveElapsedSeconds: Long = 0L,

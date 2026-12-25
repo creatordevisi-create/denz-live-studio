@@ -11,6 +11,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -34,7 +35,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -42,14 +42,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -58,14 +63,30 @@ import com.example.R
 import com.example.game.TugPlayer
 import com.example.game.TugTeam
 import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private val RedTeamPrimary = Color(0xFFFF3D57)
-private val RedTeamDark = Color(0xFFB71C1C)
-private val BlueTeamPrimary = Color(0xFF2979FF)
-private val BlueTeamDark = Color(0xFF0D47A1)
-private val CrownGold = Color(0xFFFFD54F)
-private val CrownGoldDeep = Color(0xFFFFA000)
+private val InkOutline = Color(0xFF1A1E26)
+private val RedNeonGlow = Color(0xFFFF3D57)
+private val BlueNeonGlow = Color(0xFF38BDF8)
+private val CrownGoldBright = Color(0xFFFFF176)
+private val CrownGoldMid = Color(0xFFFFD54F)
+private val CrownGoldDeep = Color(0xFFF59E0B)
+
+/**
+ * Koordinat ternormalisasi di dalam drawable PNG kotak 1:1 (`body_merah` & `body_biru`).
+ * Memastikan tali sambungan, kepala avatar, bayangan sepatu, dan debu menempel presisi.
+ */
+const val TUG_SPRITE_ROPE_Y_FRACTION = 0.506f
+const val TUG_SPRITE_FEET_BOTTOM_FRACTION = 0.926f
+const val TUG_SPRITE_ROPE_THICKNESS_FRACTION = 0.032f
+const val TUG_SPRITE_HAND_X_RED = 0.575f
+const val TUG_SPRITE_HAND_X_BLUE = 0.425f
+
+private const val NECK_CENTER_X_RED = 0.326f
+private const val NECK_CENTER_X_BLUE = 0.674f
+private const val HEAD_BOTTOM_Y_FRACTION = 0.398f
 
 @Composable
 fun TugOfWarAvatarNode(
@@ -74,353 +95,402 @@ fun TugOfWarAvatarNode(
     nowMs: Long,
     isThreatenedLosingSide: Boolean,
     isMatchRunning: Boolean,
-    avatarHeadSize: Dp = 32.dp,
+    spriteSize: Dp,
     modifier: Modifier = Modifier
 ) {
     val isRed = player.team == TugTeam.RED
-    val teamRingColor = if (isRed) RedTeamPrimary else BlueTeamPrimary
-    val jerseyLight = if (isRed) Color(0xFFFF5252) else Color(0xFF448AFF)
-    val jerseyDark = if (isRed) RedTeamDark else BlueTeamDark
-    val stripeColor = if (isRed) Color(0xFFFFE082) else Color(0xFF80D8FF)
+    val isHost = player.isHost
+    val density = LocalDensity.current
+    val spriteSizePx = with(density) { spriteSize.toPx() }
+
+    val teamGlowColor = when {
+        isHost -> CrownGoldMid
+        isRed -> RedNeonGlow
+        else -> BlueNeonGlow
+    }
 
     val isRecentlyPulled = (nowMs - player.lastPullTimeMs) in 0L..900L
-    val hasDust = (nowMs - player.recentDustTriggerMs) in 0L..850L
+    val hasDust = (nowMs - player.recentDustTriggerMs) in 0L..1050L || isMatchRunning
     val hasGiftFlash = (nowMs - player.recentGiftFlashMs) in 0L..1400L
 
-    val infiniteTransition = rememberInfiniteTransition(label = "tug_avatar_${player.userKey}")
-    val baseCycle by infiniteTransition.animateFloat(
+    val infiniteTransition = rememberInfiniteTransition(label = "chibi_sprite_${player.userKey}")
+    val pullCycle by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = if (isMatchRunning) 680 else 1350,
+                durationMillis = if (isMatchRunning) 620 else 1550,
                 easing = LinearEasing
             ),
             repeatMode = RepeatMode.Restart
         ),
-        label = "sway_cycle"
+        label = "pull_cycle"
     )
     val urgentTremor by infiniteTransition.animateFloat(
         initialValue = -1f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 85, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 75, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "urgent_tremor"
     )
 
-    val phaseOffset = (slotIndex * 0.23f)
-    val swaySin = sin((baseCycle + phaseOffset) * 2f * PI.toFloat())
-    val baseLeanDeg = if (isRed) -14f else 14f
-    val dynamicLeanDeg = baseLeanDeg + swaySin * (if (isMatchRunning) 5.5f else 2f) +
-        if (isRecentlyPulled) (if (isRed) -6f else 6f) else 0f
-
-    val animatedLeanDeg by animateFloatAsState(
-        targetValue = dynamicLeanDeg,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 360f),
-        label = "lean_deg"
+    val phaseOffset = slotIndex * 0.22f
+    val wave = sin((pullCycle + phaseOffset) * 2f * PI.toFloat())
+    val swayOffsetX by animateFloatAsState(
+        targetValue = (if (isMatchRunning) wave * 3.0f else wave * 0.7f) +
+            if (isRecentlyPulled) (if (isRed) -4.2f else 4.2f) else 0f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 340f),
+        label = "sway_x"
     )
-
+    val swingAngleDeg by animateFloatAsState(
+        targetValue = (if (isMatchRunning) wave * 1.9f else wave * 0.5f) +
+            if (isRecentlyPulled) (if (isRed) -2.8f else 2.8f) else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 320f),
+        label = "swing_deg"
+    )
     val stompOffsetY = if (isRecentlyPulled) {
-        sin((nowMs % 300L) / 300f * PI.toFloat()) * -5f
+        sin((nowMs % 280L) / 280f * PI.toFloat()) * -3.0f
     } else if (isMatchRunning) {
-        swaySin * 2f
+        wave * 1.1f
     } else {
         0f
     }
-    val tremorOffsetX = if (isThreatenedLosingSide) urgentTremor * 3.2f else 0f
+    val tremorX = if (isThreatenedLosingSide) urgentTremor * 2.8f else 0f
 
     val cleanNick = player.username.trim().removePrefix("@").ifBlank { "Penonton" }
     val initialChar = cleanNick.firstOrNull()?.uppercaseChar()
     val context = LocalContext.current
 
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(1.dp),
-        modifier = modifier
-            .graphicsLayer {
-                translationX = tremorOffsetX
-                translationY = stompOffsetY
-            }
+    val headDiameter: Dp = spriteSize * (if (isHost) 0.345f else 0.305f)
+    val haloSize: Dp = headDiameter + 6.dp
+    val neckXFraction = if (isRed) NECK_CENTER_X_RED else NECK_CENTER_X_BLUE
+    val headCenterXPx = spriteSizePx * neckXFraction
+    val headBottomYPx = spriteSizePx * HEAD_BOTTOM_Y_FRACTION
+    val haloSizePx = with(density) { haloSize.toPx() }
+    val haloLeftPx = (headCenterXPx - haloSizePx * 0.5f).roundToInt()
+    val haloTopPx = (headBottomYPx - haloSizePx).roundToInt()
+
+    Box(
+        modifier = modifier.size(spriteSize)
     ) {
+        // 1. Bayangan oval hitam transparan di bawah sepatu + kepulan debu tarikan (diam menapak di rumput/tanah)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val shadowCenterX = w * (if (isRed) 0.465f else 0.535f)
+            val shadowY = h * TUG_SPRITE_FEET_BOTTOM_FRACTION
+            val shadowW = w * 0.54f
+            val shadowH = h * 0.064f
+
+            drawOval(
+                color = Color.Black.copy(alpha = 0.36f),
+                topLeft = Offset(shadowCenterX - shadowW * 0.5f, shadowY - shadowH * 0.45f),
+                size = Size(shadowW, shadowH)
+            )
+            drawOval(
+                color = Color.Black.copy(alpha = 0.16f),
+                topLeft = Offset(shadowCenterX - shadowW * 0.60f, shadowY - shadowH * 0.58f),
+                size = Size(shadowW * 1.2f, shadowH * 1.26f)
+            )
+
+            // Kepulan debu dan partikel kecil saat menarik tali
+            if (hasDust) {
+                val dustAlpha = if (isRecentlyPulled) 0.85f else 0.46f
+                val backFootX = w * (if (isRed) 0.22f else 0.78f)
+                val frontFootX = w * (if (isRed) 0.68f else 0.32f)
+                val dir = if (isRed) -1f else 1f
+                drawDustPuff(
+                    center = Offset(backFootX + dir * w * 0.04f, shadowY - h * 0.025f),
+                    radius = w * 0.056f,
+                    alpha = dustAlpha
+                )
+                drawDustPuff(
+                    center = Offset(frontFootX + dir * w * 0.03f, shadowY - h * 0.014f),
+                    radius = w * 0.042f,
+                    alpha = dustAlpha * 0.78f
+                )
+                if (isRecentlyPulled) {
+                    val burstProgress = ((nowMs - player.recentDustTriggerMs).coerceAtLeast(0L) / 900f).coerceIn(0f, 1f)
+                    val pAlpha = (1f - burstProgress) * 0.85f
+                    drawCircle(
+                        color = Color(0xFFFFF8E1).copy(alpha = pAlpha),
+                        radius = w * 0.018f,
+                        center = Offset(backFootX + dir * w * (0.08f + burstProgress * 0.08f), shadowY - h * (0.06f + burstProgress * 0.05f))
+                    )
+                    drawCircle(
+                        color = Color(0xFFD7CCC8).copy(alpha = pAlpha),
+                        radius = w * 0.015f,
+                        center = Offset(frontFootX + dir * w * (0.06f + burstProgress * 0.06f), shadowY - h * (0.04f + burstProgress * 0.04f))
+                    )
+                }
+            }
+        }
+
+        // 2. Tubuh Drawable PNG + Kepala Bulat Coil + Aura & Mahkota Host (berayun halus saat menarik)
         Box(
-            contentAlignment = Alignment.BottomCenter,
             modifier = Modifier
-                .size(width = avatarHeadSize + 24.dp, height = avatarHeadSize + 44.dp)
+                .fillMaxSize()
                 .graphicsLayer {
-                    rotationZ = animatedLeanDeg
+                    translationX = swayOffsetX + tremorX
+                    translationY = stompOffsetY
+                    rotationZ = swingAngleDeg
+                    transformOrigin = TransformOrigin(0.5f, 0.90f)
                 }
         ) {
-            // Aura cahaya emas saat Host atau dapat Gift Burst
-            if (player.isHost || hasGiftFlash) {
-                val auraAlpha = if (hasGiftFlash) 0.58f else 0.30f
+            // Aura cahaya & sinar komik khusus HOST atau saat menerima gift besar
+            if (isHost || hasGiftFlash) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    val haloCenter = Offset(headCenterXPx, headBottomYPx - haloSizePx * 0.5f)
+                    val haloR = size.width * 0.30f
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                CrownGold.copy(alpha = auraAlpha),
-                                CrownGoldDeep.copy(alpha = auraAlpha * 0.45f),
+                                CrownGoldBright.copy(alpha = if (hasGiftFlash) 0.72f else 0.50f),
+                                CrownGoldDeep.copy(alpha = 0.22f),
                                 Color.Transparent
                             ),
-                            center = Offset(size.width / 2f, size.height * 0.42f),
-                            radius = size.width * 0.68f
+                            center = haloCenter,
+                            radius = haloR
                         ),
-                        radius = size.width * 0.68f,
-                        center = Offset(size.width / 2f, size.height * 0.42f)
+                        radius = haloR,
+                        center = haloCenter
                     )
+                    if (isHost) {
+                        val rayAngles = listOf(-42f, -15f, 18f, 44f, 138f, 168f, 198f)
+                        val rInner = size.width * 0.19f
+                        val rOuter = size.width * 0.26f
+                        rayAngles.forEach { deg ->
+                            val rad = deg * PI.toFloat() / 180f
+                            drawLine(
+                                color = CrownGoldBright.copy(alpha = 0.92f),
+                                start = Offset(haloCenter.x + cos(rad) * rInner, haloCenter.y + sin(rad) * rInner),
+                                end = Offset(haloCenter.x + cos(rad) * rOuter, haloCenter.y + sin(rad) * rOuter),
+                                strokeWidth = 2.5f,
+                                cap = StrokeCap.Round
+                            )
+                        }
+                    }
                 }
             }
 
-            // Badan kartun 2D atlet (jersey, celana, sepatu, tangan menggenggam ke arah tali, debu & bintang)
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-            ) {
-                val w = size.width
-                val h = size.height
-                val cx = w / 2f
-                val facingDir = if (isRed) 1f else -1f // arah ke tengah tali
+            // Sprite tubuh PNG asli dari drawable
+            Image(
+                painter = painterResource(id = if (isRed) R.drawable.body_merah else R.drawable.body_biru),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
 
-                val torsoTop = h * 0.44f
-                val torsoBottom = h * 0.72f
-                val hipY = torsoBottom
-                val footY = h * 0.94f
-
-                // Kaki belakang & kaki depan (menancap di rumput)
-                val backFootX = cx - facingDir * w * 0.20f
-                val frontFootX = cx + facingDir * w * 0.16f
-                val legStroke = Stroke(width = w * 0.11f, cap = StrokeCap.Round)
-
-                // Celana olahraga
-                drawLine(
-                    color = Color(0xFF1E293B),
-                    start = Offset(cx - facingDir * w * 0.04f, hipY),
-                    end = Offset(backFootX, footY - 3f),
-                    strokeWidth = legStroke.width,
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = Color(0xFF334155),
-                    start = Offset(cx + facingDir * w * 0.05f, hipY),
-                    end = Offset(frontFootX, footY - 3f),
-                    strokeWidth = legStroke.width,
-                    cap = StrokeCap.Round
-                )
-
-                // Sepatu sneakers
-                val shoeW = w * 0.17f
-                val shoeH = h * 0.075f
-                drawRoundRect(
-                    color = Color.White,
-                    topLeft = Offset(backFootX - shoeW * 0.45f, footY - shoeH * 0.6f),
-                    size = Size(shoeW, shoeH),
-                    cornerRadius = CornerRadius(4f, 4f)
-                )
-                drawRoundRect(
-                    color = Color.White,
-                    topLeft = Offset(frontFootX - shoeW * 0.45f, footY - shoeH * 0.6f),
-                    size = Size(shoeW, shoeH),
-                    cornerRadius = CornerRadius(4f, 4f)
-                )
-                drawRoundRect(
-                    color = teamRingColor,
-                    topLeft = Offset(frontFootX - shoeW * 0.45f, footY - shoeH * 0.15f),
-                    size = Size(shoeW, shoeH * 0.35f),
-                    cornerRadius = CornerRadius(2f, 2f)
-                )
-
-                // Kepulan debu kecil di bawah sepatu saat tarikan kuat
-                if (hasDust) {
-                    val dustAlpha = (1f - (nowMs - player.recentDustTriggerMs) / 850f).coerceIn(0f, 1f) * 0.72f
-                    drawCircle(
-                        color = Color(0xFFECEFF1).copy(alpha = dustAlpha),
-                        radius = w * 0.09f,
-                        center = Offset(frontFootX + facingDir * 6f, footY + 1f)
-                    )
-                    drawCircle(
-                        color = Color(0xFFCFD8DC).copy(alpha = dustAlpha * 0.8f),
-                        radius = w * 0.065f,
-                        center = Offset(backFootX - facingDir * 4f, footY + 2f)
-                    )
-                }
-
-                // Badan jersey tim dengan gradasi lembut
-                val torsoWidth = w * 0.38f
-                val torsoLeft = cx - torsoWidth / 2f
-                drawRoundRect(
-                    brush = Brush.verticalGradient(listOf(jerseyLight, jerseyDark)),
-                    topLeft = Offset(torsoLeft, torsoTop),
-                    size = Size(torsoWidth, torsoBottom - torsoTop),
-                    cornerRadius = CornerRadius(w * 0.12f, w * 0.12f)
-                )
-                // Garis strip dada pada jersey
-                drawRoundRect(
-                    color = stripeColor.copy(alpha = 0.88f),
-                    topLeft = Offset(torsoLeft + 2f, torsoTop + (torsoBottom - torsoTop) * 0.32f),
-                    size = Size(torsoWidth - 4f, h * 0.042f),
-                    cornerRadius = CornerRadius(3f, 3f)
-                )
-
-                // Kedua tangan menjulur ke arah tali dan menggenggam erat
-                val shoulderY = torsoTop + h * 0.06f
-                val gripX = cx + facingDir * w * 0.42f
-                val gripY = torsoTop + h * 0.11f
-                drawLine(
-                    color = jerseyLight,
-                    start = Offset(cx - facingDir * w * 0.06f, shoulderY),
-                    end = Offset(gripX, gripY - 2f),
-                    strokeWidth = w * 0.09f,
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = jerseyDark,
-                    start = Offset(cx + facingDir * w * 0.06f, shoulderY + 3f),
-                    end = Offset(gripX - facingDir * 3f, gripY + 3f),
-                    strokeWidth = w * 0.085f,
-                    cap = StrokeCap.Round
-                )
-                // Telapak / sarung tangan menggenggam tali
-                drawCircle(
-                    color = Color(0xFFFFCC80),
-                    radius = w * 0.062f,
-                    center = Offset(gripX, gripY)
-                )
-                drawCircle(
-                    color = Color(0xFFE65100).copy(alpha = 0.45f),
-                    radius = w * 0.062f,
-                    center = Offset(gripX, gripY),
-                    style = Stroke(width = 1.6f)
-                )
-
-                // Partikel bintang energi / keringat saat memberi tarikan
-                if (isRecentlyPulled) {
-                    val pulse = 1f - ((nowMs - player.lastPullTimeMs) / 900f).coerceIn(0f, 1f)
-                    val sparkColor = if (hasGiftFlash) CrownGold else Color(0xFF80D8FF)
-                    drawCircle(
-                        color = sparkColor.copy(alpha = pulse),
-                        radius = 3.6f,
-                        center = Offset(cx - facingDir * w * 0.28f, h * 0.20f)
-                    )
-                    drawCircle(
-                        color = Color.White.copy(alpha = pulse),
-                        radius = 2.6f,
-                        center = Offset(cx + facingDir * w * 0.26f, h * 0.16f)
-                    )
-                }
-            }
-
-            // Kepala: Foto Profil Asli Bulat + Ring Tim Bercahaya + Mahkota Emas untuk Host
+            // Kepala Avatar Bulat menempel tepat di atas kerah leher jersey
             Box(
-                contentAlignment = Alignment.TopCenter,
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 6.dp)
+                    .offset { IntOffset(haloLeftPx, haloTopPx) }
+                    .size(haloSize)
             ) {
-                // Ring bercahaya + avatar foto asli
+                // Halo pendar cahaya tim (Merah / Biru / Emas Host)
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .padding(top = if (player.isHost) 10.dp else 2.dp)
-                        .size(avatarHeadSize)
+                        .fillMaxSize()
                         .clip(CircleShape)
-                        .background(if (isRed) Color(0xFF5C1018) else Color(0xFF0E2B5C))
-                        .border(
-                            width = if (player.isHost || hasGiftFlash) 2.5.dp else 2.dp,
-                            color = if (hasGiftFlash) CrownGold else teamRingColor,
-                            shape = CircleShape
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    teamGlowColor.copy(alpha = 0.88f),
+                                    teamGlowColor.copy(alpha = 0.26f),
+                                    Color.Transparent
+                                )
+                            )
                         )
                 ) {
-                    if (initialChar != null && initialChar.isLetterOrDigit()) {
-                        Text(
-                            text = initialChar.toString(),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Black,
-                            color = Color.White,
-                            maxLines = 1
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Person,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    if (player.avatarUrl.isNotBlank()) {
-                        val request = remember(player.avatarUrl, context) {
-                            ImageRequest.Builder(context)
-                                .data(player.avatarUrl)
-                                .size(96)
-                                .crossfade(true)
-                                .build()
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(headDiameter)
+                            .clip(CircleShape)
+                            .background(if (isRed) Color(0xFF450A0A) else Color(0xFF0C234B))
+                            .border(
+                                width = if (isHost) 2.2.dp else 2.dp,
+                                color = if (isHost) CrownGoldBright else Color.White,
+                                shape = CircleShape
+                            )
+                            .padding(1.6.dp)
+                            .border(
+                                width = 1.8.dp,
+                                color = teamGlowColor,
+                                shape = CircleShape
+                            )
+                    ) {
+                        if (initialChar != null && initialChar.isLetterOrDigit()) {
+                            Text(
+                                text = initialChar.toString(),
+                                fontSize = if (isHost) 13.sp else 11.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Person,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
-                        AsyncImage(
-                            model = request,
-                            contentDescription = stringResource(R.string.cd_user_avatar),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(CircleShape)
-                        )
+                        if (player.avatarUrl.isNotBlank()) {
+                            val req = remember(player.avatarUrl, context) {
+                                ImageRequest.Builder(context)
+                                    .data(player.avatarUrl)
+                                    .size(112)
+                                    .crossfade(true)
+                                    .build()
+                            }
+                            AsyncImage(
+                                model = req,
+                                contentDescription = stringResource(R.string.cd_user_avatar),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                            )
+                        }
                     }
                 }
 
-                // Mahkota emas berkilau di atas kepala HOST (@deni.ginanjar)
-                if (player.isHost) {
+                // Tetes keringat kerja keras saat menarik aktif
+                if (isMatchRunning || isRecentlyPulled) {
                     Canvas(
                         modifier = Modifier
-                            .size(width = 20.dp, height = 13.dp)
-                            .offset(y = (-1).dp)
+                            .size(10.dp)
+                            .align(if (isRed) Alignment.TopStart else Alignment.TopEnd)
+                            .offset(x = if (isRed) (-1).dp else 1.dp, y = 4.dp)
                     ) {
-                        val w = size.width
-                        val h = size.height
-                        val crownPath = Path().apply {
-                            moveTo(w * 0.1f, h * 0.92f)
-                            lineTo(w * 0.04f, h * 0.28f)
-                            lineTo(w * 0.30f, h * 0.56f)
-                            lineTo(w * 0.50f, h * 0.08f)
-                            lineTo(w * 0.70f, h * 0.56f)
-                            lineTo(w * 0.96f, h * 0.28f)
-                            lineTo(w * 0.90f, h * 0.92f)
+                        val drop = Path().apply {
+                            moveTo(size.width * 0.5f, 0f)
+                            quadraticBezierTo(size.width, size.height * 0.65f, size.width * 0.5f, size.height)
+                            quadraticBezierTo(0f, size.height * 0.65f, size.width * 0.5f, 0f)
+                            close()
+                        }
+                        drawPath(path = drop, color = Color(0xFF81D4FA))
+                        drawPath(path = drop, color = InkOutline, style = Stroke(width = 1.1f))
+                    }
+                }
+
+                // Mahkota emas berkilau kecil di atas lingkaran kepala HOST
+                if (isHost) {
+                    Canvas(
+                        modifier = Modifier
+                            .size(width = 23.dp, height = 15.dp)
+                            .align(Alignment.TopCenter)
+                            .offset(x = (-2).dp, y = (-10).dp)
+                            .graphicsLayer { rotationZ = -9f }
+                    ) {
+                        val cw = size.width
+                        val ch = size.height
+                        val crown = Path().apply {
+                            moveTo(cw * 0.10f, ch * 0.92f)
+                            lineTo(cw * 0.03f, ch * 0.25f)
+                            lineTo(cw * 0.30f, ch * 0.58f)
+                            lineTo(cw * 0.50f, ch * 0.06f)
+                            lineTo(cw * 0.70f, ch * 0.58f)
+                            lineTo(cw * 0.97f, ch * 0.25f)
+                            lineTo(cw * 0.90f, ch * 0.92f)
                             close()
                         }
                         drawPath(
-                            path = crownPath,
-                            brush = Brush.verticalGradient(listOf(Color(0xFFFFF59D), CrownGold, CrownGoldDeep))
+                            path = crown,
+                            brush = Brush.verticalGradient(listOf(CrownGoldBright, CrownGoldMid, CrownGoldDeep))
                         )
                         drawPath(
-                            path = crownPath,
-                            color = Color(0xFF795548),
-                            style = Stroke(width = 1.4f, join = StrokeJoin.Round)
+                            path = crown,
+                            color = InkOutline,
+                            style = Stroke(width = 1.8f, join = StrokeJoin.Round)
                         )
-                        drawCircle(color = Color(0xFFFF1744), radius = 1.6f, center = Offset(w * 0.50f, h * 0.64f))
+                        drawCircle(color = RedNeonGlow, radius = 1.8f, center = Offset(cw * 0.50f, ch * 0.64f))
+                        drawCircle(color = BlueNeonGlow, radius = 1.3f, center = Offset(cw * 0.26f, ch * 0.70f))
+                        drawCircle(color = BlueNeonGlow, radius = 1.3f, center = Offset(cw * 0.74f, ch * 0.70f))
                     }
                 }
             }
         }
 
-        // Nama @nickname di bawah kaki dengan latar belakang gelap semi-transparan agar rapi tidak bertumpuk
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = if (player.isHost) Color(0xCC3E2723) else Color.Black.copy(alpha = 0.70f),
-            border = BorderStroke(
-                width = 0.8.dp,
-                color = if (player.isHost) CrownGold.copy(alpha = 0.9f) else teamRingColor.copy(alpha = 0.75f)
-            )
+        // 3. Badge "HOST" (khusus Host) + Label "@nickname" di kotak semi-transparan di bawah bayangan sepatu
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(1.5.dp),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset {
+                    IntOffset(
+                        x = (swayOffsetX + tremorX).roundToInt(),
+                        y = (spriteSizePx * (TUG_SPRITE_FEET_BOTTOM_FRACTION + 0.025f)).roundToInt()
+                    )
+                }
         ) {
-            Text(
-                text = "@$cleanNick",
-                fontSize = 7.4.sp,
-                lineHeight = 9.sp,
-                fontWeight = if (player.isHost) FontWeight.Black else FontWeight.Bold,
-                color = if (player.isHost) CrownGold else Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .widthIn(max = 58.dp)
-                    .padding(horizontal = 4.dp, vertical = 1.dp)
-            )
+            if (isHost) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = CrownGoldDeep,
+                    border = BorderStroke(1.dp, InkOutline),
+                    shadowElevation = 2.dp
+                ) {
+                    Text(
+                        text = stringResource(R.string.tug_host_badge),
+                        fontSize = 6.6.sp,
+                        lineHeight = 8.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.6.sp,
+                        color = Color(0xFF1F1600),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 0.6.dp)
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = Color(0xCC111827),
+                border = BorderStroke(
+                    width = if (isHost) 1.1.dp else 0.85.dp,
+                    color = if (isHost) CrownGoldMid else teamGlowColor.copy(alpha = 0.82f)
+                )
+            ) {
+                Text(
+                    text = "@$cleanNick",
+                    fontSize = if (isHost) 7.5.sp else 7.0.sp,
+                    lineHeight = 8.8.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (isHost) CrownGoldBright else Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .widthIn(max = 68.dp)
+                        .padding(horizontal = 5.dp, vertical = 1.2.dp)
+                )
+            }
         }
     }
+}
+
+private fun DrawScope.drawDustPuff(
+    center: Offset,
+    radius: Float,
+    alpha: Float
+) {
+    val cloudColor = Color(0xFFF5EFE6).copy(alpha = alpha)
+    val rimColor = Color(0xFFD7CCC8).copy(alpha = alpha * 0.9f)
+    drawCircle(color = rimColor, radius = radius * 1.06f, center = center)
+    drawCircle(color = cloudColor, radius = radius * 0.92f, center = center)
+    drawCircle(
+        color = cloudColor,
+        radius = radius * 0.72f,
+        center = Offset(center.x - radius * 0.65f, center.y + radius * 0.16f)
+    )
+    drawCircle(
+        color = cloudColor,
+        radius = radius * 0.64f,
+        center = Offset(center.x + radius * 0.62f, center.y + radius * 0.20f)
+    )
 }

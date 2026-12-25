@@ -180,6 +180,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         tugOfWarController.setInitialSoundMuted(savedMuted)
         val savedHostAvatarUrl = loadLivePrefString(KEY_HOST_AVATAR_URL, "")
         if (savedHostAvatarUrl.isNotBlank()) {
+            _uiState.update { it.copy(hostAvatarUrl = savedHostAvatarUrl) }
             raceGameController.updateHostAvatar(savedHostAvatarUrl)
             tugOfWarController.updateHostAvatar(savedHostAvatarUrl)
         }
@@ -192,6 +193,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 val clean = avatarUrl.trim()
                 if (clean.isNotBlank()) {
                     livePrefs.edit().putString(KEY_HOST_AVATAR_URL, clean).apply()
+                    _uiState.update { it.copy(hostAvatarUrl = clean) }
                     raceGameController.updateHostAvatar(clean)
                     tugOfWarController.updateHostAvatar(clean)
                 }
@@ -1163,6 +1165,37 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         val cleanTts = volume.coerceIn(0f, 1f)
         audioPrefs.edit().putFloat(KEY_TTS_VOLUME, cleanTts).apply()
         indonesianTtsManager.setTtsVolume(cleanTts)
+    }
+    fun updateAudioMixer(
+        bgmVolume: Float,
+        sfxVolume: Float,
+        ttsVolume: Float,
+        isSoundMuted: Boolean
+    ) {
+        val cleanBgm = bgmVolume.coerceIn(0f, 1f)
+        val cleanSfx = sfxVolume.coerceIn(0f, 1f)
+        val cleanTts = ttsVolume.coerceIn(0f, 1f)
+        audioPrefs.edit()
+            .putFloat(KEY_BGM_VOLUME, cleanBgm)
+            .putFloat(KEY_SFX_VOLUME, cleanSfx)
+            .putFloat(KEY_TTS_VOLUME, cleanTts)
+            .putBoolean(KEY_SOUND_MUTED, isSoundMuted)
+            .apply()
+        indonesianTtsManager.setTtsVolume(cleanTts)
+        neuralTtsEngine.setMuted(isSoundMuted)
+        indonesianTtsManager.setCommentaryMuted(isSoundMuted)
+        val currentRaceSettings = raceGameController.state.value.settings
+        raceGameController.saveSettings(
+            currentRaceSettings.copy(
+                bgmVolume = cleanBgm,
+                sfxVolume = cleanSfx,
+                ttsVolume = cleanTts,
+                isSoundMuted = isSoundMuted
+            )
+        )
+        if (tugOfWarController.state.value.isSoundMuted != isSoundMuted) {
+            tugOfWarController.toggleSoundMute()
+        }
     }
     fun testNeuralTtsVoice(volume: Float) {
         val cleanTts = volume.coerceIn(0f, 1f)

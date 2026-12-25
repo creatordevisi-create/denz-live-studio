@@ -328,7 +328,7 @@ class TugOfWarController(
             appliedTeam = targetTeam
 
             val isRunning = current.status == TugStatus.RUNNING
-            val pullBoost = if (isRunning && isSupportKeyword) 16f else if (isRunning) 10f else 0f
+            val pullBoost = if (isRunning && isSupportKeyword) 10f else if (isRunning) 10f else 0f
             didPull = isRunning
 
             val nextPlayer = if (existing != null) {
@@ -371,6 +371,16 @@ class TugOfWarController(
             val velDelta = dir * if (isSupportKeyword) 0.145f else 0.095f
             val redGain = if (targetTeam == TugTeam.RED) pullBoost else 0f
             val blueGain = if (targetTeam == TugTeam.BLUE) pullBoost else 0f
+            val popup = TugPowerPopup(
+                id = popupSeq++,
+                senderName = cleanName,
+                team = targetTeam,
+                amountText = "+${pullBoost.toInt()} PWR",
+                isGift = false,
+                createdAtMs = now
+            )
+            val nextPopups = (current.activePowerPopups.filter { now - it.createdAtMs < POPUP_LIFETIME_MS } + popup)
+                .takeLast(MAX_ACTIVE_POPUPS)
 
             recalculateBuckets(
                 current.copy(
@@ -378,6 +388,7 @@ class TugOfWarController(
                     ropeVelocity = (current.ropeVelocity + velDelta).coerceIn(-1.45f, 1.45f),
                     redPowerScore = current.redPowerScore + redGain,
                     bluePowerScore = current.bluePowerScore + blueGain,
+                    activePowerPopups = nextPopups,
                     lastPullTeam = targetTeam,
                     lastPullBurstMs = now
                 )
@@ -454,6 +465,20 @@ class TugOfWarController(
             val impulse = (0.042f + sqrt(effectiveCount.toFloat()) * 0.032f).coerceAtMost(0.22f)
             val redGain = if (targetTeam == TugTeam.RED) powerGain else 0f
             val blueGain = if (targetTeam == TugTeam.BLUE) powerGain else 0f
+            val nextPopups = if (effectiveCount >= 3) {
+                val popup = TugPowerPopup(
+                    id = popupSeq++,
+                    senderName = cleanName,
+                    team = targetTeam,
+                    amountText = "+${powerGain.toInt().coerceAtLeast(10)} PWR",
+                    isGift = false,
+                    createdAtMs = now
+                )
+                (current.activePowerPopups.filter { now - it.createdAtMs < POPUP_LIFETIME_MS } + popup)
+                    .takeLast(MAX_ACTIVE_POPUPS)
+            } else {
+                current.activePowerPopups
+            }
 
             recalculateBuckets(
                 current.copy(
@@ -461,6 +486,7 @@ class TugOfWarController(
                     ropeVelocity = (current.ropeVelocity + dir * impulse).coerceIn(-1.45f, 1.45f),
                     redPowerScore = current.redPowerScore + redGain,
                     bluePowerScore = current.bluePowerScore + blueGain,
+                    activePowerPopups = nextPopups,
                     lastPullTeam = targetTeam,
                     lastPullBurstMs = now
                 )
@@ -487,7 +513,7 @@ class TugOfWarController(
 
         maybeUpdateHostAvatarFromUser(userKey, avatarUrl)
         val coins = coinValue.coerceAtLeast(1)
-        val powerGain = (coins * 30f).coerceAtLeast(45f)
+        val powerGain = (coins * 30f).coerceAtLeast(50f)
         var appliedTeam = TugTeam.RED
         var didPull = false
 
@@ -546,7 +572,7 @@ class TugOfWarController(
                 id = popupSeq++,
                 senderName = cleanName,
                 team = targetTeam,
-                amountText = "+POWER! @$cleanName",
+                amountText = "+${appliedPower.toInt().coerceAtLeast(50)} PWR",
                 isGift = true,
                 createdAtMs = now
             )
@@ -779,15 +805,15 @@ class TugOfWarController(
         val redAll = state.participants
             .filter { it.team == TugTeam.RED }
             .sortedWith(
-                compareByDescending<TugPlayer> { it.totalPullPower }
-                    .thenByDescending { it.isHost }
+                compareByDescending<TugPlayer> { it.isHost }
+                    .thenByDescending { it.totalPullPower }
                     .thenByDescending { it.lastActiveTimeMs }
             )
         val blueAll = state.participants
             .filter { it.team == TugTeam.BLUE }
             .sortedWith(
-                compareByDescending<TugPlayer> { it.totalPullPower }
-                    .thenByDescending { it.isHost }
+                compareByDescending<TugPlayer> { it.isHost }
+                    .thenByDescending { it.totalPullPower }
                     .thenByDescending { it.lastActiveTimeMs }
             )
 

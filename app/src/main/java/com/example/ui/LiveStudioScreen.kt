@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.DirectionsRun
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Movie
@@ -77,7 +78,9 @@ import com.example.audio.NeuralTtsStatus
 import com.example.game.RaceGameSettings
 import com.example.game.RaceGameUiState
 import com.example.game.TugOfWarUiState
+import com.example.ui.components.AudioMixerAndTtsSheet
 import com.example.ui.components.CameraEffectsSheet
+import com.example.ui.components.DenzHomeDashboard
 import com.example.ui.components.GiftMappingSheet
 import com.example.ui.components.GiftVideoOverlay
 import com.example.ui.components.JoinGreetingBanner
@@ -265,20 +268,25 @@ fun LiveStudioScreen(
     onCancelNeuralDownload: () -> Unit = {},
     onDeleteNeuralModel: () -> Unit = {},
     onTestNeuralTts: (Float) -> Unit = {},
-    onNeuralTtsVolumeChange: (Float) -> Unit = {}
+    onNeuralTtsVolumeChange: (Float) -> Unit = {},
+    onUpdateAudioMixer: (Float, Float, Float, Boolean) -> Unit = { _, _, _, _ -> }
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
+    var isStudioScreenOpen by rememberSaveable { mutableStateOf(false) }
+    var isAudioMixerSheetOpen by rememberSaveable { mutableStateOf(false) }
 
     BackHandler(
         enabled = uiState.isCleanScreenMode ||
             raceGameState.isGameModeVisible ||
-            tugOfWarState.isGameModeVisible
+            tugOfWarState.isGameModeVisible ||
+            isStudioScreenOpen
     ) {
         when {
             tugOfWarState.isGameModeVisible -> onToggleTugOfWarGame()
             raceGameState.isGameModeVisible -> onToggleRaceGame()
             uiState.isCleanScreenMode -> onToggleCleanScreenMode()
+            isStudioScreenOpen -> isStudioScreenOpen = false
         }
     }
 
@@ -327,15 +335,17 @@ fun LiveStudioScreen(
                 contentAlignment = Alignment.Center
             ) {
                 // 1. Layar Preview Kamera OpenGlView full-screen dengan AspectRatioMode.Fill (FILL_CENTER/centerCrop)
-                // agar proporsi wajah & objek tidak pernah gepeng atau tertarik di semua rasio layar/orientasi.
+                // hanya dipasang saat masuk ke Mode Kamera Studio atau sedang LIVE agar layar pertama tetap Home Dashboard.
+                val shouldAttachCameraView = uiState.streamMode == StreamMode.CAMERA &&
+                    (isStudioScreenOpen || uiState.streamState == StreamConnectionState.LIVE)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .clipToBounds()
-                        .background(Color.Black),
+                        .background(if (shouldAttachCameraView) Color.Black else Color(0xFF0E1117)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (uiState.streamMode == StreamMode.CAMERA) {
+                    if (shouldAttachCameraView) {
                         AndroidView(
                             factory = { ctx ->
                                 SafeOpenGlView(ctx).also { glView ->
@@ -356,11 +366,12 @@ fun LiveStudioScreen(
                     }
                 }
 
-                // 2. Layer Mode Game, Video Gift & HUD Overlay memenuhi layar penuh
+                // 2. Layer Home Dashboard, Mode Game, Video Gift & HUD Overlay memenuhi layar penuh
                 Box(modifier = Modifier.fillMaxSize()) {
 
-                    // Scrim atas & bawah hanya saat kontrol utama tampil (Mode Kamera Portrait normal)
-                    if (uiState.streamMode == StreamMode.CAMERA &&
+                    // Scrim atas & bawah hanya saat kontrol kamera utama tampil
+                    if (isStudioScreenOpen &&
+                        uiState.streamMode == StreamMode.CAMERA &&
                         !uiState.isCleanScreenMode &&
                         !raceGameState.isGameModeVisible &&
                         !tugOfWarState.isGameModeVisible
@@ -665,6 +676,46 @@ fun LiveStudioScreen(
                                 )
                             }
                         }
+                    } else if (!isStudioScreenOpen) {
+                        // LAYAR UTAMA PERTAMA: HOME DASHBOARD DENZ LIVE STUDIO
+                        DenzHomeDashboard(
+                            uiState = uiState,
+                            onOpenLiveCamera = {
+                                if (uiState.streamMode != StreamMode.CAMERA) {
+                                    onToggleStreamMode()
+                                }
+                                isStudioScreenOpen = true
+                            },
+                            onOpenRaceGame = onToggleRaceGame,
+                            onOpenTugOfWarGame = onToggleTugOfWarGame,
+                            onOpenOverlayGiftSheet = onOpenGiftMappingSheet,
+                            onOpenAudioMixerSheet = { isAudioMixerSheetOpen = true },
+                            onOpenSettingsSheet = onOpenSettings,
+                            onConnectWebSocket = onConnectWebSocket,
+                            onDisconnectWebSocket = onDisconnectWebSocket,
+                            onLiveSettingFieldChanged = onLiveSettingFieldChanged,
+                            onSimulateComment = onSimulateComment,
+                            onSimulateGift = onSimulateGift,
+                            onSimulateLike = onSimulateLike,
+                            onSimulateJoin = onSimulateJoin
+                        )
+
+                        AnimatedVisibility(
+                            visible = uiState.activeGiftEvent != null,
+                            enter = scaleIn(
+                                initialScale = 0.85f,
+                                animationSpec = spring(dampingRatio = 0.65f)
+                            ) + fadeIn(tween(220)) + slideInVertically { -it / 2 },
+                            exit = scaleOut(targetScale = 0.9f) + fadeOut(tween(250)) + slideOutVertically { -it / 2 },
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(top = 68.dp, start = 20.dp, end = 20.dp)
+                        ) {
+                            uiState.activeGiftEvent?.let { gift ->
+                                GiftTriggerBanner(gift = gift)
+                            }
+                        }
                     } else if (uiState.streamMode == StreamMode.GAME_SCREEN) {
                         // MODE GAME (SHARE SCREEN) — Tata letak Column scrollable rapi tanpa tumpang tindih
                         ShareScreenStudioLayout(
@@ -672,6 +723,7 @@ fun LiveStudioScreen(
                             likeEvents = likeEvents,
                             isRaceGameVisible = raceGameState.isGameModeVisible,
                             isTugOfWarVisible = tugOfWarState.isGameModeVisible,
+                            onBackToHome = { isStudioScreenOpen = false },
                             onSelectOrientation = onSelectShareScreenOrientation,
                             onSwitchCamera = onSwitchCamera,
                             onOpenSettings = onOpenSettings,
@@ -714,6 +766,7 @@ fun LiveStudioScreen(
                             onSwitchCamera = onSwitchCamera,
                             onOpenSettings = onOpenSettings,
                             onToggleCleanScreenMode = onToggleCleanScreenMode,
+                            onBackToHome = { isStudioScreenOpen = false },
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .statusBarsPadding()
@@ -843,6 +896,24 @@ fun LiveStudioScreen(
                 isGameMode = uiState.streamMode == StreamMode.GAME_SCREEN,
                 onSelectEffect = onSelectCameraEffect,
                 onDismiss = onCloseCameraEffects
+            )
+        }
+
+        if (isAudioMixerSheetOpen) {
+            AudioMixerAndTtsSheet(
+                raceSettings = raceGameState.settings,
+                isTtsGreetingEnabled = uiState.isTtsGreetingEnabled,
+                neuralTtsStatus = neuralTtsStatus,
+                onDismiss = { isAudioMixerSheetOpen = false },
+                onUpdateAudioMixer = onUpdateAudioMixer,
+                onToggleTtsGreeting = onToggleTtsGreeting,
+                onToggleNeuralTts = onToggleNeuralTts,
+                onDownloadNeuralModel = onDownloadNeuralModel,
+                onRedownloadNeuralModel = onRedownloadNeuralModel,
+                onCancelNeuralDownload = onCancelNeuralDownload,
+                onDeleteNeuralModel = onDeleteNeuralModel,
+                onTestNeuralTts = onTestNeuralTts,
+                onNeuralTtsVolumeChange = onNeuralTtsVolumeChange
             )
         }
 
@@ -1124,6 +1195,7 @@ internal fun TopBroadcastBar(
     onSwitchCamera: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleCleanScreenMode: () -> Unit = {},
+    onBackToHome: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isLive = uiState.streamState == StreamConnectionState.LIVE
@@ -1145,6 +1217,25 @@ internal fun TopBroadcastBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (onBackToHome != null) {
+            IconButton(
+                onClick = onBackToHome,
+                colors = IconButtonDefaults.iconButtonColors(
+                    containerColor = Color.Black.copy(alpha = 0.52f),
+                    contentColor = Color.White
+                ),
+                modifier = Modifier
+                    .padding(end = 6.dp)
+                    .testTag("studio_back_to_home_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Home,
+                    contentDescription = stringResource(R.string.cd_back_to_home),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -2041,7 +2132,8 @@ private fun ShareScreenStudioLayout(
     onSimulateGift: () -> Unit,
     onSimulateGiftRose: () -> Unit,
     onSimulateJoin: () -> Unit,
-    onSimulateLike: () -> Unit
+    onSimulateLike: () -> Unit,
+    onBackToHome: (() -> Unit)? = null
 ) {
     val isLive = uiState.streamState == StreamConnectionState.LIVE
     val isConnecting = uiState.streamState == StreamConnectionState.CONNECTING
@@ -2078,7 +2170,8 @@ private fun ShareScreenStudioLayout(
                     uiState = uiState,
                     onSwitchCamera = onSwitchCamera,
                     onOpenSettings = onOpenSettings,
-                    onToggleCleanScreenMode = onToggleCleanScreenMode
+                    onToggleCleanScreenMode = onToggleCleanScreenMode,
+                    onBackToHome = onBackToHome
                 )
 
                 // 2) Kartu status komentar & greeting penonton masuk

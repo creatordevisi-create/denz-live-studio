@@ -73,6 +73,7 @@ fun RaceLiveCommentsPanel(
     wsRawMessageCount: Int = 0,
     wsParsedEventCount: Int = 0,
     wsLastEventLabel: String = "",
+    supportHintText: String? = null,
     modifier: Modifier = Modifier
 ) {
     val recentComments = remember(comments) {
@@ -235,13 +236,13 @@ fun RaceLiveCommentsPanel(
                     .padding(horizontal = 5.dp, vertical = 3.5.dp)
             ) {
                 Text(
-                    text = stringResource(R.string.race_comments_support_hint),
+                    text = supportHintText ?: stringResource(R.string.race_comments_support_hint),
                     fontSize = 7.8.sp,
                     lineHeight = 9.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = LightGoldUsername,
                     textAlign = TextAlign.Center,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("race_comments_support_hint")
                 )

@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -95,6 +96,7 @@ import com.example.ui.theme.ConnectedGreen
 import com.example.ui.theme.GiftGold
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TikTokCyan
+import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -102,8 +104,9 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 
-private val HudDarkBg = Color(0xFF1A2632)
-private val HudBorder = Color(0xFF334155)
+private val HudNavyBg = Color(0xFF1B2838)
+private val HudSlateBg = Color(0xFF233244)
+private val HudBorder = Color(0xFF475569)
 private val TeamRedColor = Color(0xFFFF3D57)
 private val TeamRedDeep = Color(0xFFB71C1C)
 private val TeamBlueColor = Color(0xFF2979FF)
@@ -169,8 +172,8 @@ fun TugOfWarOverlay(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF1A3A28),
-                        Color(0xFF132D1F)
+                        Color(0xFF162230),
+                        Color(0xFF121C28)
                     )
                 )
             )
@@ -178,50 +181,11 @@ fun TugOfWarOverlay(
                 translationX = shakeAnim.value * 13f + tensionShakeX
                 translationY = shakeAnim.value * 7f
             }
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .padding(horizontal = 6.dp, vertical = 5.dp)
             .testTag("tug_of_war_overlay"),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        // 1. HUD Atas Arcade: Tim Merah | Power Bar + Timer | Tim Biru + Tombol Kontrol
-        TugOfWarTopHud(
-            state = state,
-            isCleanScreenMode = isCleanScreenMode,
-            onStartMatch = onStartMatch,
-            onResetSession = onResetSession,
-            onToggleSoundMute = onToggleSoundMute,
-            onToggleTestPanel = onToggleTestPanel,
-            onToggleCleanScreenMode = onToggleCleanScreenMode,
-            onSwitchToRaceGame = onSwitchToRaceGame,
-            onHideGame = onHideGame
-        )
-
-        // Notifikasi singkat
-        AnimatedVisibility(
-            visible = !state.noticeBanner.isNullOrBlank(),
-            enter = fadeIn(tween(180)) + slideInVertically { -it / 2 },
-            exit = fadeOut(tween(180)) + slideOutVertically { -it / 2 },
-            modifier = Modifier.align(Alignment.CenterHorizontally)
-        ) {
-            state.noticeBanner?.let { msg ->
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = HudDarkBg.copy(alpha = 0.92f),
-                    border = BorderStroke(1.dp, GiftGold)
-                ) {
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFFFF8E1),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                    )
-                }
-            }
-        }
-
-        // 2. Area Utama: Arena 2D Tarik Tambang + Panel Komentar Live di Samping
+        // Tata letak 2 kolom besar: Kiri (HUD Arcade + Arena Stadion 2D), Kanan (Toolbar Aksi + KOMENTAR LIVE)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -231,47 +195,106 @@ fun TugOfWarOverlay(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                Box(
+                // Kolom Kiri: Header Arcade + Arena 2D Tarik Tambang
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
                         .weight(2.6f)
                         .fillMaxHeight()
                 ) {
-                    TugOfWarArenaStage(
+                    TugOfWarArcadeHeader(
                         state = state,
-                        modifier = Modifier.fillMaxSize()
+                        onStartMatch = onStartMatch
                     )
 
-                    // Countdown 3 - 2 - 1 - TARIK!
-                    if ((isCountdown || isRunning) && !state.countdownLabel.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = Color.Black.copy(alpha = 0.78f),
-                            border = BorderStroke(2.5.dp, GiftGold),
-                            shadowElevation = 12.dp,
-                            modifier = Modifier.align(Alignment.Center)
-                        ) {
-                            Text(
-                                text = state.countdownLabel,
-                                fontSize = 34.sp,
-                                fontWeight = FontWeight.Black,
-                                color = GiftGold,
-                                modifier = Modifier.padding(horizontal = 26.dp, vertical = 10.dp)
-                            )
+                    // Notifikasi singkat
+                    AnimatedVisibility(
+                        visible = !state.noticeBanner.isNullOrBlank(),
+                        enter = fadeIn(tween(180)) + slideInVertically { -it / 2 },
+                        exit = fadeOut(tween(180)) + slideOutVertically { -it / 2 },
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    ) {
+                        state.noticeBanner?.let { msg ->
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = HudNavyBg.copy(alpha = 0.94f),
+                                border = BorderStroke(1.dp, GiftGold)
+                            ) {
+                                Text(
+                                    text = msg,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFFFF8E1),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        TugOfWarArenaStage(
+                            state = state,
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        // Countdown 3 - 2 - 1 - TARIK!
+                        if ((isCountdown || isRunning) && !state.countdownLabel.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = Color.Black.copy(alpha = 0.78f),
+                                border = BorderStroke(2.5.dp, GiftGold),
+                                shadowElevation = 12.dp,
+                                modifier = Modifier.align(Alignment.Center)
+                            ) {
+                                Text(
+                                    text = state.countdownLabel,
+                                    fontSize = 34.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = GiftGold,
+                                    modifier = Modifier.padding(horizontal = 26.dp, vertical = 10.dp)
+                                )
+                            }
                         }
                     }
                 }
 
-                // Panel Komentar Live ringan (maks 15 komentar terbaru)
-                RaceLiveCommentsPanel(
-                    comments = comments,
-                    wsStatus = wsStatus,
-                    wsRawMessageCount = wsRawMessageCount,
-                    wsParsedEventCount = wsParsedEventCount,
-                    wsLastEventLabel = wsLastEventLabel,
+                // Kolom Kanan: Toolbar Kontrol Atas + Panel KOMENTAR LIVE
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                )
+                ) {
+                    TugOfWarRightToolbar(
+                        state = state,
+                        isCleanScreenMode = isCleanScreenMode,
+                        onStartMatch = onStartMatch,
+                        onResetSession = onResetSession,
+                        onSwitchToRaceGame = onSwitchToRaceGame,
+                        onToggleSoundMute = onToggleSoundMute,
+                        onToggleTestPanel = onToggleTestPanel,
+                        onToggleCleanScreenMode = onToggleCleanScreenMode,
+                        onHideGame = onHideGame
+                    )
+
+                    RaceLiveCommentsPanel(
+                        comments = comments,
+                        wsStatus = wsStatus,
+                        wsRawMessageCount = wsRawMessageCount,
+                        wsParsedEventCount = wsParsedEventCount,
+                        wsLastEventLabel = wsLastEventLabel,
+                        supportHintText = stringResource(R.string.tug_comments_support_hint),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                }
             }
 
             // Overlay Kemenangan + Konfeti + Sorotan MVP
@@ -300,7 +323,7 @@ fun TugOfWarOverlay(
             }
         }
 
-        // 3. Panel Tes Simulasi Ringkas (saat dibuka)
+        // Panel Tes Simulasi Ringkas (saat dibuka)
         AnimatedVisibility(visible = state.isTestPanelOpen && !isCleanScreenMode) {
             TugOfWarTestStrip(
                 onSimulatePullRed = onSimulatePullRed,
@@ -314,315 +337,366 @@ fun TugOfWarOverlay(
 }
 
 @Composable
-private fun TugOfWarTopHud(
+private fun TugOfWarArcadeHeader(
     state: TugOfWarUiState,
-    isCleanScreenMode: Boolean,
-    onStartMatch: () -> Unit,
-    onResetSession: () -> Unit,
-    onToggleSoundMute: () -> Unit,
-    onToggleTestPanel: () -> Unit,
-    onToggleCleanScreenMode: () -> Unit,
-    onSwitchToRaceGame: () -> Unit,
-    onHideGame: () -> Unit
+    onStartMatch: () -> Unit
 ) {
     val animatedRopePos by animateFloatAsState(
         targetValue = state.ropePosition.coerceIn(-1f, 1f),
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
         label = "hud_power_bar"
     )
-    // Jika ropePosition = -1 -> Merah 100%, +1 -> Biru 100%
     val redFraction = (0.5f - animatedRopePos * 0.45f).coerceIn(0.08f, 0.92f)
     val mins = (state.remainingSeconds / 60).coerceAtLeast(0)
     val secs = (state.remainingSeconds % 60).coerceAtLeast(0)
     val timerText = String.format(Locale.US, "%02d:%02d", mins, secs)
+    val numberFmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
+    val redPowerFmt = "${numberFmt.format(state.redPowerScore.roundToInt())} PWR"
+    val bluePowerFmt = "${numberFmt.format(state.bluePowerScore.roundToInt())} PWR"
 
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = HudDarkBg.copy(alpha = 0.94f),
-        border = BorderStroke(1.2.dp, HudBorder),
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
+        // Baris 1: Pelat Judul Tengah "TARIK TAMBANG • RONDE #X" + Tombol Mulai saat Lobby + Timer
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp)
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            // Tim Merah Counter & Power
             Surface(
-                shape = RoundedCornerShape(9.dp),
-                color = TeamRedDeep.copy(alpha = 0.85f),
-                border = BorderStroke(1.dp, TeamRedColor)
+                shape = RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp, topStart = 6.dp, topEnd = 6.dp),
+                color = HudNavyBg,
+                border = BorderStroke(1.4.dp, Brush.horizontalGradient(listOf(TeamRedColor, GiftGold, TeamBlueColor))),
+                shadowElevation = 4.dp
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Groups,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Column {
-                        Text(
-                            text = stringResource(R.string.tug_team_red_count, state.redTeamCount),
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.Black,
-                            color = Color.White
-                        )
-                        Text(
-                            text = "${state.redPowerScore.roundToInt()} PWR",
-                            fontSize = 7.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFFFCDD2)
-                        )
-                    }
-                }
-            }
-
-            // Arcade Power Bar + Timer Tengah
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
                 ) {
                     Text(
                         text = stringResource(R.string.tug_hud_title, state.roundNumber),
-                        fontSize = 9.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Black,
-                        color = GiftGold,
+                        letterSpacing = 0.5.sp,
+                        color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color.Black.copy(alpha = 0.45f),
-                        border = BorderStroke(0.8.dp, TikTokCyan.copy(alpha = 0.6f))
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color(0xFF0F172A),
+                        border = BorderStroke(1.dp, GiftGold.copy(alpha = 0.75f))
                     ) {
                         Text(
                             text = timerText,
-                            fontSize = 9.sp,
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.Black,
                             color = if (state.remainingSeconds <= 15 && state.status == TugStatus.RUNNING) {
                                 TeamRedColor
                             } else {
-                                TikTokCyan
+                                Color.White
                             },
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 1.5.dp)
                         )
                     }
-                }
-
-                // Power Bar Merah vs Biru
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(14.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xFF0F172A))
-                        .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
-                ) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        Box(
+                    if (state.status == TugStatus.LOBBY || state.status == TugStatus.FINISHED) {
+                        Button(
+                            onClick = onStartMatch,
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ConnectedGreen,
+                                contentColor = Color.Black
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                             modifier = Modifier
-                                .weight(redFraction)
-                                .fillMaxHeight()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(TeamRedDeep, TeamRedColor)
-                                    )
-                                )
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f - redFraction)
-                                .fillMaxHeight()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(TeamBlueColor, TeamBlueDeep)
-                                    )
-                                )
-                        )
+                                .heightIn(min = 48.dp)
+                                .testTag("tug_start_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = stringResource(R.string.tug_btn_start),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                        }
                     }
-                    // Penanda tengah pita
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .width(3.dp)
-                            .fillMaxHeight()
-                            .background(GiftGold)
-                    )
                 }
             }
+        }
 
-            // Tim Biru Counter & Power
+        // Baris 2: Banner MERAH (N) <--- Power Bar Merah vs Biru dengan spark tengah ---> BIRU (N)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            // Shield Tim Merah
             Surface(
-                shape = RoundedCornerShape(9.dp),
-                color = TeamBlueDeep.copy(alpha = 0.85f),
-                border = BorderStroke(1.dp, TeamBlueColor)
+                shape = RoundedCornerShape(10.dp),
+                color = TeamRedDeep,
+                border = BorderStroke(1.4.dp, Color(0xFFFF8A80)),
+                shadowElevation = 4.dp
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
-                    Column(horizontalAlignment = Alignment.End) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.28f))
+                            .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Groups,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    Column {
                         Text(
-                            text = stringResource(R.string.tug_team_blue_count, state.blueTeamCount),
-                            fontSize = 8.5.sp,
+                            text = stringResource(R.string.tug_team_red_count, state.redTeamCount),
+                            fontSize = 9.sp,
                             fontWeight = FontWeight.Black,
                             color = Color.White
                         )
                         Text(
-                            text = "${state.bluePowerScore.roundToInt()} PWR",
-                            fontSize = 7.5.sp,
+                            text = redPowerFmt,
+                            fontSize = 8.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFBBDEFB)
+                            color = Color(0xFFFFE4E6)
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Rounded.Groups,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(13.dp)
+                }
+            }
+
+            // Arcade Power Bar Merah vs Biru dengan penanda emas
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFF0F172A))
+                    .border(1.3.dp, Color(0xFF94A3B8), RoundedCornerShape(6.dp))
+            ) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(redFraction)
+                            .fillMaxHeight()
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(TeamRedDeep, TeamRedColor, Color(0xFFFF8A65))
+                                )
+                            )
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f - redFraction)
+                            .fillMaxHeight()
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color(0xFF38BDF8), TeamBlueColor, TeamBlueDeep)
+                                )
+                            )
+                    )
+                }
+                // Pembagi tengah berkilau emas
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxWidth(redFraction)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .offset(x = 3.dp)
+                            .width(6.dp)
+                            .fillMaxHeight()
+                            .background(GiftGold)
+                            .border(1.dp, Color.White, RoundedCornerShape(2.dp))
                     )
                 }
             }
 
-            // Tombol Aksi (semua 48.dp touch target)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            // Shield Tim Biru
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = TeamBlueDeep,
+                border = BorderStroke(1.4.dp, Color(0xFF80D8FF)),
+                shadowElevation = 4.dp
             ) {
-                if (state.status == TugStatus.LOBBY || state.status == TugStatus.FINISHED) {
-                    Button(
-                        onClick = onStartMatch,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ConnectedGreen,
-                            contentColor = Color.Black
-                        ),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("tug_start_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = stringResource(R.string.tug_btn_start),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Black
+                            text = stringResource(R.string.tug_team_blue_count, state.blueTeamCount),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color.White
+                        )
+                        Text(
+                            text = bluePowerFmt,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFE0F2FE)
                         )
                     }
-                } else {
-                    IconButton(
-                        onClick = onResetSession,
-                        colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = Color.White.copy(alpha = 0.12f),
-                            contentColor = TextPrimary
-                        ),
-                        modifier = Modifier.testTag("tug_reset_button")
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.28f))
+                            .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = stringResource(R.string.tug_cd_reset),
-                            modifier = Modifier.size(18.dp)
+                            imageVector = Icons.Rounded.Groups,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
+            }
+        }
+    }
+}
 
+@Composable
+private fun TugOfWarRightToolbar(
+    state: TugOfWarUiState,
+    isCleanScreenMode: Boolean,
+    onStartMatch: () -> Unit,
+    onResetSession: () -> Unit,
+    onSwitchToRaceGame: () -> Unit,
+    onToggleSoundMute: () -> Unit,
+    onToggleTestPanel: () -> Unit,
+    onToggleCleanScreenMode: () -> Unit,
+    onHideGame: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = HudSlateBg.copy(alpha = 0.94f),
+        border = BorderStroke(1.dp, HudBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 2.dp, vertical = 1.dp)
+        ) {
+            if (state.status == TugStatus.LOBBY || state.status == TugStatus.FINISHED) {
                 IconButton(
-                    onClick = onSwitchToRaceGame,
+                    onClick = onStartMatch,
                     colors = IconButtonDefaults.iconButtonColors(
-                        containerColor = GiftGold.copy(alpha = 0.18f),
-                        contentColor = GiftGold
+                        containerColor = ConnectedGreen.copy(alpha = 0.22f),
+                        contentColor = ConnectedGreen
                     ),
-                    modifier = Modifier.testTag("tug_switch_to_race_button")
+                    modifier = Modifier.testTag("tug_toolbar_start_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.DirectionsRun,
-                        contentDescription = stringResource(R.string.tug_cd_switch_to_race),
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = stringResource(R.string.tug_btn_start),
                         modifier = Modifier.size(18.dp)
                     )
                 }
-
+            } else {
                 IconButton(
-                    onClick = onToggleTestPanel,
-                    colors = IconButtonDefaults.iconButtonColors(
-                        containerColor = if (state.isTestPanelOpen) {
-                            TikTokCyan.copy(alpha = 0.28f)
-                        } else {
-                            Color.White.copy(alpha = 0.10f)
-                        },
-                        contentColor = if (state.isTestPanelOpen) TikTokCyan else TextPrimary
-                    ),
-                    modifier = Modifier.testTag("tug_test_panel_button")
+                    onClick = onResetSession,
+                    colors = IconButtonDefaults.iconButtonColors(contentColor = TextPrimary),
+                    modifier = Modifier.testTag("tug_reset_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Science,
-                        contentDescription = stringResource(R.string.tug_cd_test_panel),
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = stringResource(R.string.tug_cd_reset),
                         modifier = Modifier.size(18.dp)
                     )
                 }
+            }
 
-                IconButton(
-                    onClick = onToggleSoundMute,
-                    colors = IconButtonDefaults.iconButtonColors(
-                        containerColor = Color.White.copy(alpha = 0.10f),
-                        contentColor = if (state.isSoundMuted) TeamRedColor else TextPrimary
-                    ),
-                    modifier = Modifier.testTag("tug_mute_button")
-                ) {
-                    Icon(
-                        imageVector = if (state.isSoundMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                        contentDescription = stringResource(R.string.cd_toggle_race_sound),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+            IconButton(
+                onClick = onSwitchToRaceGame,
+                colors = IconButtonDefaults.iconButtonColors(contentColor = GiftGold),
+                modifier = Modifier.testTag("tug_switch_to_race_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DirectionsRun,
+                    contentDescription = stringResource(R.string.tug_cd_switch_to_race),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
 
-                IconButton(
-                    onClick = onToggleCleanScreenMode,
-                    colors = IconButtonDefaults.iconButtonColors(
-                        containerColor = Color.White.copy(alpha = 0.10f),
-                        contentColor = TextPrimary
-                    ),
-                    modifier = Modifier.testTag("tug_clean_screen_button")
-                ) {
-                    Icon(
-                        imageVector = if (isCleanScreenMode) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                        contentDescription = stringResource(
-                            if (isCleanScreenMode) R.string.cd_disable_clean_screen else R.string.cd_enable_clean_screen
-                        ),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+            IconButton(
+                onClick = onToggleSoundMute,
+                colors = IconButtonDefaults.iconButtonColors(
+                    contentColor = if (state.isSoundMuted) TeamRedColor else TextPrimary
+                ),
+                modifier = Modifier.testTag("tug_mute_button")
+            ) {
+                Icon(
+                    imageVector = if (state.isSoundMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                    contentDescription = stringResource(R.string.cd_toggle_race_sound),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
 
-                IconButton(
-                    onClick = onHideGame,
-                    colors = IconButtonDefaults.iconButtonColors(
-                        containerColor = Color.White.copy(alpha = 0.10f),
-                        contentColor = TextPrimary
+            IconButton(
+                onClick = onToggleTestPanel,
+                colors = IconButtonDefaults.iconButtonColors(
+                    contentColor = if (state.isTestPanelOpen) TikTokCyan else TextPrimary
+                ),
+                modifier = Modifier.testTag("tug_test_panel_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Science,
+                    contentDescription = stringResource(R.string.tug_cd_test_panel),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onToggleCleanScreenMode,
+                colors = IconButtonDefaults.iconButtonColors(contentColor = TextPrimary),
+                modifier = Modifier.testTag("tug_clean_screen_button")
+            ) {
+                Icon(
+                    imageVector = if (isCleanScreenMode) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                    contentDescription = stringResource(
+                        if (isCleanScreenMode) R.string.cd_disable_clean_screen else R.string.cd_enable_clean_screen
                     ),
-                    modifier = Modifier.testTag("tug_close_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.tug_cd_close),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onHideGame,
+                colors = IconButtonDefaults.iconButtonColors(contentColor = TextPrimary),
+                modifier = Modifier.testTag("tug_close_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.tug_cd_close),
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
@@ -692,7 +766,7 @@ private fun TugOfWarVictoryOverlay(
 
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = HudDarkBg.copy(alpha = 0.96f),
+            color = HudNavyBg.copy(alpha = 0.96f),
             border = BorderStroke(2.2.dp, teamColor),
             shadowElevation = 16.dp,
             modifier = Modifier.padding(16.dp)
@@ -849,7 +923,7 @@ private fun TugOfWarTestStrip(
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = HudDarkBg.copy(alpha = 0.92f),
+        color = HudNavyBg.copy(alpha = 0.94f),
         border = BorderStroke(1.dp, TikTokCyan.copy(alpha = 0.55f)),
         modifier = Modifier
             .fillMaxWidth()

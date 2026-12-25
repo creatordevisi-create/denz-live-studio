@@ -276,7 +276,8 @@ class MainActivity : ComponentActivity() {
                     onCancelNeuralDownload = studioViewModel::cancelNeuralTtsDownload,
                     onDeleteNeuralModel = studioViewModel::deleteNeuralTtsModel,
                     onTestNeuralTts = studioViewModel::testNeuralTtsVoice,
-                    onNeuralTtsVolumeChange = studioViewModel::updateNeuralTtsVolumeLive
+                    onNeuralTtsVolumeChange = studioViewModel::updateNeuralTtsVolumeLive,
+                    onUpdateAudioMixer = studioViewModel::updateAudioMixer
                 )
             }
         }
