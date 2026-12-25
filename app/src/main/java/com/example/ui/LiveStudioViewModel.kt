@@ -15,6 +15,11 @@ import com.example.game.RaceGameUiState
 import com.example.game.RaceSoundEvent
 import com.example.game.RaceSoundManager
 import com.example.game.RaceStatus
+import com.example.game.TugOfWarController
+import com.example.game.TugOfWarUiState
+import com.example.game.TugSoundEvent
+import com.example.game.TugStatus
+import com.example.game.TugTeam
 import com.example.model.CameraEffect
 import com.example.model.GiftVideoMapping
 import com.example.model.LiveSettingField
@@ -47,11 +52,13 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     private val neuralTtsEngine = NeuralTtsEngine(application.applicationContext)
     private val indonesianTtsManager = IndonesianTtsManager(application.applicationContext, neuralTtsEngine)
     private val raceGameController = RaceGameController(viewModelScope)
+    private val tugOfWarController = TugOfWarController(viewModelScope)
     private val raceSoundManager = RaceSoundManager(application.applicationContext)
 
     private val _uiState = MutableStateFlow(LiveStudioUiState())
     val uiState: StateFlow<LiveStudioUiState> = _uiState.asStateFlow()
     val raceGameState: StateFlow<RaceGameUiState> = raceGameController.state
+    val tugOfWarState: StateFlow<TugOfWarUiState> = tugOfWarController.state
     val neuralTtsStatus: StateFlow<NeuralTtsStatus> = neuralTtsEngine.status
     val likeEvents: SharedFlow<TikTokLikeEvent> = webSocketManager.likeEvents
 
@@ -170,9 +177,11 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             ttsVolume = savedTts,
             isSoundMuted = savedMuted
         )
+        tugOfWarController.setInitialSoundMuted(savedMuted)
         val savedHostAvatarUrl = loadLivePrefString(KEY_HOST_AVATAR_URL, "")
         if (savedHostAvatarUrl.isNotBlank()) {
             raceGameController.updateHostAvatar(savedHostAvatarUrl)
+            tugOfWarController.updateHostAvatar(savedHostAvatarUrl)
         }
         neuralTtsEngine.setVolume(savedTts)
         neuralTtsEngine.setMuted(savedMuted)
@@ -184,6 +193,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 if (clean.isNotBlank()) {
                     livePrefs.edit().putString(KEY_HOST_AVATAR_URL, clean).apply()
                     raceGameController.updateHostAvatar(clean)
+                    tugOfWarController.updateHostAvatar(clean)
                 }
             }
         }
@@ -249,6 +259,13 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                     uniqueId = gift.uniqueId,
                     coinValue = gift.coinValue
                 )
+                tugOfWarController.onGift(
+                    username = gift.username,
+                    avatarUrl = gift.avatarUrl,
+                    giftName = giftName,
+                    uniqueId = gift.uniqueId,
+                    coinValue = gift.coinValue
+                )
                 val mapping = findMappingForGift(giftName)
                 val queuedVideo = QueuedGiftVideo(
                     giftName = giftName,
@@ -298,6 +315,11 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                     avatarUrl = joinEvent.avatarUrl,
                     uniqueId = joinEvent.uniqueId
                 )
+                tugOfWarController.onJoin(
+                    username = joinEvent.username,
+                    avatarUrl = joinEvent.avatarUrl,
+                    uniqueId = joinEvent.uniqueId
+                )
                 _uiState.update {
                     it.copy(
                         activeJoinGreeting = joinEvent.username,
@@ -332,6 +354,12 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                     uniqueId = chatEvent.uniqueId,
                     comment = chatEvent.comment
                 )
+                tugOfWarController.onChat(
+                    username = chatEvent.username,
+                    avatarUrl = chatEvent.avatarUrl,
+                    uniqueId = chatEvent.uniqueId,
+                    comment = chatEvent.comment
+                )
             }
         }
 
@@ -348,6 +376,12 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             webSocketManager.likeEvents.collect { likeEvent ->
                 raceGameController.onLike(
+                    username = likeEvent.username,
+                    count = likeEvent.count,
+                    avatarUrl = likeEvent.avatarUrl,
+                    uniqueId = likeEvent.uniqueId
+                )
+                tugOfWarController.onLike(
                     username = likeEvent.username,
                     count = likeEvent.count,
                     avatarUrl = likeEvent.avatarUrl,
@@ -443,15 +477,53 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         viewModelScope.launch {
-            raceGameController.state.collect { raceState ->
-                indonesianTtsManager.setCommentaryMuted(raceState.settings.isSoundMuted)
-                neuralTtsEngine.setMuted(raceState.settings.isSoundMuted)
+            tugOfWarController.soundEvents.collect { event ->
+                val mapped = when (event) {
+                    TugSoundEvent.CountdownBeep -> RaceSoundEvent.CountdownBeep
+                    TugSoundEvent.CountdownGo -> RaceSoundEvent.CountdownGo
+                    TugSoundEvent.TeamPullBoost -> RaceSoundEvent.BoostPowerUp
+                    TugSoundEvent.NearBoundaryTension -> RaceSoundEvent.FinalStretch
+                    TugSoundEvent.GiftPowerBurst -> RaceSoundEvent.LeaderOvertake
+                    TugSoundEvent.MatchVictory -> RaceSoundEvent.RaceFinished
+                }
+                val isVictory = event == TugSoundEvent.MatchVictory
+                raceSoundManager.handleEvent(
+                    event = mapped,
+                    duckForTts = indonesianTtsManager.hasQueuedOrSpeaking() || isVictory
+                )
+            }
+        }
+
+        viewModelScope.launch {
+            tugOfWarController.commentaryEvents.collect { event ->
+                val tugState = tugOfWarController.state.value
+                indonesianTtsManager.speakTugOfWarCommentary(
+                    event = event,
+                    isMuted = tugState.isSoundMuted
+                )
+            }
+        }
+
+        viewModelScope.launch {
+            combine(raceGameController.state, tugOfWarController.state) { raceState, tugState ->
+                raceState to tugState
+            }.collect { (raceState, tugState) ->
+                val activeMuted = if (tugState.isGameModeVisible) {
+                    tugState.isSoundMuted
+                } else {
+                    raceState.settings.isSoundMuted
+                }
+                indonesianTtsManager.setCommentaryMuted(activeMuted)
+                neuralTtsEngine.setMuted(activeMuted)
                 neuralTtsEngine.setVolume(raceState.settings.ttsVolume)
+                val shouldPlayBgm =
+                    (raceState.isGameModeVisible && raceState.status == RaceStatus.RUNNING) ||
+                        (tugState.isGameModeVisible && tugState.status == TugStatus.RUNNING)
                 raceSoundManager.updateAudioState(
                     bgmVolume = raceState.settings.bgmVolume,
                     sfxVolume = raceState.settings.sfxVolume,
-                    isMuted = raceState.settings.isSoundMuted,
-                    shouldPlayBgm = raceState.isGameModeVisible && raceState.status == RaceStatus.RUNNING
+                    isMuted = activeMuted,
+                    shouldPlayBgm = shouldPlayBgm
                 )
             }
         }
@@ -1016,7 +1088,10 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
 
     fun toggleRaceGameVisibility() {
         val willBeVisible = !raceGameController.state.value.isGameModeVisible
-        raceGameController.toggleGameVisibility()
+        if (willBeVisible) {
+            tugOfWarController.setGameVisible(false)
+        }
+        raceGameController.setGameVisible(willBeVisible)
         _uiState.update { state ->
             val updatedRes = if (state.streamMode == StreamMode.GAME_SCREEN &&
                 state.streamState == StreamConnectionState.OFFLINE
@@ -1031,6 +1106,43 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             )
         }
     }
+
+    fun toggleTugOfWarGameVisibility() {
+        val willBeVisible = !tugOfWarController.state.value.isGameModeVisible
+        if (willBeVisible) {
+            raceGameController.setGameVisible(false)
+        }
+        tugOfWarController.setGameVisible(willBeVisible)
+        _uiState.update { state ->
+            val updatedRes = if (state.streamMode == StreamMode.GAME_SCREEN &&
+                state.streamState == StreamConnectionState.OFFLINE
+            ) {
+                state.shareScreenOrientation.resolutionLabel
+            } else {
+                state.resolutionLabel
+            }
+            state.copy(
+                isCleanScreenMode = willBeVisible,
+                resolutionLabel = updatedRes
+            )
+        }
+    }
+
+    fun startTugOfWarMatch() = tugOfWarController.startMatch()
+    fun resetTugOfWarSession() = tugOfWarController.resetSession()
+    fun startNewTugOfWarRound() = tugOfWarController.startNewRound()
+    fun toggleTugOfWarTestPanel() = tugOfWarController.toggleTestPanel()
+    fun toggleTugOfWarSoundMute() {
+        val isMuted = tugOfWarController.toggleSoundMute()
+        audioPrefs.edit().putBoolean(KEY_SOUND_MUTED, isMuted).apply()
+        indonesianTtsManager.setCommentaryMuted(isMuted)
+        neuralTtsEngine.setMuted(isMuted)
+    }
+    fun simulateTugPullRed() = tugOfWarController.simulatePull(TugTeam.RED)
+    fun simulateTugPullBlue() = tugOfWarController.simulatePull(TugTeam.BLUE)
+    fun simulateTugGiftRed() = tugOfWarController.simulateGiftBurst(TugTeam.RED)
+    fun simulateTugGiftBlue() = tugOfWarController.simulateGiftBurst(TugTeam.BLUE)
+    fun simulateTugJoinCrowd() = tugOfWarController.simulateJoinCrowd()
 
     fun toggleRaceTestPanel() = raceGameController.toggleTestPanel()
     fun toggleRaceLeaderboardTicker() = raceGameController.toggleLeaderboardTicker()
@@ -1122,6 +1234,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         giftBannerJob?.cancel()
         joinBannerJob?.cancel()
         raceGameController.clear()
+        tugOfWarController.clear()
         raceSoundManager.release()
         indonesianTtsManager.shutdown()
         liveStreamManager.release()

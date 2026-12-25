@@ -4,6 +4,8 @@ import android.content.Context
 import com.example.game.MysteryBoxEffectKind
 import com.example.game.RaceCommentaryEvent
 import com.example.game.TrackObstacleKind
+import com.example.game.TugCommentaryEvent
+import com.example.game.TugTeam
 import java.util.Locale
 
 class IndonesianTtsManager(
@@ -17,6 +19,7 @@ class IndonesianTtsManager(
     private var currentSpeakingIsCommentary = false
     private var isCommentaryMuted = false
     private var lastCommentaryAtMs = 0L
+    private var lastTugCommentaryAtMs = 0L
 
     private val pendingQueue = mutableListOf<QueuedUtterance>()
     private val recentlyGreetedMs = LinkedHashMap<String, Long>()
@@ -184,6 +187,46 @@ class IndonesianTtsManager(
             "Awas lumpur! %s terperosok ke genangan lumpur dan melambat!",
             "Waduh! %s menginjak genangan lumpur di lintasan, larinya jadi tertahan!",
             "Hati-hati! %s kena jebakan lumpur dan langsung pusing!"
+        )
+    )
+
+    private val tugStartDeck = NoRepeatDeck(
+        listOf(
+            "Peluit berbunyi! Tarik Tambang Live resmi dimulai! Ketik satu untuk Tim Merah, ketik dua untuk Tim Biru!",
+            "Ayo tarik sekuat tenaga! Pertandingan Tarik Tambang dimulai sekarang!",
+            "Siapa yang paling kuat hari ini? Tim Merah dan Tim Biru mulai beradu tenaga!"
+        )
+    )
+
+    private val tugDominateDeck = NoRepeatDeck(
+        listOf(
+            "%s mulai mendominasi tarikan di tengah lapangan!",
+            "Luar biasa! %s menarik tambang dengan tenaga penuh dan memimpin!",
+            "Wih gila! %s mulai unggul dan menggeser pita penanda!"
+        )
+    )
+
+    private val tugNearBoundaryDeck = NoRepeatDeck(
+        listOf(
+            "Awas! Pita tambang hampir menyentuh garis batas kemenangan %s!",
+            "Detik-detik krusial! %s tinggal sedikit lagi menuju kemenangan mutlak!",
+            "Tahan semuanya! Pita sudah sangat dekat dengan garis akhir %s!"
+        )
+    )
+
+    private val tugGiftBurstDeck = NoRepeatDeck(
+        listOf(
+            "Dahsyat! Kiriman %1\$s dari %2\$s memberi tenaga super untuk %3\$s!",
+            "Boom! %2\$s mengirim %1\$s, tarikan %3\$s langsung melesat kuat!",
+            "Gila banget! Dukungan %1\$s dari %2\$s mengguncang arena untuk %3\$s!"
+        )
+    )
+
+    private val tugVictoryDeck = NoRepeatDeck(
+        listOf(
+            "Kemenangan mutlak! %1\$s resmi memenangkan Tarik Tambang ronde ini! M V P terbaik adalah %2\$s!",
+            "Luar biasa! %1\$s berhasil menarik lawan melewati garis batas! Selamat untuk sang M V P, %2\$s!",
+            "Pertandingan berakhir! Juara ronde ini adalah %1\$s dengan pemain terbaik %2\$s!"
         )
     )
 
@@ -423,6 +466,82 @@ class IndonesianTtsManager(
         return true
     }
 
+    fun speakTugOfWarCommentary(event: TugCommentaryEvent, isMuted: Boolean = false): Boolean {
+        val now = System.currentTimeMillis()
+        val isCritical: Boolean
+        val priority: Int
+        val sentence: String
+
+        fun teamName(team: TugTeam): String =
+            if (team == TugTeam.RED) "Tim Merah" else "Tim Biru"
+
+        synchronized(lock) {
+            isCommentaryMuted = isMuted
+            if (isCommentaryMuted) return false
+
+            when (event) {
+                TugCommentaryEvent.MatchStart -> {
+                    isCritical = true
+                    priority = PRIORITY_HIGH
+                    sentence = tugStartDeck.next()
+                }
+                is TugCommentaryEvent.TeamDominating -> {
+                    isCritical = false
+                    priority = PRIORITY_MEDIUM
+                    sentence = String.format(ID_LOCALE, tugDominateDeck.next(), teamName(event.team))
+                }
+                is TugCommentaryEvent.NearBoundary -> {
+                    isCritical = false
+                    priority = PRIORITY_HIGH
+                    sentence = String.format(ID_LOCALE, tugNearBoundaryDeck.next(), teamName(event.team))
+                }
+                is TugCommentaryEvent.GiftBurst -> {
+                    isCritical = false
+                    priority = PRIORITY_HIGH
+                    val giftSpoken = sanitizeGiftLabel(event.giftName)
+                    val sender = sanitizeDisplayName(event.senderName)
+                    sentence = String.format(ID_LOCALE, tugGiftBurstDeck.next(), giftSpoken, sender, teamName(event.team))
+                }
+                is TugCommentaryEvent.TeamVictory -> {
+                    isCritical = true
+                    priority = PRIORITY_HIGH
+                    val mvp = sanitizeDisplayName(event.mvpName)
+                    sentence = String.format(ID_LOCALE, tugVictoryDeck.next(), teamName(event.team), mvp)
+                }
+            }
+
+            if (!isCritical && now - lastTugCommentaryAtMs < TUG_COMMENTARY_COOLDOWN_MS) {
+                return false
+            }
+            lastTugCommentaryAtMs = now
+
+            if (event is TugCommentaryEvent.TeamVictory) {
+                pendingQueue.removeAll { it.isCommentary }
+            } else if (event is TugCommentaryEvent.MatchStart) {
+                pendingQueue.removeAll { it.isCommentary && it.priority <= PRIORITY_MEDIUM }
+            }
+
+            enqueueLocked(
+                QueuedUtterance(
+                    text = sentence,
+                    priority = priority,
+                    isCommentary = true
+                )
+            )
+
+            val shouldPreemptLow = isSpeaking && !currentSpeakingIsCommentary && priority >= PRIORITY_HIGH
+            if (shouldPreemptLow) {
+                isSpeaking = false
+                currentSpeakingPriority = 0
+                currentSpeakingIsCommentary = false
+                neuralTtsEngine.stop()
+            }
+        }
+
+        drainNextIfIdle()
+        return true
+    }
+
     private fun enqueueLocked(item: QueuedUtterance) {
         if (pendingQueue.size >= MAX_QUEUE_SIZE) {
             val lowestIdx = pendingQueue.indexOfFirst { it.priority == PRIORITY_LOW }
@@ -546,6 +665,7 @@ class IndonesianTtsManager(
         private const val GREETING_SPEECH_RATE = 1.02f
         private const val GREETING_PITCH = 1.0f
         const val COMMENTARY_COOLDOWN_MS = 4_500L
+        const val TUG_COMMENTARY_COOLDOWN_MS = 1_600L
         const val USER_DEDUPE_WINDOW_MS = 15_000L
         const val MAX_QUEUE_SIZE = 32
     }

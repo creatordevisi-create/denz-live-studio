@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
                 val studioViewModel: LiveStudioViewModel = viewModel()
                 val uiState by studioViewModel.uiState.collectAsStateWithLifecycle()
                 val raceGameState by studioViewModel.raceGameState.collectAsStateWithLifecycle()
+                val tugOfWarState by studioViewModel.tugOfWarState.collectAsStateWithLifecycle()
                 val neuralTtsStatus by studioViewModel.neuralTtsStatus.collectAsStateWithLifecycle()
 
                 val projectionManager = remember(context) {
@@ -159,10 +160,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Putar layar ke Landscape penuh saat Mode Game Balap Lari aktif,
+                // Putar layar ke Landscape penuh saat Mode Game Balap Lari atau Tarik Tambang aktif,
                 // dan kembalikan ke Portrait saat ditutup.
-                LaunchedEffect(raceGameState.isGameModeVisible) {
-                    val targetOrientation = if (raceGameState.isGameModeVisible) {
+                val isAnyLandscapeGameVisible =
+                    raceGameState.isGameModeVisible || tugOfWarState.isGameModeVisible
+                LaunchedEffect(isAnyLandscapeGameVisible) {
+                    val targetOrientation = if (isAnyLandscapeGameVisible) {
                         ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                     } else {
                         ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -253,6 +256,18 @@ class MainActivity : ComponentActivity() {
                     onToggleRaceSoundMute = studioViewModel::toggleRaceSoundMute,
                     onToggleRaceRegistrationMode = studioViewModel::toggleRaceRegistrationMode,
                     onSimulateRaceFinish = studioViewModel::simulateRaceFinish,
+                    tugOfWarState = tugOfWarState,
+                    onToggleTugOfWarGame = studioViewModel::toggleTugOfWarGameVisibility,
+                    onStartTugOfWar = studioViewModel::startTugOfWarMatch,
+                    onResetTugOfWar = studioViewModel::resetTugOfWarSession,
+                    onStartNewTugOfWarRound = studioViewModel::startNewTugOfWarRound,
+                    onToggleTugOfWarTestPanel = studioViewModel::toggleTugOfWarTestPanel,
+                    onToggleTugOfWarSoundMute = studioViewModel::toggleTugOfWarSoundMute,
+                    onSimulateTugPullRed = studioViewModel::simulateTugPullRed,
+                    onSimulateTugPullBlue = studioViewModel::simulateTugPullBlue,
+                    onSimulateTugGiftRed = studioViewModel::simulateTugGiftRed,
+                    onSimulateTugGiftBlue = studioViewModel::simulateTugGiftBlue,
+                    onSimulateTugJoinCrowd = studioViewModel::simulateTugJoinCrowd,
                     onToggleCleanScreenMode = studioViewModel::toggleCleanScreenMode,
                     neuralTtsStatus = neuralTtsStatus,
                     onToggleNeuralTts = studioViewModel::toggleNeuralTts,

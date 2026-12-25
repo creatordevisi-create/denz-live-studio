@@ -233,4 +233,23 @@
     <string name="ws_diag_status_connected">Terhubung ke @%1$s</string>
     <string name="ws_diag_status_connected_plain">Terhubung</string>
     <string name="ws_diag_status_error">Gagal</string>
+    <string name="btn_tug_of_war_game">Tarik Tambang LIVE</string>
+    <string name="cd_tug_of_war_game">Tampilkan atau sembunyikan Game Tarik Tambang LIVE</string>
+    <string name="tug_hud_title">TARIK TAMBANG • RONDE #%1$d</string>
+    <string name="tug_team_red_count">MERAH (%1$d)</string>
+    <string name="tug_team_blue_count">BIRU (%1$d)</string>
+    <string name="tug_btn_start">Mulai</string>
+    <string name="tug_cd_reset">Reset Ronde</string>
+    <string name="tug_cd_switch_to_race">Pindah ke Balap Lari LIVE</string>
+    <string name="tug_cd_switch_to_tug">Pindah ke Tarik Tambang LIVE</string>
+    <string name="tug_cd_test_panel">Buka atau tutup Panel Tes Tarik Tambang</string>
+    <string name="tug_cd_close">Tutup Game Tarik Tambang</string>
+    <string name="tug_winner_red_banner">TIM MERAH MENANG!</string>
+    <string name="tug_winner_blue_banner">TIM BIRU MENANG!</string>
+    <string name="tug_next_round_countdown">Ronde baru otomatis dalam %1$dd…</string>
+    <string name="tug_sim_join">Tes Penonton</string>
+    <string name="tug_sim_pull_red">Tarik Merah (1)</string>
+    <string name="tug_sim_pull_blue">Tarik Biru (2)</string>
+    <string name="tug_sim_gift_red">Gift Merah</string>
+    <string name="tug_sim_gift_blue">Gift Biru</string>
 </resources>

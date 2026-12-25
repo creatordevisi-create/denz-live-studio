@@ -145,6 +145,12 @@ class RaceGameController(
         }
     }
 
+    fun setGameVisible(visible: Boolean) {
+        _state.update { current ->
+            if (current.isGameModeVisible == visible) current else current.copy(isGameModeVisible = visible)
+        }
+    }
+
     fun openSettings() {
         _state.update { it.copy(isSettingsSheetOpen = true) }
     }

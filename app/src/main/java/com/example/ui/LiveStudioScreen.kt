@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.DirectionsRun
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Link
@@ -75,6 +76,7 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import com.example.audio.NeuralTtsStatus
 import com.example.game.RaceGameSettings
 import com.example.game.RaceGameUiState
+import com.example.game.TugOfWarUiState
 import com.example.ui.components.CameraEffectsSheet
 import com.example.ui.components.GiftMappingSheet
 import com.example.ui.components.GiftVideoOverlay
@@ -82,6 +84,7 @@ import com.example.ui.components.JoinGreetingBanner
 import com.example.ui.components.NeuralTtsSettingsCard
 import com.example.ui.components.RaceGameOverlay
 import com.example.ui.components.RaceGameSettingsSheet
+import com.example.ui.components.TugOfWarOverlay
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -242,6 +245,18 @@ fun LiveStudioScreen(
     onToggleRaceSoundMute: () -> Unit = {},
     onToggleRaceRegistrationMode: () -> Unit = {},
     onSimulateRaceFinish: () -> Unit = {},
+    tugOfWarState: TugOfWarUiState = TugOfWarUiState(),
+    onToggleTugOfWarGame: () -> Unit = {},
+    onStartTugOfWar: () -> Unit = {},
+    onResetTugOfWar: () -> Unit = {},
+    onStartNewTugOfWarRound: () -> Unit = {},
+    onToggleTugOfWarTestPanel: () -> Unit = {},
+    onToggleTugOfWarSoundMute: () -> Unit = {},
+    onSimulateTugPullRed: () -> Unit = {},
+    onSimulateTugPullBlue: () -> Unit = {},
+    onSimulateTugGiftRed: () -> Unit = {},
+    onSimulateTugGiftBlue: () -> Unit = {},
+    onSimulateTugJoinCrowd: () -> Unit = {},
     onToggleCleanScreenMode: () -> Unit = {},
     neuralTtsStatus: NeuralTtsStatus = NeuralTtsStatus(),
     onToggleNeuralTts: (Boolean) -> Unit = {},
@@ -255,8 +270,13 @@ fun LiveStudioScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    BackHandler(enabled = uiState.isCleanScreenMode || raceGameState.isGameModeVisible) {
+    BackHandler(
+        enabled = uiState.isCleanScreenMode ||
+            raceGameState.isGameModeVisible ||
+            tugOfWarState.isGameModeVisible
+    ) {
         when {
+            tugOfWarState.isGameModeVisible -> onToggleTugOfWarGame()
             raceGameState.isGameModeVisible -> onToggleRaceGame()
             uiState.isCleanScreenMode -> onToggleCleanScreenMode()
         }
@@ -342,7 +362,8 @@ fun LiveStudioScreen(
                     // Scrim atas & bawah hanya saat kontrol utama tampil (Mode Kamera Portrait normal)
                     if (uiState.streamMode == StreamMode.CAMERA &&
                         !uiState.isCleanScreenMode &&
-                        !raceGameState.isGameModeVisible
+                        !raceGameState.isGameModeVisible &&
+                        !tugOfWarState.isGameModeVisible
                     ) {
                         Box(
                             modifier = Modifier
@@ -465,12 +486,14 @@ fun LiveStudioScreen(
                                         BottomControlDock(
                                             uiState = uiState,
                                             isRaceGameVisible = raceGameState.isGameModeVisible,
+                                            isTugOfWarVisible = tugOfWarState.isGameModeVisible,
                                             onToggleLive = onToggleLive,
                                             onToggleStreamMode = onToggleStreamMode,
                                             onToggleTextOverlay = onToggleTextOverlay,
                                             onToggleGiftOverlay = onToggleGiftOverlay,
                                             onOpenCameraEffects = onOpenCameraEffects,
                                             onToggleRaceGame = onToggleRaceGame,
+                                            onToggleTugOfWarGame = onToggleTugOfWarGame,
                                             onOpenGiftMappingSheet = onOpenGiftMappingSheet,
                                             onSimulateComment = onSimulateComment,
                                             onSimulateGift = onSimulateGift,
@@ -484,6 +507,124 @@ fun LiveStudioScreen(
                         }
 
                         // Banner notifikasi Gift tetap muncul ringkas di atas tanpa menutupi seluruh lintasan
+                        AnimatedVisibility(
+                            visible = uiState.activeGiftEvent != null,
+                            enter = scaleIn(
+                                initialScale = 0.85f,
+                                animationSpec = spring(dampingRatio = 0.65f)
+                            ) + fadeIn(tween(220)) + slideInVertically { -it / 2 },
+                            exit = scaleOut(targetScale = 0.9f) + fadeOut(tween(250)) + slideOutVertically { -it / 2 },
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(top = 56.dp, start = 24.dp, end = 24.dp)
+                        ) {
+                            uiState.activeGiftEvent?.let { gift ->
+                                GiftTriggerBanner(gift = gift)
+                            }
+                        }
+                    } else if (tugOfWarState.isGameModeVisible) {
+                        // MODE TARIK TAMBANG LIVE (LANDSCAPE FULLSCREEN - arena stadion outdoor)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xFF132D1F))
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                                .displayCutoutPadding()
+                        ) {
+                            TugOfWarOverlay(
+                                state = tugOfWarState,
+                                comments = uiState.comments,
+                                wsStatus = uiState.wsStatus,
+                                wsRawMessageCount = uiState.wsRawMessageCount,
+                                wsParsedEventCount = uiState.wsParsedEventCount,
+                                wsLastEventLabel = uiState.wsLastEventLabel,
+                                isCleanScreenMode = uiState.isCleanScreenMode,
+                                onToggleCleanScreenMode = onToggleCleanScreenMode,
+                                onStartMatch = onStartTugOfWar,
+                                onResetSession = onResetTugOfWar,
+                                onStartNewRound = onStartNewTugOfWarRound,
+                                onToggleSoundMute = onToggleTugOfWarSoundMute,
+                                onToggleTestPanel = onToggleTugOfWarTestPanel,
+                                onSwitchToRaceGame = onToggleRaceGame,
+                                onHideGame = onToggleTugOfWarGame,
+                                onSimulatePullRed = onSimulateTugPullRed,
+                                onSimulatePullBlue = onSimulateTugPullBlue,
+                                onSimulateGiftRed = onSimulateTugGiftRed,
+                                onSimulateGiftBlue = onSimulateTugGiftBlue,
+                                onSimulateJoinCrowd = onSimulateTugJoinCrowd,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            )
+
+                            if (!uiState.isCleanScreenMode) {
+                                Surface(
+                                    color = StudioObsidian.copy(alpha = 0.94f),
+                                    border = BorderStroke(1.dp, StudioOutline),
+                                    modifier = Modifier
+                                        .width(268.dp)
+                                        .fillMaxHeight()
+                                        .testTag("landscape_studio_controls_panel")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.label_studio_controls_panel),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = TikTokCyan,
+                                            fontWeight = FontWeight.Bold
+                                        )
+
+                                        LandscapeStudioStatusHeader(
+                                            uiState = uiState,
+                                            onSwitchCamera = onSwitchCamera,
+                                            onOpenSettings = onOpenSettings,
+                                            onToggleCleanScreenMode = onToggleCleanScreenMode
+                                        )
+
+                                        JoinGreetingBanner(
+                                            viewerName = uiState.activeJoinGreeting,
+                                            avatarUrl = uiState.activeJoinAvatarUrl,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+
+                                        TikTokCommentOverlay(
+                                            comments = uiState.comments,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(104.dp)
+                                        )
+
+                                        BottomControlDock(
+                                            uiState = uiState,
+                                            isRaceGameVisible = raceGameState.isGameModeVisible,
+                                            isTugOfWarVisible = tugOfWarState.isGameModeVisible,
+                                            onToggleLive = onToggleLive,
+                                            onToggleStreamMode = onToggleStreamMode,
+                                            onToggleTextOverlay = onToggleTextOverlay,
+                                            onToggleGiftOverlay = onToggleGiftOverlay,
+                                            onOpenCameraEffects = onOpenCameraEffects,
+                                            onToggleRaceGame = onToggleRaceGame,
+                                            onToggleTugOfWarGame = onToggleTugOfWarGame,
+                                            onOpenGiftMappingSheet = onOpenGiftMappingSheet,
+                                            onSimulateComment = onSimulateComment,
+                                            onSimulateGift = onSimulateGift,
+                                            onSimulateGiftRose = onSimulateGiftRose,
+                                            onSimulateJoin = onSimulateJoin,
+                                            onSimulateLike = onSimulateLike
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         AnimatedVisibility(
                             visible = uiState.activeGiftEvent != null,
                             enter = scaleIn(
@@ -530,6 +671,7 @@ fun LiveStudioScreen(
                             uiState = uiState,
                             likeEvents = likeEvents,
                             isRaceGameVisible = raceGameState.isGameModeVisible,
+                            isTugOfWarVisible = tugOfWarState.isGameModeVisible,
                             onSelectOrientation = onSelectShareScreenOrientation,
                             onSwitchCamera = onSwitchCamera,
                             onOpenSettings = onOpenSettings,
@@ -540,6 +682,7 @@ fun LiveStudioScreen(
                             onToggleGiftOverlay = onToggleGiftOverlay,
                             onOpenCameraEffects = onOpenCameraEffects,
                             onToggleRaceGame = onToggleRaceGame,
+                            onToggleTugOfWarGame = onToggleTugOfWarGame,
                             onOpenGiftMappingSheet = onOpenGiftMappingSheet,
                             onSimulateComment = onSimulateComment,
                             onSimulateGift = onSimulateGift,
@@ -632,12 +775,14 @@ fun LiveStudioScreen(
                                 BottomControlDock(
                                     uiState = uiState,
                                     isRaceGameVisible = raceGameState.isGameModeVisible,
+                                    isTugOfWarVisible = tugOfWarState.isGameModeVisible,
                                     onToggleLive = onToggleLive,
                                     onToggleStreamMode = onToggleStreamMode,
                                     onToggleTextOverlay = onToggleTextOverlay,
                                     onToggleGiftOverlay = onToggleGiftOverlay,
                                     onOpenCameraEffects = onOpenCameraEffects,
                                     onToggleRaceGame = onToggleRaceGame,
+                                    onToggleTugOfWarGame = onToggleTugOfWarGame,
                                     onOpenGiftMappingSheet = onOpenGiftMappingSheet,
                                     onSimulateComment = onSimulateComment,
                                     onSimulateGift = onSimulateGift,
@@ -1500,12 +1645,14 @@ private fun GiftTriggerBanner(gift: TikTokComment) {
 internal fun BottomControlDock(
     uiState: LiveStudioUiState,
     isRaceGameVisible: Boolean = false,
+    isTugOfWarVisible: Boolean = false,
     onToggleLive: () -> Unit,
     onToggleStreamMode: () -> Unit,
     onToggleTextOverlay: () -> Unit,
     onToggleGiftOverlay: () -> Unit,
     onOpenCameraEffects: () -> Unit = {},
     onToggleRaceGame: () -> Unit = {},
+    onToggleTugOfWarGame: () -> Unit = {},
     onOpenGiftMappingSheet: () -> Unit,
     onSimulateComment: () -> Unit,
     onSimulateGift: () -> Unit,
@@ -1688,6 +1835,36 @@ internal fun BottomControlDock(
                     .testTag("toggle_race_game_button")
             )
 
+            FilterChip(
+                selected = isTugOfWarVisible,
+                onClick = onToggleTugOfWarGame,
+                label = { Text(stringResource(R.string.btn_tug_of_war_game)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.EmojiEvents,
+                        contentDescription = stringResource(R.string.cd_tug_of_war_game),
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = Color.Black.copy(alpha = 0.55f),
+                    labelColor = TextPrimary,
+                    iconColor = TextSecondary,
+                    selectedContainerColor = ConnectedGreen.copy(alpha = 0.24f),
+                    selectedLabelColor = ConnectedGreen,
+                    selectedLeadingIconColor = ConnectedGreen
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = isTugOfWarVisible,
+                    borderColor = StudioOutline,
+                    selectedBorderColor = ConnectedGreen
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("toggle_tug_of_war_button")
+            )
+
             OutlinedButton(
                 onClick = onOpenGiftMappingSheet,
                 shape = RoundedCornerShape(12.dp),
@@ -1847,6 +2024,7 @@ private fun ShareScreenStudioLayout(
     uiState: LiveStudioUiState,
     likeEvents: Flow<TikTokLikeEvent>,
     isRaceGameVisible: Boolean,
+    isTugOfWarVisible: Boolean,
     onSelectOrientation: (ShareScreenOrientation) -> Unit,
     onSwitchCamera: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -1857,6 +2035,7 @@ private fun ShareScreenStudioLayout(
     onToggleGiftOverlay: () -> Unit,
     onOpenCameraEffects: () -> Unit,
     onToggleRaceGame: () -> Unit,
+    onToggleTugOfWarGame: () -> Unit,
     onOpenGiftMappingSheet: () -> Unit,
     onSimulateComment: () -> Unit,
     onSimulateGift: () -> Unit,
@@ -2121,6 +2300,18 @@ private fun ShareScreenStudioLayout(
                             .testTag("toggle_race_game_button")
                     )
                 }
+
+                // 5b) Pilihan Game Tambang: Tarik Tambang LIVE
+                ShareControlToggleButton(
+                    selected = isTugOfWarVisible,
+                    icon = Icons.Rounded.EmojiEvents,
+                    label = stringResource(R.string.btn_tug_of_war_game),
+                    accentColor = ConnectedGreen,
+                    onClick = onToggleTugOfWarGame,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("toggle_tug_of_war_button")
+                )
 
                 // 6) Grid tombol tes (2 kolom x 3 baris)
                 Text(
