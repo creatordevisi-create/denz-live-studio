@@ -613,31 +613,7 @@ fun RaceGameOverlay(
             )
         }
 
-        // 7. Panel Tes / Simulasi melayang (hanya bila Host membukanya lewat ikon Lab)
-        if (!isCleanScreenMode && state.isTestPanelOpen) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 34.dp, start = 166.dp, end = 176.dp)
-                    .fillMaxWidth()
-            ) {
-                RaceTestPanel(
-                    entryGiftName = state.settings.entryGiftName,
-                    boost1GiftName = state.settings.boost1GiftName,
-                    boost2GiftName = state.settings.boost2GiftName,
-                    isAutoTapEnabled = state.isAutoTapTestEnabled,
-                    onToggleAutoTap = onToggleAutoTapTest,
-                    onSimulateFollowOnly = onSimulateFollowOnly,
-                    onSimulateFollowAndEntry = onSimulateRunnerJoin,
-                    onSimulateTapLike = onSimulateTapLike,
-                    onSimulateBoost1 = onSimulateBoost1,
-                    onSimulateBoost2 = onSimulateBoost2,
-                    onSimulateRocket = onSimulateRocket,
-                    onSimulateFinish = onSimulateFinish,
-                    onClose = onToggleTestPanel
-                )
-            }
-        }
+        // 7. Panel Tes Balap Lari lama telah dihapus (digantikan simulasi Bridge Live Game Web)
 
         // 8. Footer Ticker Bawah (ramping & tidak terpotong)
         RaceGuideMarqueeBar(

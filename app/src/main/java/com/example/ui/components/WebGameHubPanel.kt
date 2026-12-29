@@ -372,7 +372,7 @@ fun WebGameHubPanel(
                                 .background(
                                     when (uiState.wsStatus) {
                                         WebSocketStatus.CONNECTED -> ConnectedGreen
-                                        WebSocketStatus.CONNECTING -> ConnectingAmber
+                                        WebSocketStatus.CONNECTING, WebSocketStatus.RECONNECTING -> ConnectingAmber
                                         WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed
                                     }
                                 )
@@ -381,6 +381,7 @@ fun WebGameHubPanel(
                             text = when (uiState.wsStatus) {
                                 WebSocketStatus.CONNECTED -> "Bridge WS Siap (${webState.bridgeStats.totalBridged} event)"
                                 WebSocketStatus.CONNECTING -> "Menghubungkan TikTok WS…"
+                                WebSocketStatus.RECONNECTING -> "Menyambung ulang TikTok WS…"
                                 WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> "WS Belum Terhubung (atur di Settings)"
                             },
                             style = MaterialTheme.typography.bodyMedium,

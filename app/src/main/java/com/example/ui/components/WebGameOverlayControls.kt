@@ -133,7 +133,7 @@ fun WebGameActiveTopBar(
                                 .background(
                                     when (uiState.wsStatus) {
                                         WebSocketStatus.CONNECTED -> ConnectedGreen
-                                        WebSocketStatus.CONNECTING -> ConnectingAmber
+                                        WebSocketStatus.CONNECTING, WebSocketStatus.RECONNECTING -> ConnectingAmber
                                         WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed
                                     }
                                 )
