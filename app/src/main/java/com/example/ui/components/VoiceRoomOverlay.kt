@@ -79,14 +79,21 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.ui.theme.ConnectedGreen
 import com.example.ui.theme.ConnectingAmber
+import com.example.ui.theme.GiftGold
+import com.example.ui.theme.LiveRed
+import com.example.ui.theme.StudioObsidian
 import com.example.ui.theme.TikTokCyan
 import com.example.voice.VoiceConnectionStatus
 import com.example.voice.VoiceRoomUiState
 import com.example.voice.VoiceSpeakerUiState
 import kotlinx.coroutines.delay
 
+private val BroadcastGoldAccent = GiftGold
+private val BroadcastRedAccent = LiveRed
+private val BroadcastPanelDark = StudioObsidian
+
 /**
- * Compact header button placed right beside the Settings gear in Balap Lari LIVE.
+ * Compact header button placed in the studio controls for the viewer Voice Room.
  */
 @Composable
 fun VoiceRoomHeaderButton(
@@ -120,7 +127,7 @@ fun VoiceRoomHeaderButton(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .clickable(onClick = onClick)
-            .testTag("race_voice_room_button")
+            .testTag("voice_room_button")
     ) {
         Surface(
             shape = RoundedCornerShape(999.dp),

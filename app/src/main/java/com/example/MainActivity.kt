@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.StreamConnectionState
 import com.example.model.StreamMode
+import com.example.model.WebGameOrientation
 import com.example.ui.LiveStudioScreen
 import com.example.ui.LiveStudioViewModel
 import com.example.ui.components.installTikTokAvatarImageLoader
@@ -60,8 +61,7 @@ class MainActivity : ComponentActivity() {
                 val lifecycleOwner = LocalLifecycleOwner.current
                 val studioViewModel: LiveStudioViewModel = viewModel()
                 val uiState by studioViewModel.uiState.collectAsStateWithLifecycle()
-                val raceGameState by studioViewModel.raceGameState.collectAsStateWithLifecycle()
-                val tugOfWarState by studioViewModel.tugOfWarState.collectAsStateWithLifecycle()
+                val audioMixerState by studioViewModel.audioMixerState.collectAsStateWithLifecycle()
                 val neuralTtsStatus by studioViewModel.neuralTtsStatus.collectAsStateWithLifecycle()
                 val voiceRoomState by studioViewModel.voiceRoomState.collectAsStateWithLifecycle()
 
@@ -85,7 +85,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val requiredPermissions = remember {
+                val requiredCameraPermissions = remember {
                     buildList {
                         add(Manifest.permission.CAMERA)
                         add(Manifest.permission.RECORD_AUDIO)
@@ -95,7 +95,7 @@ class MainActivity : ComponentActivity() {
                     }.toTypedArray()
                 }
 
-                fun checkMandatoryPermissions(): Boolean {
+                fun checkCameraPermissions(): Boolean {
                     val camGranted = ContextCompat.checkSelfPermission(
                         context,
                         Manifest.permission.CAMERA
@@ -107,12 +107,12 @@ class MainActivity : ComponentActivity() {
                     return camGranted && micGranted
                 }
 
-                var hasPermissions by remember { mutableStateOf(checkMandatoryPermissions()) }
+                var hasPermissions by remember { mutableStateOf(checkCameraPermissions()) }
 
                 val permissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestMultiplePermissions()
                 ) { _ ->
-                    val granted = checkMandatoryPermissions()
+                    val granted = checkCameraPermissions()
                     hasPermissions = granted
                     if (granted) {
                         studioViewModel.onPermissionsGranted()
@@ -124,7 +124,12 @@ class MainActivity : ComponentActivity() {
                 ) { result ->
                     val data = result.data
                     if (result.resultCode == Activity.RESULT_OK && data != null) {
-                        studioViewModel.startGameModeLive(result.resultCode, data)
+                        val showExternalOverlay = uiState.streamMode == StreamMode.GAME_SCREEN
+                        studioViewModel.startGameModeLive(
+                            resultCode = result.resultCode,
+                            projectionData = data,
+                            startFloatingOverlay = showExternalOverlay
+                        )
                     } else {
                         studioViewModel.notifyScreenCaptureDenied()
                     }
@@ -157,18 +162,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(Unit) {
-                    if (!hasPermissions) {
-                        permissionLauncher.launch(requiredPermissions)
-                    }
-                }
+                // Sinkronkan orientasi layar dengan orientasi Live Game Web saat halaman web sedang dibuka
+                val isWebGamePageLandscape = uiState.streamMode == StreamMode.WEB_GAME &&
+                    (!uiState.webGame.activeUrl.isNullOrBlank() || uiState.webGame.isBridgeTesterActive) &&
+                    uiState.webGame.orientation == WebGameOrientation.LANDSCAPE
 
-                // Putar layar ke Landscape penuh saat Mode Game Balap Lari atau Tarik Tambang aktif,
-                // dan kembalikan ke Portrait saat ditutup.
-                val isAnyLandscapeGameVisible =
-                    raceGameState.isGameModeVisible || tugOfWarState.isGameModeVisible
-                LaunchedEffect(isAnyLandscapeGameVisible) {
-                    val targetOrientation = if (isAnyLandscapeGameVisible) {
+                LaunchedEffect(isWebGamePageLandscape) {
+                    val targetOrientation = if (isWebGamePageLandscape) {
                         ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                     } else {
                         ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -181,36 +181,57 @@ class MainActivity : ComponentActivity() {
 
                 LiveStudioScreen(
                     uiState = uiState,
+                    audioMixerState = audioMixerState,
                     likeEvents = studioViewModel.likeEvents,
+                    webGameEvents = studioViewModel.webGameEvents,
                     hasPermissions = hasPermissions,
                     hasOverlayPermission = hasOverlayPermission,
-                    onRequestPermissions = { permissionLauncher.launch(requiredPermissions) },
+                    onRequestPermissions = { permissionLauncher.launch(requiredCameraPermissions) },
                     onRequestOverlayPermission = launchOverlaySettings,
                     onAttachOpenGlView = studioViewModel::attachOpenGlView,
                     onDetachOpenGlView = studioViewModel::detachOpenGlView,
                     onHostResume = studioViewModel::onHostResume,
                     onHostPause = studioViewModel::onHostPause,
                     onToggleLive = {
-                        if (uiState.streamMode == StreamMode.CAMERA) {
-                            studioViewModel.toggleLive()
-                        } else {
-                            val isActive = uiState.streamState == StreamConnectionState.LIVE ||
-                                uiState.streamState == StreamConnectionState.CONNECTING
-                            if (isActive) {
-                                studioViewModel.stopGameModeLive()
-                            } else if (studioViewModel.validateRtmpConfigOrOpenSettings()) {
-                                if (!Settings.canDrawOverlays(context)) {
-                                    pendingGameLiveStart = true
-                                    studioViewModel.notifyOverlayPermissionRequired()
-                                    launchOverlaySettings()
+                        when (uiState.streamMode) {
+                            StreamMode.CAMERA -> {
+                                if (!hasPermissions) {
+                                    permissionLauncher.launch(requiredCameraPermissions)
                                 } else {
+                                    studioViewModel.toggleLive()
+                                }
+                            }
+                            StreamMode.WEB_GAME -> {
+                                val isActive = uiState.streamState == StreamConnectionState.LIVE ||
+                                    uiState.streamState == StreamConnectionState.CONNECTING
+                                if (isActive) {
+                                    studioViewModel.stopGameModeLive()
+                                } else if (studioViewModel.validateRtmpConfigOrOpenSettings()) {
                                     projectionManager?.createScreenCaptureIntent()?.let { intent ->
                                         mediaProjectionLauncher.launch(intent)
                                     }
                                 }
                             }
+                            StreamMode.GAME_SCREEN -> {
+                                val isActive = uiState.streamState == StreamConnectionState.LIVE ||
+                                    uiState.streamState == StreamConnectionState.CONNECTING
+                                if (isActive) {
+                                    studioViewModel.stopGameModeLive()
+                                } else if (studioViewModel.validateRtmpConfigOrOpenSettings()) {
+                                    if (!Settings.canDrawOverlays(context)) {
+                                        pendingGameLiveStart = true
+                                        studioViewModel.notifyOverlayPermissionRequired()
+                                        launchOverlaySettings()
+                                    } else {
+                                        projectionManager?.createScreenCaptureIntent()?.let { intent ->
+                                            mediaProjectionLauncher.launch(intent)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     },
+                    onSelectStreamMode = studioViewModel::selectStreamMode,
                     onToggleStreamMode = studioViewModel::toggleStreamMode,
                     onSelectShareScreenOrientation = studioViewModel::setShareScreenOrientation,
                     onSwitchCamera = studioViewModel::switchCamera,
@@ -221,12 +242,15 @@ class MainActivity : ComponentActivity() {
                     onSimulateGiftRose = studioViewModel::simulateGiftRose,
                     onSimulateJoin = studioViewModel::simulateJoin,
                     onSimulateLike = studioViewModel::simulateLike,
+                    onSimulateFollow = studioViewModel::simulateFollowForWebGame,
                     onGiftVideoFinished = studioViewModel::onGiftVideoFinished,
                     onOpenGiftMappingSheet = studioViewModel::openGiftMappingSheet,
                     onCloseGiftMappingSheet = studioViewModel::closeGiftMappingSheet,
                     onAssignGiftVideo = studioViewModel::assignGiftVideo,
                     onAddGiftMapping = studioViewModel::addGiftMapping,
                     onToggleTtsGreeting = studioViewModel::toggleTtsGreeting,
+                    onToggleTtsGift = studioViewModel::toggleTtsGift,
+                    onTestAiVoice = studioViewModel::testAiVoice,
                     onOpenSettings = studioViewModel::openSettings,
                     onCloseSettings = studioViewModel::closeSettings,
                     onSaveSettings = studioViewModel::saveSettings,
@@ -238,41 +262,30 @@ class MainActivity : ComponentActivity() {
                     onOpenCameraEffects = studioViewModel::openCameraEffectsSheet,
                     onCloseCameraEffects = studioViewModel::closeCameraEffectsSheet,
                     onSelectCameraEffect = studioViewModel::selectCameraEffect,
-                    raceGameState = raceGameState,
-                    onToggleRaceGame = studioViewModel::toggleRaceGameVisibility,
-                    onStartRaceGame = studioViewModel::startRaceGame,
-                    onResetRaceGame = studioViewModel::resetRaceGame,
-                    onStartNewRaceRound = studioViewModel::startNewRaceRound,
-                    onOpenRaceGameSettings = studioViewModel::openRaceGameSettings,
-                    onCloseRaceGameSettings = studioViewModel::closeRaceGameSettings,
-                    onSaveRaceGameSettings = studioViewModel::saveRaceGameSettings,
-                    onSimulateRaceFollowOnly = studioViewModel::simulateRaceFollowOnly,
-                    onSimulateRaceRunnerJoin = studioViewModel::simulateRaceRunnerJoin,
-                    onSimulateRaceTapLike = studioViewModel::simulateRaceTapLike,
-                    onTapRaceTrackLeader = studioViewModel::tapRaceTrackLeader,
-                    onSimulateRaceBoost1 = studioViewModel::simulateRaceBoost1,
-                    onSimulateRaceBoost2 = studioViewModel::simulateRaceBoost2,
-                    onSimulateRaceRocket = studioViewModel::simulateRaceRocket,
-                    onToggleRaceTestPanel = studioViewModel::toggleRaceTestPanel,
-                    onToggleRaceLeaderboardTicker = studioViewModel::toggleRaceLeaderboardTicker,
-                    onToggleRaceCommentsPanel = studioViewModel::toggleRaceCommentsPanel,
-                    onToggleRaceAutoTapTest = studioViewModel::toggleRaceAutoTapTest,
-                    onToggleRaceSoundMute = studioViewModel::toggleRaceSoundMute,
-                    onToggleRaceRegistrationMode = studioViewModel::toggleRaceRegistrationMode,
-                    onSimulateRaceFinish = studioViewModel::simulateRaceFinish,
-                    tugOfWarState = tugOfWarState,
-                    onToggleTugOfWarGame = studioViewModel::toggleTugOfWarGameVisibility,
-                    onStartTugOfWar = studioViewModel::startTugOfWarMatch,
-                    onResetTugOfWar = studioViewModel::resetTugOfWarSession,
-                    onStartNewTugOfWarRound = studioViewModel::startNewTugOfWarRound,
-                    onToggleTugOfWarTestPanel = studioViewModel::toggleTugOfWarTestPanel,
-                    onToggleTugOfWarSoundMute = studioViewModel::toggleTugOfWarSoundMute,
-                    onSimulateTugPullRed = studioViewModel::simulateTugPullRed,
-                    onSimulateTugPullBlue = studioViewModel::simulateTugPullBlue,
-                    onSimulateTugGiftRed = studioViewModel::simulateTugGiftRed,
-                    onSimulateTugGiftBlue = studioViewModel::simulateTugGiftBlue,
-                    onSimulateTugJoinCrowd = studioViewModel::simulateTugJoinCrowd,
                     onToggleCleanScreenMode = studioViewModel::toggleCleanScreenMode,
+                    // Live Game Web callbacks
+                    onOpenWebGameUrl = studioViewModel::openWebGameUrl,
+                    onOpenWebGameBridgeTester = studioViewModel::openWebGameBridgeTester,
+                    onOpenSavedWebGame = studioViewModel::openSavedWebGame,
+                    onSaveWebGameBookmark = studioViewModel::saveWebGameBookmark,
+                    onDeleteSavedWebGame = studioViewModel::deleteSavedWebGame,
+                    onReturnToWebGameHub = studioViewModel::returnToWebGameHub,
+                    onReloadWebGame = studioViewModel::reloadWebGame,
+                    onToggleWebGameOrientation = studioViewModel::toggleWebGameOrientation,
+                    onToggleWebGameDesktopUa = studioViewModel::toggleWebGameDesktopUa,
+                    onToggleWebGameAudioMuted = studioViewModel::toggleWebGameAudioMuted,
+                    onToggleWebGameCommentsHud = studioViewModel::toggleWebGameCommentsHud,
+                    onOpenWebGameUrlDialog = studioViewModel::openWebGameUrlDialog,
+                    onCloseWebGameUrlDialog = studioViewModel::closeWebGameUrlDialog,
+                    onOpenWebGameBridgeGuide = studioViewModel::openWebGameBridgeGuide,
+                    onCloseWebGameBridgeGuide = studioViewModel::closeWebGameBridgeGuide,
+                    onSnippetCopied = studioViewModel::notifySnippetCopied,
+                    onToggleWebGameTestPanel = studioViewModel::toggleWebGameTestPanel,
+                    onWebGamePageLoading = studioViewModel::onWebGamePageLoading,
+                    onWebGamePageFinished = studioViewModel::onWebGamePageFinished,
+                    onWebGamePageError = studioViewModel::onWebGamePageError,
+                    onWebGameSpeakRequest = studioViewModel::onWebGameSpeakRequest,
+                    // Neural TTS & Voice Room
                     neuralTtsStatus = neuralTtsStatus,
                     onToggleNeuralTts = studioViewModel::toggleNeuralTts,
                     onDownloadNeuralModel = studioViewModel::downloadNeuralTtsModel,

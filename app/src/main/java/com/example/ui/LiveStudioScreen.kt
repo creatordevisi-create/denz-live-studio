@@ -55,11 +55,10 @@ import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
-import androidx.compose.material.icons.rounded.DirectionsRun
-import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Movie
@@ -75,9 +74,6 @@ import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import com.example.audio.NeuralTtsStatus
-import com.example.game.RaceGameSettings
-import com.example.game.RaceGameUiState
-import com.example.game.TugOfWarUiState
 import com.example.voice.VoiceRoomUiState
 import com.example.ui.components.AudioMixerAndTtsSheet
 import com.example.ui.components.CameraEffectsSheet
@@ -86,9 +82,14 @@ import com.example.ui.components.GiftMappingSheet
 import com.example.ui.components.GiftVideoOverlay
 import com.example.ui.components.JoinGreetingBanner
 import com.example.ui.components.NeuralTtsSettingsCard
-import com.example.ui.components.RaceGameOverlay
-import com.example.ui.components.RaceGameSettingsSheet
-import com.example.ui.components.TugOfWarOverlay
+import com.example.ui.components.WebGameActiveTopBar
+import com.example.ui.components.WebGameBridgeGuideSheet
+import com.example.ui.components.WebGameHubPanel
+import com.example.ui.components.WebGameTestPanelCard
+import com.example.ui.components.WebGameUrlDialog
+import com.example.ui.components.WebLiveGameView
+import com.example.webgame.WebGameBridge
+import org.json.JSONObject
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -191,7 +192,9 @@ import kotlin.math.roundToInt
 @Composable
 fun LiveStudioScreen(
     uiState: LiveStudioUiState,
+    audioMixerState: AudioMixerUiState = AudioMixerUiState(),
     likeEvents: Flow<TikTokLikeEvent> = emptyFlow(),
+    webGameEvents: Flow<JSONObject> = emptyFlow(),
     hasPermissions: Boolean,
     hasOverlayPermission: Boolean,
     onRequestPermissions: () -> Unit,
@@ -201,6 +204,7 @@ fun LiveStudioScreen(
     onHostResume: () -> Unit,
     onHostPause: () -> Unit,
     onToggleLive: () -> Unit,
+    onSelectStreamMode: (StreamMode) -> Unit = {},
     onToggleStreamMode: () -> Unit,
     onSelectShareScreenOrientation: (ShareScreenOrientation) -> Unit = {},
     onSwitchCamera: () -> Unit,
@@ -211,12 +215,15 @@ fun LiveStudioScreen(
     onSimulateGiftRose: () -> Unit,
     onSimulateJoin: () -> Unit,
     onSimulateLike: () -> Unit,
+    onSimulateFollow: () -> Unit = {},
     onGiftVideoFinished: () -> Unit,
     onOpenGiftMappingSheet: () -> Unit,
     onCloseGiftMappingSheet: () -> Unit,
     onAssignGiftVideo: (String, String?, String) -> Unit,
     onAddGiftMapping: (String) -> Unit,
     onToggleTtsGreeting: (Boolean) -> Unit,
+    onToggleTtsGift: (Boolean) -> Unit = {},
+    onTestAiVoice: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onCloseSettings: () -> Unit,
     onSaveSettings: (String, String, String, String, String, Boolean, Boolean, Boolean) -> Unit,
@@ -228,41 +235,28 @@ fun LiveStudioScreen(
     onOpenCameraEffects: () -> Unit = {},
     onCloseCameraEffects: () -> Unit = {},
     onSelectCameraEffect: (CameraEffect) -> Unit = {},
-    raceGameState: RaceGameUiState = RaceGameUiState(),
-    onToggleRaceGame: () -> Unit = {},
-    onStartRaceGame: () -> Unit = {},
-    onResetRaceGame: () -> Unit = {},
-    onStartNewRaceRound: () -> Unit = {},
-    onOpenRaceGameSettings: () -> Unit = {},
-    onCloseRaceGameSettings: () -> Unit = {},
-    onSaveRaceGameSettings: (RaceGameSettings) -> Unit = {},
-    onSimulateRaceFollowOnly: () -> Unit = {},
-    onSimulateRaceRunnerJoin: () -> Unit = {},
-    onSimulateRaceTapLike: () -> Unit = {},
-    onTapRaceTrackLeader: () -> Unit = {},
-    onSimulateRaceBoost1: () -> Unit = {},
-    onSimulateRaceBoost2: () -> Unit = {},
-    onSimulateRaceRocket: () -> Unit = {},
-    onToggleRaceTestPanel: () -> Unit = {},
-    onToggleRaceLeaderboardTicker: () -> Unit = {},
-    onToggleRaceCommentsPanel: () -> Unit = {},
-    onToggleRaceAutoTapTest: () -> Unit = {},
-    onToggleRaceSoundMute: () -> Unit = {},
-    onToggleRaceRegistrationMode: () -> Unit = {},
-    onSimulateRaceFinish: () -> Unit = {},
-    tugOfWarState: TugOfWarUiState = TugOfWarUiState(),
-    onToggleTugOfWarGame: () -> Unit = {},
-    onStartTugOfWar: () -> Unit = {},
-    onResetTugOfWar: () -> Unit = {},
-    onStartNewTugOfWarRound: () -> Unit = {},
-    onToggleTugOfWarTestPanel: () -> Unit = {},
-    onToggleTugOfWarSoundMute: () -> Unit = {},
-    onSimulateTugPullRed: () -> Unit = {},
-    onSimulateTugPullBlue: () -> Unit = {},
-    onSimulateTugGiftRed: () -> Unit = {},
-    onSimulateTugGiftBlue: () -> Unit = {},
-    onSimulateTugJoinCrowd: () -> Unit = {},
     onToggleCleanScreenMode: () -> Unit = {},
+    onOpenWebGameUrl: (String) -> Unit = {},
+    onOpenWebGameBridgeTester: () -> Unit = {},
+    onOpenSavedWebGame: (com.example.model.SavedWebGame) -> Unit = {},
+    onSaveWebGameBookmark: (String, String, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
+    onDeleteSavedWebGame: (String) -> Unit = {},
+    onReturnToWebGameHub: () -> Unit = {},
+    onReloadWebGame: () -> Unit = {},
+    onToggleWebGameOrientation: () -> Unit = {},
+    onToggleWebGameDesktopUa: (Boolean) -> Unit = {},
+    onToggleWebGameAudioMuted: () -> Unit = {},
+    onToggleWebGameCommentsHud: () -> Unit = {},
+    onOpenWebGameUrlDialog: () -> Unit = {},
+    onCloseWebGameUrlDialog: () -> Unit = {},
+    onOpenWebGameBridgeGuide: () -> Unit = {},
+    onCloseWebGameBridgeGuide: () -> Unit = {},
+    onSnippetCopied: () -> Unit = {},
+    onToggleWebGameTestPanel: () -> Unit = {},
+    onWebGamePageLoading: (Int) -> Unit = {},
+    onWebGamePageFinished: (String?) -> Unit = {},
+    onWebGamePageError: (String) -> Unit = {},
+    onWebGameSpeakRequest: (String) -> Unit = {},
     neuralTtsStatus: NeuralTtsStatus = NeuralTtsStatus(),
     onToggleNeuralTts: (Boolean) -> Unit = {},
     onDownloadNeuralModel: () -> Unit = {},
@@ -280,18 +274,21 @@ fun LiveStudioScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
     var isStudioScreenOpen by rememberSaveable { mutableStateOf(false) }
+    var isWebGameScreenOpen by rememberSaveable { mutableStateOf(false) }
     var isAudioMixerSheetOpen by rememberSaveable { mutableStateOf(false) }
+    val isWebGamePageActive = isWebGameScreenOpen &&
+        (!uiState.webGame.activeUrl.isNullOrBlank() || uiState.webGame.isBridgeTesterActive)
 
     BackHandler(
         enabled = uiState.isCleanScreenMode ||
-            raceGameState.isGameModeVisible ||
-            tugOfWarState.isGameModeVisible ||
+            isWebGamePageActive ||
+            isWebGameScreenOpen ||
             isStudioScreenOpen
     ) {
         when {
-            tugOfWarState.isGameModeVisible -> onToggleTugOfWarGame()
-            raceGameState.isGameModeVisible -> onToggleRaceGame()
             uiState.isCleanScreenMode -> onToggleCleanScreenMode()
+            isWebGamePageActive -> onReturnToWebGameHub()
+            isWebGameScreenOpen -> isWebGameScreenOpen = false
             isStudioScreenOpen -> isStudioScreenOpen = false
         }
     }
@@ -379,8 +376,8 @@ fun LiveStudioScreen(
                     if (isStudioScreenOpen &&
                         uiState.streamMode == StreamMode.CAMERA &&
                         !uiState.isCleanScreenMode &&
-                        !raceGameState.isGameModeVisible &&
-                        !tugOfWarState.isGameModeVisible
+                        !isWebGameScreenOpen &&
+                        isStudioScreenOpen
                     ) {
                         Box(
                             modifier = Modifier
@@ -413,171 +410,174 @@ fun LiveStudioScreen(
                         )
                     }
 
-                    if (raceGameState.isGameModeVisible) {
-                        // MODE BALAP LARI LIVE (LANDSCAPE FULLSCREEN - Sport Broadcast Pro Night Stadium)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color(0xFF0A111E))
-                                .statusBarsPadding()
-                                .navigationBarsPadding()
-                                .displayCutoutPadding()
-                        ) {
-                            RaceGameOverlay(
-                                state = raceGameState,
-                                comments = uiState.comments,
-                                wsStatus = uiState.wsStatus,
-                                wsRawMessageCount = uiState.wsRawMessageCount,
-                                wsParsedEventCount = uiState.wsParsedEventCount,
-                                wsChatMessageCount = uiState.wsChatMessageCount,
-                                wsLastEventLabel = uiState.wsLastEventLabel,
-                                isCleanScreenMode = uiState.isCleanScreenMode,
-                                onToggleCleanScreenMode = onToggleCleanScreenMode,
-                                isTtsGreetingEnabled = uiState.isTtsGreetingEnabled,
-                                onToggleTtsGreeting = onToggleTtsGreeting,
-                                onStartRace = onStartRaceGame,
-                                onResetRace = onResetRaceGame,
-                                onStartNewRound = onStartNewRaceRound,
-                                onOpenSettings = onOpenRaceGameSettings,
-                                onHideGame = onToggleRaceGame,
-                                onToggleTestPanel = onToggleRaceTestPanel,
-                                onToggleLeaderboardTicker = onToggleRaceLeaderboardTicker,
-                                onToggleCommentsPanel = onToggleRaceCommentsPanel,
-                                onToggleAutoTapTest = onToggleRaceAutoTapTest,
-                                onToggleSoundMute = onToggleRaceSoundMute,
-                                onToggleRegistrationMode = onToggleRaceRegistrationMode,
-                                onSimulateFollowOnly = onSimulateRaceFollowOnly,
-                                onSimulateRunnerJoin = onSimulateRaceRunnerJoin,
-                                onSimulateTapLike = onSimulateRaceTapLike,
-                                onTapTrackLeader = onTapRaceTrackLeader,
-                                onSimulateBoost1 = onSimulateRaceBoost1,
-                                onSimulateBoost2 = onSimulateRaceBoost2,
-                                onSimulateRocket = onSimulateRaceRocket,
-                                onSimulateFinish = onSimulateRaceFinish,
-                                voiceRoomState = voiceRoomState,
-                                onToggleVoiceRoomOpen = onToggleVoiceRoomOpen,
-                                onToggleMuteVoiceSpeaker = onToggleMuteVoiceSpeaker,
-                                onKickVoiceSpeaker = onKickVoiceSpeaker,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-
-                        // Banner notifikasi Gift tetap muncul ringkas di atas tanpa menutupi seluruh lintasan
-                        AnimatedVisibility(
-                            visible = uiState.activeGiftEvent != null,
-                            enter = scaleIn(
-                                initialScale = 0.85f,
-                                animationSpec = spring(dampingRatio = 0.65f)
-                            ) + fadeIn(tween(220)) + slideInVertically { -it / 2 },
-                            exit = scaleOut(targetScale = 0.9f) + fadeOut(tween(250)) + slideOutVertically { -it / 2 },
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .statusBarsPadding()
-                                .padding(top = 56.dp, start = 24.dp, end = 24.dp)
-                        ) {
-                            uiState.activeGiftEvent?.let { gift ->
-                                GiftTriggerBanner(gift = gift)
-                            }
-                        }
-                    } else if (tugOfWarState.isGameModeVisible) {
-                        // MODE TARIK TAMBANG LIVE (LANDSCAPE FULLSCREEN - arena stadion outdoor)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color(0xFF132D1F))
-                                .statusBarsPadding()
-                                .navigationBarsPadding()
-                                .displayCutoutPadding()
-                        ) {
-                            TugOfWarOverlay(
-                                state = tugOfWarState,
-                                comments = uiState.comments,
-                                wsStatus = uiState.wsStatus,
-                                wsRawMessageCount = uiState.wsRawMessageCount,
-                                wsParsedEventCount = uiState.wsParsedEventCount,
-                                wsLastEventLabel = uiState.wsLastEventLabel,
-                                isCleanScreenMode = uiState.isCleanScreenMode,
-                                onToggleCleanScreenMode = onToggleCleanScreenMode,
-                                onStartMatch = onStartTugOfWar,
-                                onResetSession = onResetTugOfWar,
-                                onStartNewRound = onStartNewTugOfWarRound,
-                                onToggleSoundMute = onToggleTugOfWarSoundMute,
-                                onToggleTestPanel = onToggleTugOfWarTestPanel,
-                                onSwitchToRaceGame = onToggleRaceGame,
-                                onHideGame = onToggleTugOfWarGame,
-                                onSimulatePullRed = onSimulateTugPullRed,
-                                onSimulatePullBlue = onSimulateTugPullBlue,
-                                onSimulateGiftRed = onSimulateTugGiftRed,
-                                onSimulateGiftBlue = onSimulateTugGiftBlue,
-                                onSimulateJoinCrowd = onSimulateTugJoinCrowd,
+                    if (isWebGameScreenOpen) {
+                        val hasActivePage = !uiState.webGame.activeUrl.isNullOrBlank() ||
+                            uiState.webGame.isBridgeTesterActive
+                        if (hasActivePage) {
+                            Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                            )
+                                    .fillMaxSize()
+                                    .background(StudioObsidian)
+                                    .statusBarsPadding()
+                                    .navigationBarsPadding()
+                                    .displayCutoutPadding()
+                            ) {
+                                WebLiveGameView(
+                                    activeUrl = uiState.webGame.activeUrl,
+                                    isBridgeTesterActive = uiState.webGame.isBridgeTesterActive,
+                                    reloadSignal = uiState.webGame.reloadSignal,
+                                    useDesktopUserAgent = uiState.webGame.useDesktopUserAgent,
+                                    isWebAudioMuted = uiState.webGame.isWebAudioMuted,
+                                    isPageLoading = uiState.webGame.isPageLoading,
+                                    loadProgress = uiState.webGame.loadProgress,
+                                    pageError = uiState.webGame.pageError,
+                                    outboundEvents = webGameEvents,
+                                    onLoadingChanged = { loading, progress ->
+                                        onWebGamePageLoading(progress)
+                                        if (!loading) {
+                                            onWebGamePageFinished(uiState.webGame.activeTitle.ifBlank { null })
+                                        }
+                                    },
+                                    onPageError = { err -> onWebGamePageError(err.orEmpty()) },
+                                    onPageTitleChanged = { title -> onWebGamePageFinished(title) },
+                                    onJsSpeakRequest = onWebGameSpeakRequest,
+                                    onProvideHostStatusJson = {
+                                        WebGameBridge.buildStatusPayload(
+                                            wsStatus = uiState.wsStatus,
+                                            streamState = uiState.streamState,
+                                            viewerCount = uiState.viewerCount,
+                                            likeCount = uiState.likeCount,
+                                            tiktokUsername = uiState.config.tiktokUsername
+                                        ).toString()
+                                    },
+                                    onRetryLoad = onReloadWebGame,
+                                    onBackToHub = onReturnToWebGameHub,
+                                    modifier = Modifier.fillMaxSize()
+                                )
 
-                            if (!uiState.isCleanScreenMode) {
-                                Surface(
-                                    color = StudioObsidian.copy(alpha = 0.94f),
-                                    border = BorderStroke(1.dp, StudioOutline),
-                                    modifier = Modifier
-                                        .width(268.dp)
-                                        .fillMaxHeight()
-                                        .testTag("landscape_studio_controls_panel")
-                                ) {
-                                    Column(
+                                if (!uiState.isCleanScreenMode) {
+                                    WebGameActiveTopBar(
+                                        uiState = uiState,
+                                        onBackToHub = onReturnToWebGameHub,
+                                        onReload = onReloadWebGame,
+                                        onEditUrl = onOpenWebGameUrlDialog,
+                                        onToggleOrientation = onToggleWebGameOrientation,
+                                        onToggleMute = onToggleWebGameAudioMuted,
+                                        onToggleCommentsHud = onToggleWebGameCommentsHud,
+                                        onToggleTestPanel = onToggleWebGameTestPanel,
+                                        onToggleLive = onToggleLive,
+                                        onToggleCleanScreen = onToggleCleanScreenMode,
+                                        onOpenSettings = onOpenSettings,
                                         modifier = Modifier
-                                            .fillMaxSize()
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.label_studio_controls_panel),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = TikTokCyan,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                            .align(Alignment.TopCenter)
+                                            .padding(8.dp)
+                                    )
 
-                                        LandscapeStudioStatusHeader(
-                                            uiState = uiState,
-                                            onSwitchCamera = onSwitchCamera,
-                                            onOpenSettings = onOpenSettings,
-                                            onToggleCleanScreenMode = onToggleCleanScreenMode
-                                        )
-
-                                        JoinGreetingBanner(
-                                            viewerName = uiState.activeJoinGreeting,
-                                            avatarUrl = uiState.activeJoinAvatarUrl,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-
+                                    if (uiState.webGame.showCommentsHud && uiState.comments.isNotEmpty()) {
                                         TikTokCommentOverlay(
                                             comments = uiState.comments,
                                             modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(104.dp)
+                                                .align(Alignment.BottomStart)
+                                                .padding(start = 12.dp, bottom = 12.dp)
+                                                .fillMaxWidth(0.58f)
+                                                .height(160.dp)
                                         )
+                                    }
 
-                                        BottomControlDock(
-                                            uiState = uiState,
-                                            isRaceGameVisible = raceGameState.isGameModeVisible,
-                                            isTugOfWarVisible = tugOfWarState.isGameModeVisible,
-                                            onToggleLive = onToggleLive,
-                                            onToggleStreamMode = onToggleStreamMode,
-                                            onToggleTextOverlay = onToggleTextOverlay,
-                                            onToggleGiftOverlay = onToggleGiftOverlay,
-                                            onOpenCameraEffects = onOpenCameraEffects,
-                                            onToggleRaceGame = onToggleRaceGame,
-                                            onToggleTugOfWarGame = onToggleTugOfWarGame,
-                                            onOpenGiftMappingSheet = onOpenGiftMappingSheet,
+                                    if (uiState.webGame.isTestPanelOpen) {
+                                        WebGameTestPanelCard(
                                             onSimulateComment = onSimulateComment,
                                             onSimulateGift = onSimulateGift,
                                             onSimulateGiftRose = onSimulateGiftRose,
                                             onSimulateJoin = onSimulateJoin,
-                                            onSimulateLike = onSimulateLike
+                                            onSimulateLike = onSimulateLike,
+                                            onSimulateFollow = onSimulateFollow,
+                                            onTestAiVoice = onTestAiVoice,
+                                            onOpenBridgeGuide = onOpenWebGameBridgeGuide,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .padding(horizontal = 12.dp, vertical = 12.dp)
+                                        )
+                                    }
+                                } else {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.42f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(12.dp)
+                                    ) {
+                                        IconButton(
+                                            onClick = onToggleCleanScreenMode,
+                                            modifier = Modifier.testTag("clean_screen_exit_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Visibility,
+                                                contentDescription = stringResource(R.string.cd_disable_clean_screen),
+                                                tint = Color.White.copy(alpha = 0.9f),
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(StudioObsidian)
+                                    .statusBarsPadding()
+                                    .navigationBarsPadding()
+                                    .displayCutoutPadding()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TextButton(
+                                        onClick = { isWebGameScreenOpen = false },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Home,
+                                            contentDescription = stringResource(R.string.cd_back_to_home),
+                                            tint = TikTokCyan,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.home_nav_home),
+                                            color = TikTokCyan
+                                        )
+                                    }
+                                    IconButton(onClick = onOpenSettings) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Settings,
+                                            contentDescription = stringResource(R.string.cd_open_settings),
+                                            tint = TextPrimary
                                         )
                                     }
                                 }
+
+                                WebGameHubPanel(
+                                    uiState = uiState,
+                                    onOpenUrl = onOpenWebGameUrl,
+                                    onOpenBridgeTester = onOpenWebGameBridgeTester,
+                                    onOpenSavedGame = onOpenSavedWebGame,
+                                    onDeleteSavedGame = onDeleteSavedWebGame,
+                                    onOpenSaveBookmarkDialog = onOpenWebGameUrlDialog,
+                                    onOpenBridgeGuide = onOpenWebGameBridgeGuide,
+                                    onToggleOrientation = onToggleWebGameOrientation,
+                                    onToggleDesktopUa = onToggleWebGameDesktopUa,
+                                    onToggleTtsGreeting = onToggleTtsGreeting,
+                                    onToggleTtsGift = onToggleTtsGift,
+                                    onTestAiVoice = onTestAiVoice,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
 
@@ -591,7 +591,7 @@ fun LiveStudioScreen(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .statusBarsPadding()
-                                .padding(top = 56.dp, start = 24.dp, end = 24.dp)
+                                .padding(top = 60.dp, start = 20.dp, end = 20.dp)
                         ) {
                             uiState.activeGiftEvent?.let { gift ->
                                 GiftTriggerBanner(gift = gift)
@@ -626,13 +626,15 @@ fun LiveStudioScreen(
                         DenzHomeDashboard(
                             uiState = uiState,
                             onOpenLiveCamera = {
-                                if (uiState.streamMode != StreamMode.CAMERA) {
-                                    onToggleStreamMode()
-                                }
+                                onSelectStreamMode(StreamMode.CAMERA)
+                                isWebGameScreenOpen = false
                                 isStudioScreenOpen = true
                             },
-                            onOpenRaceGame = onToggleRaceGame,
-                            onOpenTugOfWarGame = onToggleTugOfWarGame,
+                            onOpenWebGame = {
+                                onSelectStreamMode(StreamMode.WEB_GAME)
+                                isStudioScreenOpen = false
+                                isWebGameScreenOpen = true
+                            },
                             onOpenOverlayGiftSheet = onOpenGiftMappingSheet,
                             onOpenAudioMixerSheet = { isAudioMixerSheetOpen = true },
                             onOpenSettingsSheet = onOpenSettings,
@@ -662,12 +664,10 @@ fun LiveStudioScreen(
                             }
                         }
                     } else if (uiState.streamMode == StreamMode.GAME_SCREEN) {
-                        // MODE GAME (SHARE SCREEN) — Tata letak Column scrollable rapi tanpa tumpang tindih
+                        // MODE SHARE SCREEN — Tata letak Column scrollable rapi tanpa tumpang tindih
                         ShareScreenStudioLayout(
                             uiState = uiState,
                             likeEvents = likeEvents,
-                            isRaceGameVisible = raceGameState.isGameModeVisible,
-                            isTugOfWarVisible = tugOfWarState.isGameModeVisible,
                             onBackToHome = { isStudioScreenOpen = false },
                             onSelectOrientation = onSelectShareScreenOrientation,
                             onSwitchCamera = onSwitchCamera,
@@ -678,8 +678,11 @@ fun LiveStudioScreen(
                             onToggleTextOverlay = onToggleTextOverlay,
                             onToggleGiftOverlay = onToggleGiftOverlay,
                             onOpenCameraEffects = onOpenCameraEffects,
-                            onToggleRaceGame = onToggleRaceGame,
-                            onToggleTugOfWarGame = onToggleTugOfWarGame,
+                            onOpenWebGame = {
+                                onSelectStreamMode(StreamMode.WEB_GAME)
+                                isStudioScreenOpen = false
+                                isWebGameScreenOpen = true
+                            },
                             onOpenGiftMappingSheet = onOpenGiftMappingSheet,
                             onSimulateComment = onSimulateComment,
                             onSimulateGift = onSimulateGift,
@@ -772,15 +775,16 @@ fun LiveStudioScreen(
 
                                 BottomControlDock(
                                     uiState = uiState,
-                                    isRaceGameVisible = raceGameState.isGameModeVisible,
-                                    isTugOfWarVisible = tugOfWarState.isGameModeVisible,
                                     onToggleLive = onToggleLive,
                                     onToggleStreamMode = onToggleStreamMode,
                                     onToggleTextOverlay = onToggleTextOverlay,
                                     onToggleGiftOverlay = onToggleGiftOverlay,
                                     onOpenCameraEffects = onOpenCameraEffects,
-                                    onToggleRaceGame = onToggleRaceGame,
-                                    onToggleTugOfWarGame = onToggleTugOfWarGame,
+                                    onOpenWebGame = {
+                                        onSelectStreamMode(StreamMode.WEB_GAME)
+                                        isStudioScreenOpen = false
+                                        isWebGameScreenOpen = true
+                                    },
                                     onOpenGiftMappingSheet = onOpenGiftMappingSheet,
                                     onSimulateComment = onSimulateComment,
                                     onSimulateGift = onSimulateGift,
@@ -846,12 +850,17 @@ fun LiveStudioScreen(
 
         if (isAudioMixerSheetOpen) {
             AudioMixerAndTtsSheet(
-                raceSettings = raceGameState.settings,
+                initialMuted = audioMixerState.isMuted,
+                initialBgmVolume = audioMixerState.bgmVolume,
+                initialSfxVolume = audioMixerState.sfxVolume,
+                initialTtsVolume = audioMixerState.ttsVolume,
                 isTtsGreetingEnabled = uiState.isTtsGreetingEnabled,
+                isTtsGiftEnabled = uiState.isTtsGiftEnabled,
                 neuralTtsStatus = neuralTtsStatus,
                 onDismiss = { isAudioMixerSheetOpen = false },
                 onUpdateAudioMixer = onUpdateAudioMixer,
                 onToggleTtsGreeting = onToggleTtsGreeting,
+                onToggleTtsGift = onToggleTtsGift,
                 onToggleNeuralTts = onToggleNeuralTts,
                 onDownloadNeuralModel = onDownloadNeuralModel,
                 onRedownloadNeuralModel = onRedownloadNeuralModel,
@@ -862,25 +871,20 @@ fun LiveStudioScreen(
             )
         }
 
-        if (raceGameState.isSettingsSheetOpen) {
-            RaceGameSettingsSheet(
-                settings = raceGameState.settings,
-                onSave = onSaveRaceGameSettings,
-                onDismiss = onCloseRaceGameSettings,
-                onSimulateFollowOnly = onSimulateRaceFollowOnly,
-                onSimulateRunnerJoin = onSimulateRaceRunnerJoin,
-                onSimulateTapLike = onSimulateRaceTapLike,
-                onSimulateBoost1 = onSimulateRaceBoost1,
-                onSimulateBoost2 = onSimulateRaceBoost2,
-                onSimulateRocket = onSimulateRaceRocket,
-                neuralTtsStatus = neuralTtsStatus,
-                onToggleNeuralTts = onToggleNeuralTts,
-                onDownloadNeuralModel = onDownloadNeuralModel,
-                onRedownloadNeuralModel = onRedownloadNeuralModel,
-                onCancelNeuralDownload = onCancelNeuralDownload,
-                onDeleteNeuralModel = onDeleteNeuralModel,
-                onTestNeuralTts = onTestNeuralTts,
-                onNeuralTtsVolumeChange = onNeuralTtsVolumeChange
+        if (uiState.webGame.isUrlDialogOpen) {
+            WebGameUrlDialog(
+                initialUrl = uiState.webGame.activeUrl.orEmpty(),
+                initialTitle = uiState.webGame.activeTitle,
+                initialLandscape = uiState.webGame.orientation == com.example.model.WebGameOrientation.LANDSCAPE,
+                onDismiss = onCloseWebGameUrlDialog,
+                onConfirmSaveAndOpen = onSaveWebGameBookmark
+            )
+        }
+
+        if (uiState.webGame.isBridgeGuideOpen) {
+            WebGameBridgeGuideSheet(
+                onDismiss = onCloseWebGameBridgeGuide,
+                onSnippetCopied = onSnippetCopied
             )
         }
     }
@@ -1687,15 +1691,12 @@ private fun GiftTriggerBanner(gift: TikTokComment) {
 @Composable
 internal fun BottomControlDock(
     uiState: LiveStudioUiState,
-    isRaceGameVisible: Boolean = false,
-    isTugOfWarVisible: Boolean = false,
     onToggleLive: () -> Unit,
     onToggleStreamMode: () -> Unit,
     onToggleTextOverlay: () -> Unit,
     onToggleGiftOverlay: () -> Unit,
     onOpenCameraEffects: () -> Unit = {},
-    onToggleRaceGame: () -> Unit = {},
-    onToggleTugOfWarGame: () -> Unit = {},
+    onOpenWebGame: () -> Unit = {},
     onOpenGiftMappingSheet: () -> Unit,
     onSimulateComment: () -> Unit,
     onSimulateGift: () -> Unit,
@@ -1849,13 +1850,13 @@ internal fun BottomControlDock(
             )
 
             FilterChip(
-                selected = isRaceGameVisible,
-                onClick = onToggleRaceGame,
-                label = { Text(stringResource(R.string.btn_race_game)) },
+                selected = uiState.streamMode == StreamMode.WEB_GAME,
+                onClick = onOpenWebGame,
+                label = { Text(stringResource(R.string.mode_web_game)) },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Rounded.DirectionsRun,
-                        contentDescription = stringResource(R.string.cd_race_game),
+                        imageVector = Icons.Rounded.Language,
+                        contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
                 },
@@ -1863,49 +1864,19 @@ internal fun BottomControlDock(
                     containerColor = Color.Black.copy(alpha = 0.55f),
                     labelColor = TextPrimary,
                     iconColor = TextSecondary,
-                    selectedContainerColor = GiftGold.copy(alpha = 0.24f),
-                    selectedLabelColor = GiftGold,
-                    selectedLeadingIconColor = GiftGold
+                    selectedContainerColor = TikTokCyan.copy(alpha = 0.24f),
+                    selectedLabelColor = TikTokCyan,
+                    selectedLeadingIconColor = TikTokCyan
                 ),
                 border = FilterChipDefaults.filterChipBorder(
                     enabled = true,
-                    selected = isRaceGameVisible,
+                    selected = uiState.streamMode == StreamMode.WEB_GAME,
                     borderColor = StudioOutline,
-                    selectedBorderColor = GiftGold
+                    selectedBorderColor = TikTokCyan
                 ),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
-                    .testTag("toggle_race_game_button")
-            )
-
-            FilterChip(
-                selected = isTugOfWarVisible,
-                onClick = onToggleTugOfWarGame,
-                label = { Text(stringResource(R.string.btn_tug_of_war_game)) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.EmojiEvents,
-                        contentDescription = stringResource(R.string.cd_tug_of_war_game),
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = Color.Black.copy(alpha = 0.55f),
-                    labelColor = TextPrimary,
-                    iconColor = TextSecondary,
-                    selectedContainerColor = ConnectedGreen.copy(alpha = 0.24f),
-                    selectedLabelColor = ConnectedGreen,
-                    selectedLeadingIconColor = ConnectedGreen
-                ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = isTugOfWarVisible,
-                    borderColor = StudioOutline,
-                    selectedBorderColor = ConnectedGreen
-                ),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("toggle_tug_of_war_button")
+                    .testTag("open_web_game_button")
             )
 
             OutlinedButton(
@@ -2066,8 +2037,6 @@ internal fun BottomControlDock(
 private fun ShareScreenStudioLayout(
     uiState: LiveStudioUiState,
     likeEvents: Flow<TikTokLikeEvent>,
-    isRaceGameVisible: Boolean,
-    isTugOfWarVisible: Boolean,
     onSelectOrientation: (ShareScreenOrientation) -> Unit,
     onSwitchCamera: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -2077,8 +2046,7 @@ private fun ShareScreenStudioLayout(
     onToggleTextOverlay: () -> Unit,
     onToggleGiftOverlay: () -> Unit,
     onOpenCameraEffects: () -> Unit,
-    onToggleRaceGame: () -> Unit,
-    onToggleTugOfWarGame: () -> Unit,
+    onOpenWebGame: () -> Unit,
     onOpenGiftMappingSheet: () -> Unit,
     onSimulateComment: () -> Unit,
     onSimulateGift: () -> Unit,
@@ -2310,7 +2278,7 @@ private fun ShareScreenStudioLayout(
                     )
                 }
 
-                // 5) Baris tombol mode: Efek Kamera | Balap Lari
+                // 5) Baris tombol mode: Efek Kamera | Game Web
                 val isEffectActive = uiState.activeCameraEffect != CameraEffect.NORMAL
                 val effectShortLabel = when (uiState.activeCameraEffect) {
                     CameraEffect.NORMAL -> stringResource(R.string.btn_camera_effects)
@@ -2335,28 +2303,16 @@ private fun ShareScreenStudioLayout(
                             .testTag("open_camera_effects_button")
                     )
                     ShareControlToggleButton(
-                        selected = isRaceGameVisible,
-                        icon = Icons.Rounded.DirectionsRun,
-                        label = stringResource(R.string.btn_race_game),
-                        accentColor = GiftGold,
-                        onClick = onToggleRaceGame,
+                        selected = uiState.streamMode == StreamMode.WEB_GAME,
+                        icon = Icons.Rounded.Language,
+                        label = stringResource(R.string.mode_web_game),
+                        accentColor = TikTokCyan,
+                        onClick = onOpenWebGame,
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("toggle_race_game_button")
+                            .testTag("open_web_game_button")
                     )
                 }
-
-                // 5b) Pilihan Game Tambang: Tarik Tambang LIVE
-                ShareControlToggleButton(
-                    selected = isTugOfWarVisible,
-                    icon = Icons.Rounded.EmojiEvents,
-                    label = stringResource(R.string.btn_tug_of_war_game),
-                    accentColor = ConnectedGreen,
-                    onClick = onToggleTugOfWarGame,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("toggle_tug_of_war_button")
-                )
 
                 // 6) Grid tombol tes (2 kolom x 3 baris)
                 Text(
@@ -3155,7 +3111,7 @@ internal fun StreamSettingsBottomSheet(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = stringResource(R.string.race_btn_save_settings),
+                    text = stringResource(R.string.btn_save_settings),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold
                 )

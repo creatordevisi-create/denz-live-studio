@@ -33,11 +33,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DirectionsRun
-import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
@@ -106,7 +104,6 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.audio.NeuralTtsStatus
-import com.example.game.RaceGameSettings
 import com.example.model.LiveSettingField
 import com.example.model.LiveStudioUiState
 import com.example.model.WebSocketStatus
@@ -140,8 +137,7 @@ private val HomeActiveBlue = Color(0xFF3B82F6)
 fun DenzHomeDashboard(
     uiState: LiveStudioUiState,
     onOpenLiveCamera: () -> Unit,
-    onOpenRaceGame: () -> Unit,
-    onOpenTugOfWarGame: () -> Unit,
+    onOpenWebGame: () -> Unit,
     onOpenOverlayGiftSheet: () -> Unit,
     onOpenAudioMixerSheet: () -> Unit,
     onOpenSettingsSheet: () -> Unit,
@@ -190,32 +186,20 @@ fun DenzHomeDashboard(
                 onOpenLiveCamera = onOpenLiveCamera
             )
 
-            // 4. Bagian GAME INTERAKTIF LIVE
+            // 4. Bagian LIVE GAME WEB
             HomeSectionHeader(
-                icon = Icons.Rounded.SportsEsports,
-                iconTint = Color(0xFF818CF8),
-                title = stringResource(R.string.home_section_games)
+                icon = Icons.Rounded.Language,
+                iconTint = TikTokCyan,
+                title = stringResource(R.string.home_section_web_game)
             )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Max),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                HomeRaceGameCard(
-                    onStartGame = onOpenRaceGame,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                )
-                HomeTugOfWarGameCard(
-                    onStartGame = onOpenTugOfWarGame,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                )
-            }
+            HomeWebGameCard(
+                activeTitle = uiState.webGame.activeTitle,
+                hasActiveUrl = !uiState.webGame.activeUrl.isNullOrBlank() || uiState.webGame.isBridgeTesterActive,
+                savedCount = uiState.webGame.savedGames.size,
+                onOpenWebGame = onOpenWebGame,
+                modifier = Modifier.fillMaxWidth()
+            )
 
             // 5. Bagian FITUR STUDIO & AUDIO
             HomeSectionHeader(
@@ -928,96 +912,11 @@ private fun HomeSectionHeader(
 }
 
 @Composable
-private fun HomeRaceGameCard(
-    onStartGame: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF1C212C))
-            .drawBehind {
-                // Gradasi oranye-cokelat hangat di sudut kanan atas
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFFEA580C).copy(alpha = 0.42f),
-                            Color(0xFF5B2B1E).copy(alpha = 0.45f),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.92f, size.height * 0.14f),
-                        radius = size.width * 0.68f
-                    ),
-                    radius = size.width * 0.68f,
-                    center = Offset(size.width * 0.92f, size.height * 0.14f)
-                )
-            }
-            .border(1.dp, Color(0xFF333949), RoundedCornerShape(18.dp))
-            .clickable(onClick = onStartGame)
-            .padding(14.dp)
-            .testTag("home_race_game_card")
-    ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(
-                    contentAlignment = Alignment.CenterStart,
-                    modifier = Modifier.height(34.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DirectionsRun,
-                        contentDescription = null,
-                        tint = Color(0xFFFB923C),
-                        modifier = Modifier.size(32.dp)
-                    )
-                }
-
-                Text(
-                    text = stringResource(R.string.home_game_race_title),
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = HomeTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = stringResource(R.string.home_game_race_subtitle),
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    color = HomeTextSecondary
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Surface(
-                onClick = onStartGame,
-                shape = RoundedCornerShape(50),
-                color = Color(0xFF2B3140).copy(alpha = 0.92f),
-                border = BorderStroke(1.dp, Color(0xFF475569).copy(alpha = 0.75f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("home_start_race_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = stringResource(R.string.home_btn_start_game),
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = HomeTextPrimary
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HomeTugOfWarGameCard(
-    onStartGame: () -> Unit,
+private fun HomeWebGameCard(
+    activeTitle: String,
+    hasActiveUrl: Boolean,
+    savedCount: Int,
+    onOpenWebGame: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -1026,117 +925,119 @@ private fun HomeTugOfWarGameCard(
             .background(
                 Brush.linearGradient(
                     colors = listOf(
-                        Color(0xFF1E3A8A),
-                        Color(0xFF3B1D36),
-                        Color(0xFFBE123C)
+                        Color(0xFF102A3A),
+                        Color(0xFF162032),
+                        Color(0xFF1E1B3A)
                     ),
                     start = Offset(0f, 0f),
                     end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
                 )
             )
             .drawBehind {
-                // Highlight merah kanan-atas & biru kiri-bawah sesuai kartu arcade Tarik Tambang
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFFEF4444).copy(alpha = 0.55f),
+                            TikTokCyan.copy(alpha = 0.28f),
                             Color.Transparent
                         ),
-                        center = Offset(size.width * 0.85f, size.height * 0.12f),
-                        radius = size.width * 0.65f
+                        center = Offset(size.width * 0.88f, size.height * 0.18f),
+                        radius = size.width * 0.52f
                     ),
-                    radius = size.width * 0.65f,
-                    center = Offset(size.width * 0.85f, size.height * 0.12f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFF2563EB).copy(alpha = 0.55f),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.18f, size.height * 0.82f),
-                        radius = size.width * 0.65f
-                    ),
-                    radius = size.width * 0.65f,
-                    center = Offset(size.width * 0.18f, size.height * 0.82f)
+                    radius = size.width * 0.52f,
+                    center = Offset(size.width * 0.88f, size.height * 0.18f)
                 )
             }
             .border(
                 width = 1.2.dp,
                 brush = Brush.horizontalGradient(
-                    colors = listOf(Color(0xFF38BDF8), Color(0xFFF43F5E))
+                    colors = listOf(TikTokCyan.copy(alpha = 0.75f), Color(0xFF818CF8).copy(alpha = 0.7f))
                 ),
                 shape = RoundedCornerShape(18.dp)
             )
-            .clickable(onClick = onStartGame)
-            .padding(14.dp)
-            .testTag("home_tug_game_card")
+            .clickable(onClick = onOpenWebGame)
+            .padding(16.dp)
+            .testTag("home_web_game_card")
     ) {
         Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier.height(34.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = TikTokCyan.copy(alpha = 0.18f),
+                    border = BorderStroke(1.dp, TikTokCyan.copy(alpha = 0.55f)),
+                    modifier = Modifier.size(46.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Groups,
-                        contentDescription = null,
-                        tint = Color(0xFF60A5FA),
-                        modifier = Modifier.size(22.dp)
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Language,
+                            contentDescription = null,
+                            tint = TikTokCyan,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.home_game_web_title),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = HomeTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Icon(
-                        imageVector = Icons.Rounded.EmojiEvents,
-                        contentDescription = null,
-                        tint = Color(0xFFFACC15),
-                        modifier = Modifier.size(26.dp)
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.Groups,
-                        contentDescription = null,
-                        tint = Color(0xFFFB7185),
-                        modifier = Modifier.size(22.dp)
+                    Text(
+                        text = if (hasActiveUrl && activeTitle.isNotBlank()) {
+                            "Aktif: $activeTitle"
+                        } else if (savedCount > 0) {
+                            "$savedCount bookmark tersimpan • Siap disiarkan via RTMP"
+                        } else {
+                            stringResource(R.string.home_game_web_subtitle)
+                        },
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = Color(0xFFD1D5DB),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-
-                Text(
-                    text = stringResource(R.string.home_game_tug_title),
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = HomeTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = stringResource(R.string.home_game_tug_subtitle),
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    color = Color(0xFFE5E7EB)
-                )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
             Surface(
-                onClick = onStartGame,
+                onClick = onOpenWebGame,
                 shape = RoundedCornerShape(50),
-                color = Color.White.copy(alpha = 0.22f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                color = TikTokCyan.copy(alpha = 0.92f),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .testTag("home_start_tug_button")
+                    .testTag("home_open_web_game_button")
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = stringResource(R.string.home_btn_start_game),
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = HomeTextPrimary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SportsEsports,
+                            contentDescription = null,
+                            tint = Color(0xFF0A0F14),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.home_btn_open_web_game),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF0A0F14)
+                        )
+                    }
                 }
             }
         }
@@ -1568,7 +1469,7 @@ private fun HomeTikTokConnectionDialog(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text(stringResource(R.string.race_btn_cancel_tts_download), color = TextSecondary)
+                Text(stringResource(R.string.webgame_btn_cancel), color = TextSecondary)
             }
         }
     )
@@ -1577,12 +1478,17 @@ private fun HomeTikTokConnectionDialog(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AudioMixerAndTtsSheet(
-    raceSettings: RaceGameSettings,
+    initialMuted: Boolean,
+    initialBgmVolume: Float,
+    initialSfxVolume: Float,
+    initialTtsVolume: Float,
     isTtsGreetingEnabled: Boolean,
+    isTtsGiftEnabled: Boolean,
     neuralTtsStatus: NeuralTtsStatus,
     onDismiss: () -> Unit,
     onUpdateAudioMixer: (Float, Float, Float, Boolean) -> Unit,
     onToggleTtsGreeting: (Boolean) -> Unit,
+    onToggleTtsGift: (Boolean) -> Unit,
     onToggleNeuralTts: (Boolean) -> Unit,
     onDownloadNeuralModel: () -> Unit,
     onRedownloadNeuralModel: () -> Unit,
@@ -1592,17 +1498,17 @@ fun AudioMixerAndTtsSheet(
     onNeuralTtsVolumeChange: (Float) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var isSoundMuted by rememberSaveable(raceSettings.isSoundMuted) {
-        mutableStateOf(raceSettings.isSoundMuted)
+    var isSoundMuted by rememberSaveable(initialMuted) {
+        mutableStateOf(initialMuted)
     }
-    var bgmVolume by rememberSaveable(raceSettings.bgmVolume) {
-        mutableFloatStateOf(raceSettings.bgmVolume)
+    var bgmVolume by rememberSaveable(initialBgmVolume) {
+        mutableFloatStateOf(initialBgmVolume)
     }
-    var sfxVolume by rememberSaveable(raceSettings.sfxVolume) {
-        mutableFloatStateOf(raceSettings.sfxVolume)
+    var sfxVolume by rememberSaveable(initialSfxVolume) {
+        mutableFloatStateOf(initialSfxVolume)
     }
-    var ttsVolume by rememberSaveable(raceSettings.ttsVolume) {
-        mutableFloatStateOf(raceSettings.ttsVolume)
+    var ttsVolume by rememberSaveable(initialTtsVolume) {
+        mutableFloatStateOf(initialTtsVolume)
     }
 
     ModalBottomSheet(
@@ -1664,7 +1570,7 @@ fun AudioMixerAndTtsSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = stringResource(R.string.race_label_mute_audio),
+                            text = stringResource(R.string.tts_label_mute_audio),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = TextPrimary,
@@ -1705,10 +1611,32 @@ fun AudioMixerAndTtsSheet(
                         )
                     }
 
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.webgame_tts_gift_label),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = isTtsGiftEnabled,
+                            onCheckedChange = onToggleTtsGift,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = StudioCharcoal,
+                                checkedTrackColor = GiftGold
+                            )
+                        )
+                    }
+
                     HorizontalDivider(color = StudioOutline.copy(alpha = 0.6f))
 
                     Text(
-                        text = stringResource(R.string.race_label_bgm_volume, (bgmVolume * 100f).roundToInt()),
+                        text = stringResource(R.string.tts_label_bgm_volume, (bgmVolume * 100f).roundToInt()),
                         style = MaterialTheme.typography.labelMedium,
                         color = if (isSoundMuted) TextSecondary else TextPrimary
                     )
@@ -1726,7 +1654,7 @@ fun AudioMixerAndTtsSheet(
                     )
 
                     Text(
-                        text = stringResource(R.string.race_label_sfx_volume, (sfxVolume * 100f).roundToInt()),
+                        text = stringResource(R.string.tts_label_sfx_volume, (sfxVolume * 100f).roundToInt()),
                         style = MaterialTheme.typography.labelMedium,
                         color = if (isSoundMuted) TextSecondary else TextPrimary
                     )
@@ -1749,7 +1677,7 @@ fun AudioMixerAndTtsSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = stringResource(R.string.race_label_tts_volume, (ttsVolume * 100f).roundToInt()),
+                            text = stringResource(R.string.tts_label_volume, (ttsVolume * 100f).roundToInt()),
                             style = MaterialTheme.typography.labelMedium,
                             color = if (isSoundMuted) TextSecondary else TextPrimary,
                             modifier = Modifier.weight(1f)
@@ -1771,7 +1699,7 @@ fun AudioMixerAndTtsSheet(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = stringResource(R.string.race_btn_test_voice),
+                                text = stringResource(R.string.tts_btn_test_voice),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold
                             )

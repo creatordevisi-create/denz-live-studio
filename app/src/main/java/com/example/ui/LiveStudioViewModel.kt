@@ -9,26 +9,19 @@ import com.example.R
 import com.example.audio.IndonesianTtsManager
 import com.example.audio.NeuralTtsEngine
 import com.example.audio.NeuralTtsStatus
-import com.example.game.RaceGameController
-import com.example.game.RaceGameSettings
-import com.example.game.RaceGameUiState
-import com.example.game.RaceSoundEvent
-import com.example.game.RaceSoundManager
-import com.example.game.RaceStatus
-import com.example.game.TugOfWarController
-import com.example.game.TugOfWarUiState
-import com.example.game.TugSoundEvent
-import com.example.game.TugStatus
-import com.example.game.TugTeam
 import com.example.model.CameraEffect
 import com.example.model.GiftVideoMapping
 import com.example.model.LiveSettingField
 import com.example.model.LiveStudioUiState
 import com.example.model.QueuedGiftVideo
+import com.example.model.SavedWebGame
 import com.example.model.ShareScreenOrientation
 import com.example.model.StreamConnectionState
 import com.example.model.StreamMode
+import com.example.model.TikTokComment
 import com.example.model.TikTokLikeEvent
+import com.example.model.WebGameOrientation
+import com.example.model.WebSocketStatus
 import com.example.network.TikTokWebSocketManager
 import com.example.overlay.FloatingOverlayService
 import com.example.stream.LiveStreamManager
@@ -37,36 +30,51 @@ import com.example.stream.StreamForegroundService
 import com.example.stream.StreamStateBridge
 import com.example.voice.VoiceRoomManager
 import com.example.voice.VoiceRoomUiState
+import com.example.webgame.WebGameBridge
+import com.example.webgame.WebGamePreferences
 import com.pedro.library.view.OpenGlView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+data class AudioMixerUiState(
+    val bgmVolume: Float = 0.35f,
+    val sfxVolume: Float = 0.65f,
+    val ttsVolume: Float = 0.80f,
+    val isMuted: Boolean = false
+)
 
 class LiveStudioViewModel(application: Application) : AndroidViewModel(application) {
 
     private val webSocketManager = TikTokWebSocketManager()
     private val neuralTtsEngine = NeuralTtsEngine(application.applicationContext)
     private val indonesianTtsManager = IndonesianTtsManager(application.applicationContext, neuralTtsEngine)
-    private val raceGameController = RaceGameController(viewModelScope)
-    private val tugOfWarController = TugOfWarController(viewModelScope)
-    private val raceSoundManager = RaceSoundManager(application.applicationContext)
     private val voiceRoomManager = VoiceRoomManager(application.applicationContext)
+    private val webGamePrefs = WebGamePreferences(application.applicationContext)
 
     private val _uiState = MutableStateFlow(LiveStudioUiState())
     val uiState: StateFlow<LiveStudioUiState> = _uiState.asStateFlow()
-    val raceGameState: StateFlow<RaceGameUiState> = raceGameController.state
-    val tugOfWarState: StateFlow<TugOfWarUiState> = tugOfWarController.state
+
+    private val _audioMixerState = MutableStateFlow(AudioMixerUiState())
+    val audioMixerState: StateFlow<AudioMixerUiState> = _audioMixerState.asStateFlow()
+
     val neuralTtsStatus: StateFlow<NeuralTtsStatus> = neuralTtsEngine.status
     val voiceRoomState: StateFlow<VoiceRoomUiState> = voiceRoomManager.state
     val likeEvents: SharedFlow<TikTokLikeEvent> = webSocketManager.likeEvents
+
+    private val _webGameEvents = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64)
+    val webGameEvents: SharedFlow<JSONObject> = _webGameEvents.asSharedFlow()
 
     private var giftBannerJob: Job? = null
     private var joinBannerJob: Job? = null
@@ -84,6 +92,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                     statusMessage = "Terhubung ke server RTMP!"
                 )
             }
+            emitWebGameStatus()
             startLiveTimer()
         },
         onConnectionFailed = { reason ->
@@ -98,6 +107,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                     statusMessage = "Gagal stream: $reason"
                 )
             }
+            emitWebGameStatus()
         },
         onDisconnect = {
             webSocketManager.setLiveActive(false)
@@ -111,6 +121,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                     liveElapsedSeconds = 0L
                 )
             }
+            emitWebGameStatus()
         },
         onBitrateUpdated = { kbps ->
             _uiState.update { it.copy(bitrateKbps = kbps) }
@@ -121,15 +132,13 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     )
 
     private val audioPrefs = application.applicationContext.getSharedPreferences(
-        RACE_AUDIO_PREFS_NAME,
+        AUDIO_PREFS_NAME,
         Context.MODE_PRIVATE
     )
-
     private val studioPrefs = application.applicationContext.getSharedPreferences(
         STUDIO_PREFS_NAME,
         Context.MODE_PRIVATE
     )
-
     private val livePrefs = application.applicationContext.getSharedPreferences(
         LIVE_PREFS_NAME,
         Context.MODE_PRIVATE
@@ -155,6 +164,14 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         val savedOrientation = runCatching {
             ShareScreenOrientation.valueOf(savedOrientationName ?: ShareScreenOrientation.LANDSCAPE.name)
         }.getOrDefault(ShareScreenOrientation.LANDSCAPE)
+
+        val savedWebGames = webGamePrefs.loadSavedGames()
+        val savedWebOrientation = webGamePrefs.getOrientation()
+        val savedDesktopUa = webGamePrefs.getUseDesktopUserAgent()
+        val savedTtsGreeting = webGamePrefs.isTtsGreetingEnabled()
+        val savedTtsGift = webGamePrefs.isTtsGiftEnabled()
+
+        val savedHostAvatarUrl = loadLivePrefString(KEY_HOST_AVATAR_URL, "")
         _uiState.update { state ->
             state.copy(
                 config = state.config.copy(
@@ -165,12 +182,21 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                     overlayText = savedOverlayText,
                     isFloatingInteractionEnabled = savedFloatingInteraction
                 ),
+                hostAvatarUrl = savedHostAvatarUrl,
+                isTtsGreetingEnabled = savedTtsGreeting,
+                isTtsGiftEnabled = savedTtsGift,
+                isTtsReady = true,
                 shareScreenOrientation = savedOrientation,
                 resolutionLabel = if (state.streamMode == StreamMode.GAME_SCREEN) {
                     savedOrientation.resolutionLabel
                 } else {
                     state.resolutionLabel
-                }
+                },
+                webGame = state.webGame.copy(
+                    savedGames = savedWebGames,
+                    orientation = savedWebOrientation,
+                    useDesktopUserAgent = savedDesktopUa
+                )
             )
         }
         voiceRoomManager.updateBaseWsUrl(savedWsUrl)
@@ -179,24 +205,26 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         val savedSfx = audioPrefs.getFloat(KEY_SFX_VOLUME, 0.65f).coerceIn(0f, 1f)
         val savedTts = audioPrefs.getFloat(KEY_TTS_VOLUME, 0.80f).coerceIn(0f, 1f)
         val savedMuted = audioPrefs.getBoolean(KEY_SOUND_MUTED, false)
-        val savedShowComments = audioPrefs.getBoolean(KEY_RACE_SHOW_COMMENTS_PANEL, true)
-        raceGameController.setInitialAudioSettings(
+        _audioMixerState.value = AudioMixerUiState(
             bgmVolume = savedBgm,
             sfxVolume = savedSfx,
             ttsVolume = savedTts,
-            isSoundMuted = savedMuted,
-            showCommentsPanel = savedShowComments
+            isMuted = savedMuted
         )
-        tugOfWarController.setInitialSoundMuted(savedMuted)
-        val savedHostAvatarUrl = loadLivePrefString(KEY_HOST_AVATAR_URL, "")
-        if (savedHostAvatarUrl.isNotBlank()) {
-            _uiState.update { it.copy(hostAvatarUrl = savedHostAvatarUrl) }
-            raceGameController.updateHostAvatar(savedHostAvatarUrl)
-            tugOfWarController.updateHostAvatar(savedHostAvatarUrl)
-        }
         neuralTtsEngine.setVolume(savedTts)
         neuralTtsEngine.setMuted(savedMuted)
-        indonesianTtsManager.setCommentaryMuted(savedMuted)
+        indonesianTtsManager.setMuted(savedMuted)
+
+        viewModelScope.launch {
+            neuralTtsEngine.status.collect { ttsStatus ->
+                _uiState.update {
+                    it.copy(
+                        isTtsReady = !ttsStatus.hasEngineError,
+                        activeVoiceLabel = ttsStatus.activeEngineLabel
+                    )
+                }
+            }
+        }
 
         viewModelScope.launch {
             webSocketManager.hostAvatarUrl.collect { avatarUrl ->
@@ -204,8 +232,6 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 if (clean.isNotBlank()) {
                     livePrefs.edit().putString(KEY_HOST_AVATAR_URL, clean).apply()
                     _uiState.update { it.copy(hostAvatarUrl = clean) }
-                    raceGameController.updateHostAvatar(clean)
-                    tugOfWarController.updateHostAvatar(clean)
                 }
             }
         }
@@ -257,7 +283,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                         statusMessage = wsError ?: clearedStaleCancelMsg
                     )
                 }
-                // Throttle pembaruan UI klasemen/komentar maksimal ~180ms saat banjir event
+                emitWebGameStatus()
                 delay(WS_UI_THROTTLE_MS)
             }
         }
@@ -285,39 +311,31 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 giftBannerJob?.cancel()
                 val giftName = gift.giftName ?: "Rose"
                 val resolvedAvatar = resolveForwardedAvatar(gift.username, gift.uniqueId, gift.avatarUrl)
-                val resolvedGift = if (resolvedAvatar != gift.avatarUrl) gift.copy(avatarUrl = resolvedAvatar) else gift
-                raceGameController.onGift(
-                    username = resolvedGift.username,
-                    avatarUrl = resolvedAvatar,
-                    giftName = giftName,
-                    uniqueId = resolvedGift.uniqueId,
-                    coinValue = resolvedGift.coinValue
-                )
-                tugOfWarController.onGift(
-                    username = resolvedGift.username,
-                    avatarUrl = resolvedAvatar,
-                    giftName = giftName,
-                    uniqueId = resolvedGift.uniqueId,
-                    coinValue = resolvedGift.coinValue
-                )
+                val resolvedGift = gift.copy(avatarUrl = resolvedAvatar, giftName = giftName)
+
+                emitWebGameEvent(WebGameBridge.buildGiftPayload(resolvedGift), eventType = "gift")
+                if (_uiState.value.isTtsGiftEnabled) {
+                    indonesianTtsManager.speakGiftThankYou(resolvedGift.username, giftName)
+                }
+
                 val mapping = findMappingForGift(giftName)
                 val queuedVideo = QueuedGiftVideo(
                     giftName = giftName,
-                    username = gift.username,
+                    username = resolvedGift.username,
                     videoUri = mapping?.videoUri
                 )
 
-                val isGameOverlayActive = _uiState.value.streamMode == StreamMode.GAME_SCREEN &&
+                val isExternalOverlayActive = _uiState.value.streamMode == StreamMode.GAME_SCREEN &&
                     (_uiState.value.streamState == StreamConnectionState.LIVE ||
                         _uiState.value.streamState == StreamConnectionState.CONNECTING)
 
-                if (isGameOverlayActive) {
+                if (isExternalOverlayActive) {
                     StreamStateBridge.emitQueuedGiftVideo(queuedVideo)
                 } else {
                     _uiState.update { state ->
                         val shouldEnqueue = state.currentGiftVideo != null
                         state.copy(
-                            activeGiftEvent = gift,
+                            activeGiftEvent = resolvedGift,
                             currentGiftVideo = if (shouldEnqueue) state.currentGiftVideo else queuedVideo,
                             giftVideoQueue = if (shouldEnqueue) state.giftVideoQueue + queuedVideo else state.giftVideoQueue
                         )
@@ -328,7 +346,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                     _uiState.value.config.isGiftOverlayEnabled
                 ) {
                     liveStreamManager.showGiftOverlay(
-                        username = gift.username,
+                        username = resolvedGift.username,
                         giftName = giftName,
                         durationMs = GIFT_DURATION_MS
                     )
@@ -345,29 +363,18 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             webSocketManager.joinEvents.collect { joinEvent ->
                 joinBannerJob?.cancel()
                 val resolvedAvatar = resolveForwardedAvatar(joinEvent.username, joinEvent.uniqueId, joinEvent.avatarUrl)
-                raceGameController.onJoin(
-                    username = joinEvent.username,
-                    avatarUrl = resolvedAvatar,
-                    uniqueId = joinEvent.uniqueId
-                )
-                tugOfWarController.onJoin(
-                    username = joinEvent.username,
-                    avatarUrl = resolvedAvatar,
-                    uniqueId = joinEvent.uniqueId
-                )
+                val resolvedJoin = joinEvent.copy(avatarUrl = resolvedAvatar)
+
+                emitWebGameEvent(WebGameBridge.buildJoinPayload(resolvedJoin), eventType = "join")
+
                 _uiState.update {
                     it.copy(
-                        activeJoinGreeting = joinEvent.username,
+                        activeJoinGreeting = resolvedJoin.username,
                         activeJoinAvatarUrl = resolvedAvatar
                     )
                 }
                 if (_uiState.value.isTtsGreetingEnabled) {
-                    val inTribune = raceGameController.isUserInTribune(joinEvent.username, joinEvent.uniqueId)
-                    if (inTribune) {
-                        indonesianTtsManager.speakTribuneWelcomeBackIfAllowed(joinEvent.username)
-                    } else {
-                        indonesianTtsManager.speakGreetingIfAllowed(joinEvent.username)
-                    }
+                    indonesianTtsManager.speakGreetingIfAllowed(resolvedJoin.username)
                 }
                 joinBannerJob = launch {
                     delay(JOIN_BANNER_DURATION_MS)
@@ -384,17 +391,9 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.Default) {
             webSocketManager.chatEvents.collect { chatEvent ->
                 val resolvedAvatar = resolveForwardedAvatar(chatEvent.username, chatEvent.uniqueId, chatEvent.avatarUrl)
-                raceGameController.onChat(
-                    username = chatEvent.username,
-                    avatarUrl = resolvedAvatar,
-                    uniqueId = chatEvent.uniqueId,
-                    comment = chatEvent.comment
-                )
-                tugOfWarController.onChat(
-                    username = chatEvent.username,
-                    avatarUrl = resolvedAvatar,
-                    uniqueId = chatEvent.uniqueId,
-                    comment = chatEvent.comment
+                emitWebGameEvent(
+                    WebGameBridge.buildChatPayload(chatEvent.copy(avatarUrl = resolvedAvatar)),
+                    eventType = "chat"
                 )
             }
         }
@@ -402,10 +401,9 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.Default) {
             webSocketManager.followEvents.collect { followEvent ->
                 val resolvedAvatar = resolveForwardedAvatar(followEvent.username, followEvent.uniqueId, followEvent.avatarUrl)
-                raceGameController.onFollow(
-                    username = followEvent.username,
-                    avatarUrl = resolvedAvatar,
-                    uniqueId = followEvent.uniqueId
+                emitWebGameEvent(
+                    WebGameBridge.buildFollowPayload(followEvent.copy(avatarUrl = resolvedAvatar)),
+                    eventType = "follow"
                 )
             }
         }
@@ -413,26 +411,16 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.Default) {
             webSocketManager.likeEvents.collect { likeEvent ->
                 val resolvedAvatar = resolveForwardedAvatar(likeEvent.username, likeEvent.uniqueId, likeEvent.avatarUrl)
-                raceGameController.onLike(
-                    username = likeEvent.username,
-                    count = likeEvent.count,
-                    avatarUrl = resolvedAvatar,
-                    uniqueId = likeEvent.uniqueId
-                )
-                tugOfWarController.onLike(
-                    username = likeEvent.username,
-                    count = likeEvent.count,
-                    avatarUrl = resolvedAvatar,
-                    uniqueId = likeEvent.uniqueId
+                emitWebGameEvent(
+                    WebGameBridge.buildLikePayload(likeEvent.copy(avatarUrl = resolvedAvatar)),
+                    eventType = "like"
                 )
             }
         }
 
         viewModelScope.launch {
             StreamStateBridge.screenStreamState.collect { screenState ->
-                if (_uiState.value.streamMode != StreamMode.GAME_SCREEN) return@collect
-                val wasActive = _uiState.value.streamState == StreamConnectionState.LIVE ||
-                    _uiState.value.streamState == StreamConnectionState.CONNECTING
+                if (_uiState.value.streamMode == StreamMode.CAMERA) return@collect
                 when (screenState) {
                     StreamConnectionState.LIVE -> {
                         webSocketManager.setLiveActive(true)
@@ -442,10 +430,6 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                         webSocketManager.setLiveActive(false)
                         stopLiveTimer()
                         FloatingOverlayService.stop(getApplication())
-                        // Jaga koneksi WebSocket TikTok tetap hidup agar komentar/member/gift tetap masuk ke game
-                        if (wasActive && screenState == StreamConnectionState.OFFLINE) {
-                            // Hanya tampilkan status bila layanan berhenti; WS diputus eksplisit oleh tombol STOP
-                        }
                     }
                     StreamConnectionState.CONNECTING -> {
                         webSocketManager.setLiveActive(true)
@@ -461,12 +445,13 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                         ) 0L else state.liveElapsedSeconds
                     )
                 }
+                emitWebGameStatus()
             }
         }
 
         viewModelScope.launch {
             StreamStateBridge.screenBitrateKbps.collect { kbps ->
-                if (_uiState.value.streamMode == StreamMode.GAME_SCREEN) {
+                if (_uiState.value.streamMode != StreamMode.CAMERA) {
                     _uiState.update { it.copy(bitrateKbps = kbps) }
                 }
             }
@@ -474,7 +459,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
 
         viewModelScope.launch {
             StreamStateBridge.screenResolution.collect { res ->
-                if (_uiState.value.streamMode == StreamMode.GAME_SCREEN) {
+                if (_uiState.value.streamMode != StreamMode.CAMERA) {
                     _uiState.update { it.copy(resolutionLabel = res) }
                 }
             }
@@ -491,81 +476,313 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 stopGameModeLive()
             }
         }
+    }
 
-        viewModelScope.launch {
-            raceGameController.soundEvents.collect { event ->
-                val hasWinnerCommentaryComing = event == RaceSoundEvent.RaceFinished &&
-                    raceGameController.state.value.results.isNotEmpty() &&
-                    !raceGameController.state.value.settings.isSoundMuted
-                raceSoundManager.handleEvent(
-                    event = event,
-                    duckForTts = indonesianTtsManager.hasQueuedOrSpeaking() || hasWinnerCommentaryComing
-                )
+    private fun emitWebGameEvent(payload: JSONObject, eventType: String) {
+        _webGameEvents.tryEmit(payload)
+        _uiState.update { state ->
+            val stats = state.webGame.bridgeStats
+            val updated = when (eventType) {
+                "join" -> stats.copy(totalBridged = stats.totalBridged + 1, joinCount = stats.joinCount + 1)
+                "chat" -> stats.copy(totalBridged = stats.totalBridged + 1, chatCount = stats.chatCount + 1)
+                "gift" -> stats.copy(totalBridged = stats.totalBridged + 1, giftCount = stats.giftCount + 1)
+                "like" -> stats.copy(totalBridged = stats.totalBridged + 1, likeCount = stats.likeCount + 1)
+                "follow" -> stats.copy(totalBridged = stats.totalBridged + 1, followCount = stats.followCount + 1)
+                else -> stats
             }
+            state.copy(webGame = state.webGame.copy(bridgeStats = updated))
         }
+    }
 
-        viewModelScope.launch {
-            raceGameController.commentaryEvents.collect { event ->
-                val raceState = raceGameController.state.value
-                indonesianTtsManager.speakRaceCommentary(
-                    event = event,
-                    isMuted = raceState.settings.isSoundMuted
-                )
+    private fun emitWebGameStatus() {
+        val state = _uiState.value
+        val payload = WebGameBridge.buildStatusPayload(
+            wsStatus = state.wsStatus,
+            streamState = state.streamState,
+            viewerCount = state.viewerCount,
+            likeCount = state.likeCount,
+            tiktokUsername = state.config.tiktokUsername
+        )
+        _webGameEvents.tryEmit(payload)
+    }
+
+    // --- Live Game Web controls ---
+
+    fun openWebGameUrl(rawUrl: String) {
+        when (val result = WebGameBridge.normalizeAndValidateUrl(rawUrl)) {
+            is WebGameBridge.UrlValidationResult.Invalid -> {
+                _uiState.update { it.copy(statusMessage = result.reason) }
             }
-        }
-
-        viewModelScope.launch {
-            tugOfWarController.soundEvents.collect { event ->
-                val mapped = when (event) {
-                    TugSoundEvent.CountdownBeep -> RaceSoundEvent.CountdownBeep
-                    TugSoundEvent.CountdownGo -> RaceSoundEvent.CountdownGo
-                    TugSoundEvent.TeamPullBoost -> RaceSoundEvent.BoostPowerUp
-                    TugSoundEvent.NearBoundaryTension -> RaceSoundEvent.FinalStretch
-                    TugSoundEvent.GiftPowerBurst -> RaceSoundEvent.LeaderOvertake
-                    TugSoundEvent.MatchVictory -> RaceSoundEvent.RaceFinished
+            is WebGameBridge.UrlValidationResult.Valid -> {
+                val url = result.normalizedUrl
+                val title = WebGameBridge.extractTitleFromUrl(url)
+                webGamePrefs.setLastUrl(url)
+                _uiState.update { state ->
+                    state.copy(
+                        streamMode = StreamMode.WEB_GAME,
+                        webGame = state.webGame.copy(
+                            activeUrl = url,
+                            activeTitle = title,
+                            isBridgeTesterActive = false,
+                            isPageLoading = true,
+                            loadProgress = 0,
+                            pageError = null,
+                            isUrlDialogOpen = false
+                        ),
+                        statusMessage = "Membuka game web: $title"
+                    )
                 }
-                val isVictory = event == TugSoundEvent.MatchVictory
-                raceSoundManager.handleEvent(
-                    event = mapped,
-                    duckForTts = indonesianTtsManager.hasQueuedOrSpeaking() || isVictory
-                )
-            }
-        }
-
-        viewModelScope.launch {
-            tugOfWarController.commentaryEvents.collect { event ->
-                val tugState = tugOfWarController.state.value
-                indonesianTtsManager.speakTugOfWarCommentary(
-                    event = event,
-                    isMuted = tugState.isSoundMuted
-                )
-            }
-        }
-
-        viewModelScope.launch {
-            combine(raceGameController.state, tugOfWarController.state) { raceState, tugState ->
-                raceState to tugState
-            }.collect { (raceState, tugState) ->
-                val activeMuted = if (tugState.isGameModeVisible) {
-                    tugState.isSoundMuted
-                } else {
-                    raceState.settings.isSoundMuted
-                }
-                indonesianTtsManager.setCommentaryMuted(activeMuted)
-                neuralTtsEngine.setMuted(activeMuted)
-                neuralTtsEngine.setVolume(raceState.settings.ttsVolume)
-                val shouldPlayBgm =
-                    (raceState.isGameModeVisible && raceState.status == RaceStatus.RUNNING) ||
-                        (tugState.isGameModeVisible && tugState.status == TugStatus.RUNNING)
-                raceSoundManager.updateAudioState(
-                    bgmVolume = raceState.settings.bgmVolume,
-                    sfxVolume = raceState.settings.sfxVolume,
-                    isMuted = activeMuted,
-                    shouldPlayBgm = shouldPlayBgm
-                )
             }
         }
     }
+
+    fun openWebGameBridgeTester() {
+        _uiState.update { state ->
+            state.copy(
+                streamMode = StreamMode.WEB_GAME,
+                webGame = state.webGame.copy(
+                    activeUrl = WebGameBridge.TESTER_BASE_URL,
+                    activeTitle = "Tes Bridge TikTok",
+                    isBridgeTesterActive = true,
+                    isPageLoading = false,
+                    loadProgress = 100,
+                    pageError = null,
+                    isUrlDialogOpen = false
+                ),
+                statusMessage = "Halaman diagnostik Tes Bridge aktif"
+            )
+        }
+    }
+
+    fun openSavedWebGame(game: SavedWebGame) {
+        if (!WebGameBridge.isSafeNavigationUrl(game.url)) {
+            _uiState.update { it.copy(statusMessage = "URL bookmark tidak aman atau tidak valid") }
+            return
+        }
+        val targetOrientation = if (game.isLandscape) WebGameOrientation.LANDSCAPE else WebGameOrientation.PORTRAIT
+        webGamePrefs.setOrientation(targetOrientation)
+        webGamePrefs.setLastUrl(game.url)
+        _uiState.update { state ->
+            state.copy(
+                streamMode = StreamMode.WEB_GAME,
+                webGame = state.webGame.copy(
+                    activeUrl = game.url,
+                    activeTitle = game.title,
+                    orientation = targetOrientation,
+                    isBridgeTesterActive = false,
+                    isPageLoading = true,
+                    loadProgress = 0,
+                    pageError = null,
+                    isUrlDialogOpen = false
+                ),
+                statusMessage = "Membuka ${game.title}"
+            )
+        }
+    }
+
+    fun saveWebGameBookmark(title: String, rawUrl: String, isLandscape: Boolean, openNow: Boolean) {
+        when (val result = WebGameBridge.normalizeAndValidateUrl(rawUrl)) {
+            is WebGameBridge.UrlValidationResult.Invalid -> {
+                _uiState.update { it.copy(statusMessage = result.reason) }
+            }
+            is WebGameBridge.UrlValidationResult.Valid -> {
+                val url = result.normalizedUrl
+                val cleanTitle = title.trim().ifBlank { WebGameBridge.extractTitleFromUrl(url) }.take(40)
+                val existing = _uiState.value.webGame.savedGames
+                val newItem = SavedWebGame(title = cleanTitle, url = url, isLandscape = isLandscape)
+                val updatedList = (listOf(newItem) + existing.filterNot { it.url == url }).take(15)
+                webGamePrefs.saveGames(updatedList)
+                val targetOrientation = if (isLandscape) WebGameOrientation.LANDSCAPE else WebGameOrientation.PORTRAIT
+                if (openNow) {
+                    webGamePrefs.setOrientation(targetOrientation)
+                    webGamePrefs.setLastUrl(url)
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        streamMode = if (openNow) StreamMode.WEB_GAME else state.streamMode,
+                        webGame = state.webGame.copy(
+                            savedGames = updatedList,
+                            activeUrl = if (openNow) url else state.webGame.activeUrl,
+                            activeTitle = if (openNow) cleanTitle else state.webGame.activeTitle,
+                            orientation = if (openNow) targetOrientation else state.webGame.orientation,
+                            isBridgeTesterActive = if (openNow) false else state.webGame.isBridgeTesterActive,
+                            isPageLoading = openNow,
+                            pageError = if (openNow) null else state.webGame.pageError,
+                            isUrlDialogOpen = false
+                        ),
+                        statusMessage = if (openNow) "Disimpan & membuka $cleanTitle" else "Bookmark $cleanTitle tersimpan"
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteSavedWebGame(id: String) {
+        val updated = _uiState.value.webGame.savedGames.filterNot { it.id == id }
+        webGamePrefs.saveGames(updated)
+        _uiState.update { state ->
+            state.copy(
+                webGame = state.webGame.copy(savedGames = updated),
+                statusMessage = "Bookmark dihapus"
+            )
+        }
+    }
+
+    fun returnToWebGameHub() {
+        _uiState.update { state ->
+            state.copy(
+                webGame = state.webGame.copy(
+                    activeUrl = null,
+                    activeTitle = "",
+                    isBridgeTesterActive = false,
+                    isPageLoading = false,
+                    pageError = null,
+                    isTestPanelOpen = false
+                )
+            )
+        }
+    }
+
+    fun reloadWebGame() {
+        _uiState.update { state ->
+            state.copy(
+                webGame = state.webGame.copy(
+                    pageError = null,
+                    isPageLoading = true,
+                    reloadSignal = state.webGame.reloadSignal + 1L
+                )
+            )
+        }
+    }
+
+    fun toggleWebGameOrientation() {
+        val next = if (_uiState.value.webGame.orientation == WebGameOrientation.PORTRAIT) {
+            WebGameOrientation.LANDSCAPE
+        } else {
+            WebGameOrientation.PORTRAIT
+        }
+        webGamePrefs.setOrientation(next)
+        _uiState.update { state ->
+            state.copy(
+                webGame = state.webGame.copy(orientation = next),
+                statusMessage = if (next == WebGameOrientation.LANDSCAPE) {
+                    "Orientasi Web Game: Lanskap"
+                } else {
+                    "Orientasi Web Game: Potret"
+                }
+            )
+        }
+    }
+
+    fun toggleWebGameDesktopUa(enabled: Boolean) {
+        webGamePrefs.setUseDesktopUserAgent(enabled)
+        _uiState.update { state ->
+            state.copy(
+                webGame = state.webGame.copy(useDesktopUserAgent = enabled),
+                statusMessage = if (enabled) "Mode Desktop aktif" else "Mode Mobile aktif"
+            )
+        }
+    }
+
+    fun toggleWebGameAudioMuted() {
+        val next = !_uiState.value.webGame.isWebAudioMuted
+        _uiState.update { state ->
+            state.copy(
+                webGame = state.webGame.copy(isWebAudioMuted = next),
+                statusMessage = if (next) "Audio web dibisukan" else "Audio web dinyalakan"
+            )
+        }
+    }
+
+    fun toggleWebGameCommentsHud() {
+        _uiState.update { state ->
+            state.copy(
+                webGame = state.webGame.copy(showCommentsHud = !state.webGame.showCommentsHud)
+            )
+        }
+    }
+
+    fun openWebGameUrlDialog() {
+        _uiState.update { it.copy(webGame = it.webGame.copy(isUrlDialogOpen = true)) }
+    }
+
+    fun closeWebGameUrlDialog() {
+        _uiState.update { it.copy(webGame = it.webGame.copy(isUrlDialogOpen = false)) }
+    }
+
+    fun openWebGameBridgeGuide() {
+        _uiState.update { it.copy(webGame = it.webGame.copy(isBridgeGuideOpen = true)) }
+    }
+
+    fun closeWebGameBridgeGuide() {
+        _uiState.update { it.copy(webGame = it.webGame.copy(isBridgeGuideOpen = false)) }
+    }
+
+    fun notifySnippetCopied() {
+        _uiState.update { it.copy(statusMessage = "Kode integrasi JS berhasil disalin") }
+    }
+
+    fun toggleWebGameTestPanel() {
+        _uiState.update { state ->
+            state.copy(
+                webGame = state.webGame.copy(isTestPanelOpen = !state.webGame.isTestPanelOpen)
+            )
+        }
+    }
+
+    fun onWebGamePageLoading(progress: Int) {
+        _uiState.update { state ->
+            state.copy(
+                webGame = state.webGame.copy(
+                    isPageLoading = progress < 100,
+                    loadProgress = progress
+                )
+            )
+        }
+    }
+
+    fun onWebGamePageFinished(title: String?) {
+        val cleanTitle = title?.trim().orEmpty()
+        _uiState.update { state ->
+            val currentTitle = state.webGame.activeTitle
+            state.copy(
+                webGame = state.webGame.copy(
+                    isPageLoading = false,
+                    loadProgress = 100,
+                    pageError = null,
+                    activeTitle = if (state.webGame.isBridgeTesterActive) {
+                        "Tes Bridge TikTok"
+                    } else if (cleanTitle.isNotBlank() && !cleanTitle.startsWith("http")) {
+                        cleanTitle.take(40)
+                    } else {
+                        currentTitle
+                    }
+                )
+            )
+        }
+        emitWebGameStatus()
+    }
+
+    fun onWebGamePageError(message: String) {
+        _uiState.update { state ->
+            state.copy(
+                webGame = state.webGame.copy(
+                    isPageLoading = false,
+                    pageError = message
+                )
+            )
+        }
+    }
+
+    fun onWebGameSpeakRequest(text: String) {
+        indonesianTtsManager.speakCustomText(text)
+    }
+
+    fun simulateFollowForWebGame() {
+        webSocketManager.simulateFollow()
+    }
+
+    // --- Camera & Broadcast controls ---
 
     fun attachOpenGlView(view: OpenGlView) {
         liveStreamManager.attachOpenGlView(view)
@@ -590,21 +807,20 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun onHostResume() {
-        raceSoundManager.onHostResume()
         if (_uiState.value.streamMode == StreamMode.CAMERA) {
             liveStreamManager.onHostResume()
         }
     }
 
     fun onHostPause() {
-        raceSoundManager.onHostPause()
         if (_uiState.value.streamMode == StreamMode.CAMERA) {
             liveStreamManager.onHostPause()
         }
     }
 
-    fun toggleStreamMode() {
+    fun selectStreamMode(targetMode: StreamMode) {
         val current = _uiState.value
+        if (current.streamMode == targetMode) return
         if (current.streamState == StreamConnectionState.LIVE ||
             current.streamState == StreamConnectionState.CONNECTING
         ) {
@@ -613,20 +829,21 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             }
             return
         }
-
-        val nextMode = if (current.streamMode == StreamMode.CAMERA) {
-            StreamMode.GAME_SCREEN
-        } else {
-            StreamMode.CAMERA
+        val statusLabel = when (targetMode) {
+            StreamMode.WEB_GAME -> "Mode Live Game Web aktif"
+            StreamMode.CAMERA -> "Mode Kamera aktif"
+            StreamMode.GAME_SCREEN -> "Mode Share Screen aktif"
         }
-        applyStreamMode(
-            nextMode = nextMode,
-            customStatus = if (nextMode == StreamMode.GAME_SCREEN) {
-                "Mode Game (Share Screen) aktif"
-            } else {
-                "Mode Kamera aktif"
-            }
-        )
+        applyStreamMode(targetMode, statusLabel)
+    }
+
+    fun toggleStreamMode() {
+        val next = when (_uiState.value.streamMode) {
+            StreamMode.WEB_GAME -> StreamMode.CAMERA
+            StreamMode.CAMERA -> StreamMode.GAME_SCREEN
+            StreamMode.GAME_SCREEN -> StreamMode.WEB_GAME
+        }
+        selectStreamMode(next)
     }
 
     fun setShareScreenOrientation(orientation: ShareScreenOrientation) {
@@ -655,14 +872,19 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun applyStreamMode(nextMode: StreamMode, customStatus: String? = null) {
-        if (nextMode == StreamMode.GAME_SCREEN) {
+        if (nextMode != StreamMode.CAMERA) {
             liveStreamManager.onHostPause()
-            val selectedOrientation = _uiState.value.shareScreenOrientation
-            StreamStateBridge.updateScreenResolution(selectedOrientation.resolutionLabel)
+            val targetRes = if (nextMode == StreamMode.GAME_SCREEN) {
+                val sel = _uiState.value.shareScreenOrientation
+                StreamStateBridge.updateScreenResolution(sel.resolutionLabel)
+                sel.resolutionLabel
+            } else {
+                "1080x1920"
+            }
             _uiState.update {
                 it.copy(
-                    streamMode = StreamMode.GAME_SCREEN,
-                    resolutionLabel = selectedOrientation.resolutionLabel,
+                    streamMode = nextMode,
+                    resolutionLabel = targetRes,
                     statusMessage = customStatus ?: it.statusMessage
                 )
             }
@@ -692,20 +914,32 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         return true
     }
 
-    fun startGameModeLive(resultCode: Int, projectionData: Intent) {
+    fun startGameModeLive(
+        resultCode: Int,
+        projectionData: Intent,
+        startFloatingOverlay: Boolean = true
+    ) {
         val cfg = _uiState.value.config
         val fullUrl = cfg.buildFullRtmpUrl()
         val app = getApplication<Application>()
         StreamStateBridge.updateFloatingInteractionEnabled(cfg.isFloatingInteractionEnabled)
-        val selectedOrientation = _uiState.value.shareScreenOrientation
-        val isLandscapeCapture = selectedOrientation.isLandscape
-        val targetRes = selectedOrientation.resolutionLabel
+        val isWebGameMode = _uiState.value.streamMode == StreamMode.WEB_GAME
+        val isLandscapeCapture = if (isWebGameMode) {
+            _uiState.value.webGame.orientation == WebGameOrientation.LANDSCAPE
+        } else {
+            _uiState.value.shareScreenOrientation.isLandscape
+        }
+        val targetRes = if (isLandscapeCapture) "1920x1080" else "1080x1920"
         StreamStateBridge.updateScreenResolution(targetRes)
         _uiState.update {
             it.copy(
                 streamState = StreamConnectionState.CONNECTING,
                 resolutionLabel = targetRes,
-                statusMessage = app.getString(R.string.msg_game_mode_active)
+                statusMessage = if (isWebGameMode) {
+                    "Memulai siaran Live Game Web…"
+                } else {
+                    app.getString(R.string.msg_game_mode_active)
+                }
             )
         }
         ScreenCaptureService.start(
@@ -717,7 +951,9 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             overlayText = cfg.overlayText,
             isLandscape = isLandscapeCapture
         )
-        FloatingOverlayService.start(app)
+        if (startFloatingOverlay) {
+            FloatingOverlayService.start(app)
+        }
         webSocketManager.setLiveActive(true)
         autoConnectTikTokWebSocket()
     }
@@ -727,7 +963,6 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         webSocketManager.setLiveActive(false)
         ScreenCaptureService.stop(app)
         FloatingOverlayService.stop(app)
-        webSocketManager.disconnect()
         stopLiveTimer()
         _uiState.update {
             it.copy(
@@ -735,9 +970,10 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 config = it.config.copy(isLive = false),
                 bitrateKbps = 0,
                 liveElapsedSeconds = 0L,
-                statusMessage = "Siaran Game & koneksi TikTok dihentikan"
+                statusMessage = "Siaran layar dihentikan"
             )
         }
+        emitWebGameStatus()
     }
 
     fun notifyOverlayPermissionRequired() {
@@ -773,6 +1009,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                     statusMessage = "Siaran dihentikan"
                 )
             }
+            emitWebGameStatus()
         } else {
             val fullUrl = current.config.buildFullRtmpUrl()
             if (current.config.rtmpUrl.isBlank() || current.config.streamKey.isBlank()) {
@@ -887,13 +1124,6 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
 
     fun simulateLike() {
         webSocketManager.simulateLike()
-        val raceState = raceGameController.state.value
-        if (raceState.isGameModeVisible &&
-            raceState.status == RaceStatus.RUNNING &&
-            raceState.participants.isNotEmpty()
-        ) {
-            raceGameController.simulateTapLikeForRandom()
-        }
     }
 
     fun onGiftVideoFinished() {
@@ -950,13 +1180,71 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    // --- Natural AI Voice / TTS & Audio Mixer ---
+
     fun toggleTtsGreeting(enabled: Boolean) {
+        webGamePrefs.setTtsGreetingEnabled(enabled)
         _uiState.update {
             it.copy(
                 isTtsGreetingEnabled = enabled,
                 statusMessage = if (enabled) "Auto-greeting suara aktif" else "Auto-greeting suara dimatikan"
             )
         }
+    }
+
+    fun toggleTtsGift(enabled: Boolean) {
+        webGamePrefs.setTtsGiftEnabled(enabled)
+        _uiState.update {
+            it.copy(
+                isTtsGiftEnabled = enabled,
+                statusMessage = if (enabled) "Ucapan gift TTS aktif" else "Ucapan gift TTS dimatikan"
+            )
+        }
+    }
+
+    fun toggleNeuralTts(enabled: Boolean) {
+        indonesianTtsManager.setNeuralTtsEnabled(enabled)
+    }
+
+    fun downloadNeuralTtsModel() = neuralTtsEngine.startModelDownload(forceRedownload = false)
+    fun redownloadNeuralTtsModel() = neuralTtsEngine.startModelDownload(forceRedownload = true)
+    fun cancelNeuralTtsDownload() = neuralTtsEngine.cancelModelDownload()
+    fun deleteNeuralTtsModel() = neuralTtsEngine.deleteDownloadedModel()
+
+    fun updateAudioMixer(bgmVolume: Float, sfxVolume: Float, ttsVolume: Float, isSoundMuted: Boolean) {
+        val cleanBgm = bgmVolume.coerceIn(0f, 1f)
+        val cleanSfx = sfxVolume.coerceIn(0f, 1f)
+        val cleanTts = ttsVolume.coerceIn(0f, 1f)
+        audioPrefs.edit()
+            .putFloat(KEY_BGM_VOLUME, cleanBgm)
+            .putFloat(KEY_SFX_VOLUME, cleanSfx)
+            .putFloat(KEY_TTS_VOLUME, cleanTts)
+            .putBoolean(KEY_SOUND_MUTED, isSoundMuted)
+            .apply()
+        _audioMixerState.value = AudioMixerUiState(
+            bgmVolume = cleanBgm,
+            sfxVolume = cleanSfx,
+            ttsVolume = cleanTts,
+            isMuted = isSoundMuted
+        )
+        indonesianTtsManager.setMuted(isSoundMuted)
+        indonesianTtsManager.setTtsVolume(cleanTts)
+        neuralTtsEngine.setMuted(isSoundMuted)
+        neuralTtsEngine.setVolume(cleanTts)
+    }
+
+    fun updateNeuralTtsVolumeLive(volume: Float) {
+        val clean = volume.coerceIn(0f, 1f)
+        neuralTtsEngine.setVolume(clean)
+        _audioMixerState.update { it.copy(ttsVolume = clean) }
+    }
+
+    fun testNeuralTtsVoice(volumeOverride: Float? = null) {
+        indonesianTtsManager.speakTestVoice(volumeOverride = volumeOverride)
+    }
+
+    fun testAiVoice() {
+        indonesianTtsManager.speakCustomText("Halo, ini adalah tes suara AI natural Bahasa Indonesia di DenzLiveStudio.")
     }
 
     private fun findMappingForGift(giftName: String): GiftVideoMapping? {
@@ -968,6 +1256,8 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 null
             }
     }
+
+    // --- Settings & WebSocket ---
 
     fun openSettings() {
         _uiState.update { it.copy(isSettingsSheetOpen = true) }
@@ -1026,7 +1316,11 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         val cleanText = overlayText.ifBlank { DEFAULT_OVERLAY_TEXT }
         val cleanUsername = tiktokUsername.trim()
         val currentState = _uiState.value
-        val desiredMode = if (gameModeEnabled) StreamMode.GAME_SCREEN else StreamMode.CAMERA
+        val desiredMode = when {
+            gameModeEnabled -> StreamMode.GAME_SCREEN
+            currentState.streamMode == StreamMode.GAME_SCREEN -> StreamMode.WEB_GAME
+            else -> currentState.streamMode
+        }
         val modeChanged = desiredMode != currentState.streamMode
         val isBroadcastActive = currentState.streamState == StreamConnectionState.LIVE ||
             currentState.streamState == StreamConnectionState.CONNECTING
@@ -1065,9 +1359,9 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             applyStreamMode(
                 nextMode = desiredMode,
                 customStatus = if (desiredMode == StreamMode.GAME_SCREEN) {
-                    "Pengaturan disimpan • Mode Game aktif"
+                    "Pengaturan disimpan • Mode Share Screen aktif"
                 } else {
-                    "Pengaturan disimpan • Mode Kamera aktif"
+                    "Pengaturan disimpan • Mode Live Game Web aktif"
                 }
             )
         }
@@ -1139,169 +1433,6 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update { it.copy(isCleanScreenMode = enabled) }
     }
 
-    fun toggleRaceGameVisibility() {
-        val willBeVisible = !raceGameController.state.value.isGameModeVisible
-        if (willBeVisible) {
-            tugOfWarController.setGameVisible(false)
-        }
-        raceGameController.setGameVisible(willBeVisible)
-        _uiState.update { state ->
-            val updatedRes = if (state.streamMode == StreamMode.GAME_SCREEN &&
-                state.streamState == StreamConnectionState.OFFLINE
-            ) {
-                state.shareScreenOrientation.resolutionLabel
-            } else {
-                state.resolutionLabel
-            }
-            state.copy(
-                isCleanScreenMode = willBeVisible,
-                resolutionLabel = updatedRes
-            )
-        }
-    }
-
-    fun toggleTugOfWarGameVisibility() {
-        val willBeVisible = !tugOfWarController.state.value.isGameModeVisible
-        if (willBeVisible) {
-            raceGameController.setGameVisible(false)
-        }
-        tugOfWarController.setGameVisible(willBeVisible)
-        _uiState.update { state ->
-            val updatedRes = if (state.streamMode == StreamMode.GAME_SCREEN &&
-                state.streamState == StreamConnectionState.OFFLINE
-            ) {
-                state.shareScreenOrientation.resolutionLabel
-            } else {
-                state.resolutionLabel
-            }
-            state.copy(
-                isCleanScreenMode = willBeVisible,
-                resolutionLabel = updatedRes
-            )
-        }
-    }
-
-    fun startTugOfWarMatch() = tugOfWarController.startMatch()
-    fun resetTugOfWarSession() = tugOfWarController.resetSession()
-    fun startNewTugOfWarRound() = tugOfWarController.startNewRound()
-    fun toggleTugOfWarTestPanel() = tugOfWarController.toggleTestPanel()
-    fun toggleTugOfWarSoundMute() {
-        val isMuted = tugOfWarController.toggleSoundMute()
-        audioPrefs.edit().putBoolean(KEY_SOUND_MUTED, isMuted).apply()
-        indonesianTtsManager.setCommentaryMuted(isMuted)
-        neuralTtsEngine.setMuted(isMuted)
-    }
-    fun simulateTugPullRed() = tugOfWarController.simulatePull(TugTeam.RED)
-    fun simulateTugPullBlue() = tugOfWarController.simulatePull(TugTeam.BLUE)
-    fun simulateTugGiftRed() = tugOfWarController.simulateGiftBurst(TugTeam.RED)
-    fun simulateTugGiftBlue() = tugOfWarController.simulateGiftBurst(TugTeam.BLUE)
-    fun simulateTugJoinCrowd() = tugOfWarController.simulateJoinCrowd()
-
-    fun toggleRaceTestPanel() = raceGameController.toggleTestPanel()
-    fun toggleRaceLeaderboardTicker() = raceGameController.toggleLeaderboardTicker()
-    fun toggleRaceCommentsPanel() {
-        val isNowShown = raceGameController.toggleCommentsPanel()
-        audioPrefs.edit().putBoolean(KEY_RACE_SHOW_COMMENTS_PANEL, isNowShown).apply()
-    }
-    fun toggleRaceAutoTapTest() = raceGameController.toggleAutoTapTest()
-    fun toggleRaceSoundMute() {
-        raceGameController.toggleSoundMute()
-        val isMuted = raceGameController.state.value.settings.isSoundMuted
-        audioPrefs.edit().putBoolean(KEY_SOUND_MUTED, isMuted).apply()
-        indonesianTtsManager.setCommentaryMuted(isMuted)
-        neuralTtsEngine.setMuted(isMuted)
-    }
-    fun toggleNeuralTts(enabled: Boolean) = indonesianTtsManager.setNeuralTtsEnabled(enabled)
-    fun downloadNeuralTtsModel() = neuralTtsEngine.startModelDownload(forceRedownload = false)
-    fun redownloadNeuralTtsModel() = neuralTtsEngine.startModelDownload(forceRedownload = true)
-    fun cancelNeuralTtsDownload() = neuralTtsEngine.cancelModelDownload()
-    fun deleteNeuralTtsModel() = neuralTtsEngine.deleteDownloadedModel()
-    fun updateNeuralTtsVolumeLive(volume: Float) {
-        val cleanTts = volume.coerceIn(0f, 1f)
-        audioPrefs.edit().putFloat(KEY_TTS_VOLUME, cleanTts).apply()
-        indonesianTtsManager.setTtsVolume(cleanTts)
-    }
-    fun updateAudioMixer(
-        bgmVolume: Float,
-        sfxVolume: Float,
-        ttsVolume: Float,
-        isSoundMuted: Boolean
-    ) {
-        val cleanBgm = bgmVolume.coerceIn(0f, 1f)
-        val cleanSfx = sfxVolume.coerceIn(0f, 1f)
-        val cleanTts = ttsVolume.coerceIn(0f, 1f)
-        audioPrefs.edit()
-            .putFloat(KEY_BGM_VOLUME, cleanBgm)
-            .putFloat(KEY_SFX_VOLUME, cleanSfx)
-            .putFloat(KEY_TTS_VOLUME, cleanTts)
-            .putBoolean(KEY_SOUND_MUTED, isSoundMuted)
-            .apply()
-        indonesianTtsManager.setTtsVolume(cleanTts)
-        neuralTtsEngine.setMuted(isSoundMuted)
-        indonesianTtsManager.setCommentaryMuted(isSoundMuted)
-        val currentRaceSettings = raceGameController.state.value.settings
-        raceGameController.saveSettings(
-            currentRaceSettings.copy(
-                bgmVolume = cleanBgm,
-                sfxVolume = cleanSfx,
-                ttsVolume = cleanTts,
-                isSoundMuted = isSoundMuted
-            )
-        )
-        if (tugOfWarController.state.value.isSoundMuted != isSoundMuted) {
-            tugOfWarController.toggleSoundMute()
-        }
-    }
-    fun testNeuralTtsVoice(volume: Float) {
-        val cleanTts = volume.coerceIn(0f, 1f)
-        audioPrefs.edit().putFloat(KEY_TTS_VOLUME, cleanTts).apply()
-        indonesianTtsManager.setTtsVolume(cleanTts)
-        neuralTtsEngine.speakTestVoice(volumeOverride = cleanTts)
-    }
-    fun toggleRaceRegistrationMode() = raceGameController.toggleRegistrationMode()
-
-    fun startRaceGame() {
-        raceGameController.startRace()
-        if (raceGameController.state.value.isGameModeVisible) {
-            _uiState.update { it.copy(isCleanScreenMode = true) }
-        }
-    }
-
-    fun resetRaceGame() = raceGameController.resetRace()
-    fun startNewRaceRound() = raceGameController.startNewRound()
-    fun openRaceGameSettings() = raceGameController.openSettings()
-    fun closeRaceGameSettings() = raceGameController.closeSettings()
-    fun saveRaceGameSettings(settings: RaceGameSettings) {
-        val cleanBgm = settings.bgmVolume.coerceIn(0f, 1f)
-        val cleanSfx = settings.sfxVolume.coerceIn(0f, 1f)
-        val cleanTts = settings.ttsVolume.coerceIn(0f, 1f)
-        audioPrefs.edit()
-            .putFloat(KEY_BGM_VOLUME, cleanBgm)
-            .putFloat(KEY_SFX_VOLUME, cleanSfx)
-            .putFloat(KEY_TTS_VOLUME, cleanTts)
-            .putBoolean(KEY_SOUND_MUTED, settings.isSoundMuted)
-            .putBoolean(KEY_RACE_SHOW_COMMENTS_PANEL, settings.showCommentsPanel)
-            .apply()
-        indonesianTtsManager.setTtsVolume(cleanTts)
-        neuralTtsEngine.setMuted(settings.isSoundMuted)
-        indonesianTtsManager.setCommentaryMuted(settings.isSoundMuted)
-        raceGameController.saveSettings(
-            settings.copy(
-                bgmVolume = cleanBgm,
-                sfxVolume = cleanSfx,
-                ttsVolume = cleanTts
-            )
-        )
-    }
-    fun simulateRaceFollowOnly() = raceGameController.simulateFollowOnly()
-    fun simulateRaceRunnerJoin() = raceGameController.simulateRunnerJoin()
-    fun simulateRaceTapLike() = raceGameController.simulateTapLikeForRandom()
-    fun tapRaceTrackLeader() = raceGameController.onTapTrackLeader()
-    fun simulateRaceBoost1() = raceGameController.simulateBoost1ForLeader()
-    fun simulateRaceBoost2() = raceGameController.simulateBoost2ForTrailing()
-    fun simulateRaceRocket() = raceGameController.simulateRocketAttack()
-    fun simulateRaceFinish() = raceGameController.simulateFinishRace()
-
     private fun startLiveTimer() {
         liveTimerJob?.cancel()
         liveTimerJob = viewModelScope.launch {
@@ -1350,9 +1481,6 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         stopLiveTimer()
         giftBannerJob?.cancel()
         joinBannerJob?.cancel()
-        raceGameController.clear()
-        tugOfWarController.clear()
-        raceSoundManager.release()
         indonesianTtsManager.shutdown()
         liveStreamManager.release()
         voiceRoomManager.release()
@@ -1361,8 +1489,8 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private data class WsSnapshot(
-        val comments: List<com.example.model.TikTokComment>,
-        val wsStatus: com.example.model.WebSocketStatus,
+        val comments: List<TikTokComment>,
+        val wsStatus: WebSocketStatus,
         val viewers: Int,
         val likes: Int,
         val wsError: String?
@@ -1372,7 +1500,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         private const val GIFT_DURATION_MS = 4000L
         private const val JOIN_BANNER_DURATION_MS = 3000L
         private const val WS_UI_THROTTLE_MS = 180L
-        private const val RACE_AUDIO_PREFS_NAME = "denz_race_audio_prefs"
+        private const val AUDIO_PREFS_NAME = "denz_audio_prefs"
         private const val STUDIO_PREFS_NAME = "denz_studio_prefs"
         private const val LIVE_PREFS_NAME = "denz_live_prefs"
         private const val KEY_SHARE_SCREEN_ORIENTATION = "share_screen_orientation"
@@ -1380,7 +1508,6 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_SFX_VOLUME = "sfx_volume"
         private const val KEY_TTS_VOLUME = "tts_volume"
         private const val KEY_SOUND_MUTED = "sound_muted"
-        private const val KEY_RACE_SHOW_COMMENTS_PANEL = "race_show_comments_panel"
         private const val KEY_RTMP_URL = "rtmp_url"
         private const val KEY_STREAM_KEY = "stream_key"
         private const val KEY_TIKTOK_USERNAME = "tiktok_username"
