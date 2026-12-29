@@ -1,0 +1,6 @@
+{
+  "name": "DenzLiveStudio",
+  "description": "Live game web interactive streaming studio with RTMP broadcasting, real-time TikTok WebSocket bridge, and natural Indonesian AI voice (TTS).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

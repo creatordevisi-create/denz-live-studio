@@ -1,0 +1,613 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.model.LiveStudioUiState
+import com.example.model.SavedWebGame
+import com.example.model.WebGameOrientation
+import com.example.model.WebSocketStatus
+import com.example.ui.theme.ConnectedGreen
+import com.example.ui.theme.ConnectingAmber
+import com.example.ui.theme.GiftGold
+import com.example.ui.theme.LiveRed
+import com.example.ui.theme.StudioCharcoal
+import com.example.ui.theme.StudioObsidian
+import com.example.ui.theme.StudioOutline
+import com.example.ui.theme.StudioSurfaceElevated
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.TikTokCyan
+import com.example.ui.theme.TikTokRose
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun WebGameHubPanel(
+    uiState: LiveStudioUiState,
+    onOpenUrl: (String) -> Unit,
+    onOpenBridgeTester: () -> Unit,
+    onOpenSavedGame: (SavedWebGame) -> Unit,
+    onDeleteSavedGame: (String) -> Unit,
+    onOpenSaveBookmarkDialog: () -> Unit,
+    onOpenBridgeGuide: () -> Unit,
+    onToggleOrientation: () -> Unit,
+    onToggleDesktopUa: (Boolean) -> Unit,
+    onToggleTtsGreeting: (Boolean) -> Unit,
+    onToggleTtsGift: (Boolean) -> Unit,
+    onTestAiVoice: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val webState = uiState.webGame
+    var urlInput by rememberSaveable { mutableStateOf(webState.activeUrl.orEmpty()) }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = TikTokCyan,
+        unfocusedBorderColor = StudioOutline,
+        focusedLabelColor = TikTokCyan,
+        unfocusedLabelColor = TextSecondary,
+        focusedTextColor = TextPrimary,
+        unfocusedTextColor = TextPrimary,
+        cursorColor = TikTokCyan
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF10192D),
+                        StudioObsidian,
+                        Color(0xFF070A11)
+                    )
+                )
+            )
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(top = 104.dp, bottom = 148.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Hero card: launch any Web Live Game URL
+        Surface(
+            color = StudioCharcoal.copy(alpha = 0.94f),
+            shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, TikTokCyan.copy(alpha = 0.4f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("webgame_hub_hero")
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(TikTokCyan.copy(alpha = 0.25f), TikTokRose.copy(alpha = 0.22f))
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Language,
+                            contentDescription = null,
+                            tint = TikTokCyan,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.webgame_hub_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = stringResource(R.string.webgame_hub_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    label = { Text(stringResource(R.string.webgame_url_label)) },
+                    placeholder = { Text(stringResource(R.string.webgame_url_placeholder)) },
+                    singleLine = true,
+                    colors = fieldColors,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Go
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onGo = { onOpenUrl(urlInput) }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("webgame_url_input")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = { onOpenUrl(urlInput) },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = TikTokCyan,
+                            contentColor = StudioObsidian
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("webgame_open_url_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.webgame_btn_open),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenBridgeTester,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, GiftGold.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = GiftGold),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("webgame_open_tester_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Sensors,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.webgame_btn_tester),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            }
+        }
+
+        // Quick display & compatibility settings
+        Surface(
+            color = StudioCharcoal.copy(alpha = 0.9f),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, StudioOutline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.webgame_section_display),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
+                    )
+                    OutlinedButton(
+                        onClick = onOpenBridgeGuide,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, TikTokCyan.copy(alpha = 0.6f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TikTokCyan),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("webgame_bridge_guide_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Code,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.webgame_btn_guide),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = webState.orientation == WebGameOrientation.LANDSCAPE,
+                        onClick = onToggleOrientation,
+                        label = {
+                            Text(
+                                if (webState.orientation == WebGameOrientation.LANDSCAPE) {
+                                    stringResource(R.string.webgame_orientation_landscape)
+                                } else {
+                                    stringResource(R.string.webgame_orientation_portrait)
+                                }
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.ScreenRotation,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = StudioObsidian,
+                            labelColor = TextPrimary,
+                            selectedContainerColor = TikTokCyan.copy(alpha = 0.22f),
+                            selectedLabelColor = TikTokCyan,
+                            selectedLeadingIconColor = TikTokCyan
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("webgame_orientation_chip")
+                    )
+
+                    FilterChip(
+                        selected = webState.useDesktopUserAgent,
+                        onClick = { onToggleDesktopUa(!webState.useDesktopUserAgent) },
+                        label = { Text(stringResource(R.string.webgame_desktop_ua)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.DesktopWindows,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = StudioObsidian,
+                            labelColor = TextPrimary,
+                            selectedContainerColor = GiftGold.copy(alpha = 0.22f),
+                            selectedLabelColor = GiftGold,
+                            selectedLeadingIconColor = GiftGold
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("webgame_desktop_ua_chip")
+                    )
+                }
+
+                HorizontalDivider(color = StudioOutline.copy(alpha = 0.6f))
+
+                // Connection snapshot
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when (uiState.wsStatus) {
+                                        WebSocketStatus.CONNECTED -> ConnectedGreen
+                                        WebSocketStatus.CONNECTING -> ConnectingAmber
+                                        WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed
+                                    }
+                                )
+                        )
+                        Text(
+                            text = when (uiState.wsStatus) {
+                                WebSocketStatus.CONNECTED -> "Bridge WS Siap (${webState.bridgeStats.totalBridged} event)"
+                                WebSocketStatus.CONNECTING -> "Menghubungkan TikTok WS…"
+                                WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> "WS Belum Terhubung (atur di Settings)"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        // Natural AI Voice (TTS) Card - preserved feature
+        Surface(
+            color = StudioCharcoal.copy(alpha = 0.9f),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, StudioOutline),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("webgame_tts_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RecordVoiceOver,
+                            contentDescription = null,
+                            tint = TikTokCyan,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column {
+                            Text(
+                                text = stringResource(R.string.webgame_tts_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = if (uiState.isTtsReady) {
+                                    "Aktif • ${uiState.activeVoiceLabel}"
+                                } else {
+                                    "Menyiapkan mesin suara Indonesia…"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (uiState.isTtsReady) ConnectedGreen else ConnectingAmber
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onTestAiVoice,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, TikTokCyan.copy(alpha = 0.65f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TikTokCyan),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("webgame_test_tts_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VolumeUp,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.webgame_btn_test_tts),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.label_tts_greeting),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = uiState.isTtsGreetingEnabled,
+                        onCheckedChange = onToggleTtsGreeting,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = StudioObsidian,
+                            checkedTrackColor = TikTokCyan
+                        ),
+                        modifier = Modifier.testTag("hub_tts_greeting_switch")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.webgame_tts_gift_label),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = uiState.isTtsGiftEnabled,
+                        onCheckedChange = onToggleTtsGift,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = StudioObsidian,
+                            checkedTrackColor = GiftGold
+                        ),
+                        modifier = Modifier.testTag("hub_tts_gift_switch")
+                    )
+                }
+            }
+        }
+
+        // Saved Web Games / Bookmarks
+        Surface(
+            color = StudioCharcoal.copy(alpha = 0.9f),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, StudioOutline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.webgame_saved_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
+                    )
+                    OutlinedButton(
+                        onClick = onOpenSaveBookmarkDialog,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, StudioOutline),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TikTokCyan),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("webgame_add_bookmark_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BookmarkAdd,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.webgame_btn_save),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+
+                if (webState.savedGames.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.webgame_saved_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                } else {
+                    webState.savedGames.forEach { game ->
+                        Surface(
+                            color = StudioSurfaceElevated,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, StudioOutline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenSavedGame(game) }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                ) {
+                                    Text(
+                                        text = game.title,
+                                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = game.url,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TikTokCyan,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDeleteSavedGame(game.id) }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = stringResource(R.string.webgame_cd_delete_bookmark),
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

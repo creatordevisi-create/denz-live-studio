@@ -35,6 +35,7 @@ data class StreamConfig(
 }
 
 enum class StreamMode {
+    WEB_GAME,
     CAMERA,
     GAME_SCREEN
 }
@@ -121,9 +122,49 @@ enum class CameraEffect {
     GLITCH_NOISE
 }
 
+data class SavedWebGame(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val url: String,
+    val isLandscape: Boolean = false
+)
+
+enum class WebGameOrientation {
+    PORTRAIT,
+    LANDSCAPE
+}
+
+data class WebGameEventStats(
+    val totalBridged: Int = 0,
+    val joinCount: Int = 0,
+    val chatCount: Int = 0,
+    val giftCount: Int = 0,
+    val likeCount: Int = 0,
+    val followCount: Int = 0
+)
+
+data class WebGameState(
+    val activeUrl: String? = null,
+    val activeTitle: String = "",
+    val isBridgeTesterActive: Boolean = false,
+    val isPageLoading: Boolean = false,
+    val loadProgress: Int = 0,
+    val pageError: String? = null,
+    val savedGames: List<SavedWebGame> = emptyList(),
+    val orientation: WebGameOrientation = WebGameOrientation.PORTRAIT,
+    val useDesktopUserAgent: Boolean = false,
+    val isWebAudioMuted: Boolean = false,
+    val showCommentsHud: Boolean = true,
+    val isUrlDialogOpen: Boolean = false,
+    val isBridgeGuideOpen: Boolean = false,
+    val isTestPanelOpen: Boolean = false,
+    val bridgeStats: WebGameEventStats = WebGameEventStats(),
+    val reloadSignal: Long = 0L
+)
+
 data class LiveStudioUiState(
     val config: StreamConfig = StreamConfig(),
-    val streamMode: StreamMode = StreamMode.CAMERA,
+    val streamMode: StreamMode = StreamMode.WEB_GAME,
     val activeCameraEffect: CameraEffect = CameraEffect.NORMAL,
     val isCameraEffectsSheetOpen: Boolean = false,
     val comments: List<TikTokComment> = emptyList(),
@@ -134,6 +175,9 @@ data class LiveStudioUiState(
     val giftVideoQueue: List<QueuedGiftVideo> = emptyList(),
     val currentGiftVideo: QueuedGiftVideo? = null,
     val isTtsGreetingEnabled: Boolean = true,
+    val isTtsGiftEnabled: Boolean = true,
+    val isTtsReady: Boolean = false,
+    val activeVoiceLabel: String = "Indonesia (Natural)",
     val isGiftMappingSheetOpen: Boolean = false,
     val streamState: StreamConnectionState = StreamConnectionState.OFFLINE,
     val wsStatus: WebSocketStatus = WebSocketStatus.DISCONNECTED,
@@ -152,7 +196,8 @@ data class LiveStudioUiState(
     val shareScreenOrientation: ShareScreenOrientation = ShareScreenOrientation.LANDSCAPE,
     val statusMessage: String? = null,
     val isSettingsSheetOpen: Boolean = false,
-    val isCleanScreenMode: Boolean = false
+    val isCleanScreenMode: Boolean = false,
+    val webGame: WebGameState = WebGameState()
 )
 
 fun defaultGiftMappings(): List<GiftVideoMapping> = listOf(
