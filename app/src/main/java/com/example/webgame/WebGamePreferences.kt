@@ -90,14 +90,54 @@ class WebGamePreferences(context: Context) {
         prefs.edit().putBoolean(KEY_TTS_GIFT, enabled).apply()
     }
 
+    fun isTtsChatReplyEnabled(): Boolean = prefs.getBoolean(KEY_TTS_CHAT_REPLY, true)
+
+    fun setTtsChatReplyEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_TTS_CHAT_REPLY, enabled).apply()
+    }
+
+    fun loadModuleUrlOverrides(): Map<String, String> {
+        val raw = prefs.getString(KEY_MODULE_URLS, null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            buildMap {
+                obj.keys().forEach { key ->
+                    val url = obj.optString(key, "").trim()
+                    if (WebGameBridge.isSafeNavigationUrl(url)) {
+                        put(key, url)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun setModuleUrl(moduleId: String, url: String?) {
+        val next = loadModuleUrlOverrides().toMutableMap()
+        val cleanUrl = url?.trim().orEmpty()
+        if (cleanUrl.isBlank()) {
+            next.remove(moduleId)
+        } else if (WebGameBridge.isSafeNavigationUrl(cleanUrl)) {
+            next[moduleId] = cleanUrl
+        } else {
+            return
+        }
+        val obj = JSONObject()
+        next.forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit().putString(KEY_MODULE_URLS, obj.toString()).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "denz_web_game_prefs"
         private const val KEY_SAVED_GAMES = "saved_games_json"
+        private const val KEY_MODULE_URLS = "module_urls_json"
         private const val KEY_LAST_URL = "last_url"
         private const val KEY_ORIENTATION = "orientation"
         private const val KEY_DESKTOP_UA = "desktop_ua"
         private const val KEY_TTS_GREETING = "tts_greeting"
         private const val KEY_TTS_GIFT = "tts_gift"
+        private const val KEY_TTS_CHAT_REPLY = "tts_chat_reply"
         private const val MAX_SAVED_GAMES = 15
     }
 }

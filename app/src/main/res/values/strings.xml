@@ -230,4 +230,13 @@
     <string name="webgame_cd_mute">Bisukan atau nyalakan audio web</string>
     <string name="webgame_cd_toggle_comments">Tampilkan atau sembunyikan komentar</string>
     <string name="webgame_cd_test_panel">Buka atau tutup panel simulasi</string>
+    <string name="webgame_hub_registry_title">Multi-Game Web Hub</string>
+    <string name="webgame_hub_registry_subtitle">Pilih modul game web terpisah. Memori WebView, WebGL, dan audio lama dibersihkan otomatis saat pindah game.</string>
+    <string name="webgame_hub_badge_ready">Siap</string>
+    <string name="webgame_hub_badge_setup">Atur URL</string>
+    <string name="webgame_hub_badge_active">Aktif</string>
+    <string name="webgame_hub_btn_add_slot">+ Slot URL Kustom</string>
+    <string name="webgame_tts_chat_reply_label">Jawaban Chat / Komentar (TTS)</string>
+    <string name="webgame_tts_priority_hint">Prioritas antrean tunggal: 1) Gift/GIF • 2) Sapaan Penonton • 3) Jawaban Chat (debounce otomatis)</string>
+    <string name="webgame_guide_events_header">Format Standar Event Bridge (activeGame selalu disertakan):</string>
 </resources>

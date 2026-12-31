@@ -200,6 +200,109 @@ class DenzLiveStudioFeatureTest {
     }
 
     @Test
+    fun `neural tts status label reflects built-in, downloading, initializing, fallback, and active neural states`() {
+        val defaultBuiltIn = com.example.audio.NeuralTtsStatus()
+        assertEquals("Aktif • TTS Bawaan HP", defaultBuiltIn.displayStatusLabel())
+
+        val downloading = defaultBuiltIn.copy(
+            modelState = com.example.audio.NeuralTtsModelState.DOWNLOADING,
+            downloadProgress = 0.62f
+        )
+        assertEquals("Mengunduh model Neural (62%)…", downloading.displayStatusLabel())
+
+        val preparing = defaultBuiltIn.copy(
+            modelState = com.example.audio.NeuralTtsModelState.READY,
+            isNeuralEnabled = true,
+            isSherpaLibraryAvailable = true,
+            isNeuralActive = false
+        )
+        assertEquals("Menyiapkan Neural Offline…", preparing.displayStatusLabel())
+
+        val missingAar = defaultBuiltIn.copy(
+            modelState = com.example.audio.NeuralTtsModelState.READY,
+            isNeuralEnabled = true,
+            isSherpaLibraryAvailable = false
+        )
+        assertEquals("Fallback TTS HP (Menunggu .aar)", missingAar.displayStatusLabel())
+
+        val activeNeural = defaultBuiltIn.copy(
+            modelState = com.example.audio.NeuralTtsModelState.READY,
+            isNeuralEnabled = true,
+            isSherpaLibraryAvailable = true,
+            isNeuralActive = true,
+            activeEngineLabel = "Aktif (Neural Offline)"
+        )
+        assertEquals("Aktif • Neural Offline", activeNeural.displayStatusLabel())
+    }
+
+    @Test
+    fun `web game registry lists modular games and bridge attaches activeGame, game switch, gif, and cleanup script`() {
+        val modules = com.example.webgame.WebGameRegistry.catalog(
+            mapOf(com.example.webgame.WebGameRegistry.ID_PJL_SIMULATOR to "https://pjl.example.com")
+        )
+        assertTrue(modules.any { it.id == com.example.webgame.WebGameRegistry.ID_PJL_SIMULATOR && it.isReadyToLaunch })
+        assertTrue(modules.any { it.id == com.example.webgame.WebGameRegistry.ID_RUNNING_RACE && !it.isReadyToLaunch })
+        assertTrue(modules.any { it.id == com.example.webgame.WebGameRegistry.ID_TUG_OF_WAR && !it.isReadyToLaunch })
+        assertTrue(modules.any { it.id == com.example.webgame.WebGameRegistry.ID_BRIDGE_TESTER && it.isBuiltInLocal })
+
+        val pjlSnapshot = com.example.webgame.WebGameRegistry.buildActiveSnapshot(
+            gameId = com.example.webgame.WebGameRegistry.ID_PJL_SIMULATOR,
+            title = "PJL Simulator",
+            category = "Simulasi Interaktif",
+            url = "https://pjl.example.com",
+            isCustom = false,
+            isBridgeTesterActive = false,
+            orientation = com.example.model.WebGameOrientation.LANDSCAPE
+        )!!
+
+        val gifPayload = WebGameBridge.buildGiftPayload(
+            com.example.model.TikTokComment(
+                username = "sultan",
+                avatarUrl = "",
+                comment = "",
+                isGift = true,
+                giftName = "GIF Kereta Express"
+            ),
+            activeGame = pjlSnapshot
+        )
+        assertEquals(WebGameBridge.TYPE_LIVE_EVENT, gifPayload.getString("type"))
+        assertEquals("gif", gifPayload.getString("action"))
+        assertEquals("gif", gifPayload.getString("mediaKind"))
+        assertEquals("PJL Simulator", gifPayload.getJSONObject("activeGame").getString("name"))
+
+        val switchPayload = WebGameBridge.buildGameSwitchPayload(
+            previousGame = pjlSnapshot,
+            activeGame = null,
+            reason = "return_to_hub"
+        )
+        assertEquals(WebGameBridge.TYPE_GAME_SWITCH, switchPayload.getString("type"))
+        assertEquals("PJL Simulator", switchPayload.getJSONObject("previousGame").getString("name"))
+        assertTrue(switchPayload.isNull("activeGame"))
+
+        val cleanupScript = WebGameBridge.buildCleanupScript()
+        assertTrue(cleanupScript.contains("WEBGL_lose_context"))
+        assertTrue(cleanupScript.contains("onDenzGameDispose"))
+        assertTrue(cleanupScript.contains("clearInterval"))
+
+        // Verify unified TTS queue priority order: Gift/GIF > Greeting > Chat Reply
+        val ordered = com.example.audio.IndonesianTtsManager.sortByPriority(
+            listOf(
+                com.example.audio.IndonesianTtsManager.PRIORITY_CHAT_REPLY,
+                com.example.audio.IndonesianTtsManager.PRIORITY_GIFT_GIF,
+                com.example.audio.IndonesianTtsManager.PRIORITY_GREETING
+            )
+        )
+        assertEquals(
+            listOf(
+                com.example.audio.IndonesianTtsManager.PRIORITY_GIFT_GIF,
+                com.example.audio.IndonesianTtsManager.PRIORITY_GREETING,
+                com.example.audio.IndonesianTtsManager.PRIORITY_CHAT_REPLY
+            ),
+            ordered
+        )
+    }
+
+    @Test
     fun `ui renders status pill like counter game mode toggle and settings sheet`() {
         var savedGameMode = false
         var savedFloating = true

@@ -54,11 +54,14 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.audio.NeuralTtsModelState
+import com.example.audio.NeuralTtsStatus
 import com.example.model.LiveStudioUiState
 import com.example.model.StreamMode
 import com.example.ui.theme.ConnectedGreen
 import com.example.ui.theme.ConnectingAmber
 import com.example.ui.theme.GiftGold
+import com.example.ui.theme.LiveRed
 import com.example.ui.theme.StudioCharcoal
 import com.example.ui.theme.StudioObsidian
 import com.example.ui.theme.StudioOutline
@@ -77,6 +80,7 @@ fun StreamSettingsBottomSheet(
     onToggleTtsGreeting: (Boolean) -> Unit = {},
     onToggleTtsGift: (Boolean) -> Unit = {},
     onTestAiVoice: () -> Unit = {},
+    neuralTtsStatus: NeuralTtsStatus = NeuralTtsStatus(),
     onDismiss: () -> Unit,
     onSave: (String, String, String, String, String, Boolean, Boolean, Boolean) -> Unit,
     onConnectWs: (String, String) -> Unit,
@@ -270,19 +274,32 @@ fun StreamSettingsBottomSheet(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.RecordVoiceOver,
                                 contentDescription = null,
-                                tint = TikTokCyan,
+                                tint = if (neuralTtsStatus.isNeuralActive) ConnectedGreen else TikTokCyan,
                                 modifier = Modifier.size(20.dp)
                             )
-                            Text(
-                                text = stringResource(R.string.webgame_tts_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TextPrimary
-                            )
+                            Column {
+                                Text(
+                                    text = stringResource(R.string.webgame_tts_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = neuralTtsStatus.displayStatusLabel(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = when {
+                                        neuralTtsStatus.isNeuralActive -> ConnectedGreen
+                                        neuralTtsStatus.hasEngineError -> LiveRed
+                                        neuralTtsStatus.modelState == NeuralTtsModelState.DOWNLOADING -> TikTokCyan
+                                        else -> ConnectingAmber
+                                    }
+                                )
+                            }
                         }
                         OutlinedButton(
                             onClick = onTestAiVoice,

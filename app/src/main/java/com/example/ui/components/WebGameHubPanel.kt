@@ -67,10 +67,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.audio.NeuralTtsModelState
+import com.example.audio.NeuralTtsStatus
 import com.example.model.LiveStudioUiState
 import com.example.model.SavedWebGame
 import com.example.model.WebGameOrientation
 import com.example.model.WebSocketStatus
+import com.example.webgame.WebGameRegistry
 import com.example.ui.theme.ConnectedGreen
 import com.example.ui.theme.ConnectingAmber
 import com.example.ui.theme.GiftGold
@@ -89,6 +92,7 @@ import com.example.ui.theme.TikTokRose
 fun WebGameHubPanel(
     uiState: LiveStudioUiState,
     onOpenUrl: (String) -> Unit,
+    onOpenRegistryModule: (String) -> Unit = {},
     onOpenBridgeTester: () -> Unit,
     onOpenSavedGame: (SavedWebGame) -> Unit,
     onDeleteSavedGame: (String) -> Unit,
@@ -98,7 +102,14 @@ fun WebGameHubPanel(
     onToggleDesktopUa: (Boolean) -> Unit,
     onToggleTtsGreeting: (Boolean) -> Unit,
     onToggleTtsGift: (Boolean) -> Unit,
+    onToggleTtsChatReply: (Boolean) -> Unit = {},
     onTestAiVoice: () -> Unit,
+    neuralTtsStatus: NeuralTtsStatus = NeuralTtsStatus(),
+    onToggleNeuralTts: (Boolean) -> Unit = {},
+    onDownloadNeuralModel: () -> Unit = {},
+    onRedownloadNeuralModel: () -> Unit = {},
+    onCancelNeuralDownload: () -> Unit = {},
+    onDeleteNeuralModel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val webState = uiState.webGame
@@ -247,6 +258,126 @@ fun WebGameHubPanel(
                             style = MaterialTheme.typography.labelSmall
                         )
                     }
+                }
+            }
+        }
+
+        // Multi-Game Web Hub catalog (PJL Simulator, Running Race, Tug-of-War, Bridge Tester + custom slot)
+        val modules = WebGameRegistry.catalog(webState.moduleUrlOverrides)
+        Surface(
+            color = StudioCharcoal.copy(alpha = 0.92f),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, StudioOutline),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("webgame_registry_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.webgame_hub_registry_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = stringResource(R.string.webgame_hub_registry_subtitle),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+
+                modules.forEach { module ->
+                    val isActive = webState.activeGameId == module.id
+                    val accent = when {
+                        isActive -> ConnectedGreen
+                        module.isBuiltInLocal -> GiftGold
+                        module.isReadyToLaunch -> TikTokCyan
+                        else -> ConnectingAmber
+                    }
+                    Surface(
+                        color = StudioSurfaceElevated,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, if (isActive) ConnectedGreen.copy(alpha = 0.8f) else StudioOutline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenRegistryModule(module.id) }
+                            .testTag("webgame_module_${module.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = module.name,
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${module.category} • ${if (module.defaultOrientation == WebGameOrientation.LANDSCAPE) "Lanskap" else "Potret"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = accent.copy(alpha = 0.18f)
+                            ) {
+                                Text(
+                                    text = when {
+                                        isActive -> stringResource(R.string.webgame_hub_badge_active)
+                                        module.isReadyToLaunch -> stringResource(R.string.webgame_hub_badge_ready)
+                                        else -> stringResource(R.string.webgame_hub_badge_setup)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accent,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onOpenSaveBookmarkDialog,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, TikTokCyan.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TikTokCyan),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("webgame_add_custom_slot_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BookmarkAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.webgame_hub_btn_add_slot),
+                        style = MaterialTheme.typography.labelMedium
+                    )
                 }
             }
         }
@@ -418,9 +549,18 @@ fun WebGameHubPanel(
                         Icon(
                             imageVector = Icons.Rounded.RecordVoiceOver,
                             contentDescription = null,
-                            tint = TikTokCyan,
+                            tint = if (neuralTtsStatus.isNeuralActive) ConnectedGreen else TikTokCyan,
                             modifier = Modifier.size(22.dp)
                         )
+                        val ttsStatusColor = when {
+                            neuralTtsStatus.isNeuralActive -> ConnectedGreen
+                            neuralTtsStatus.hasEngineError -> LiveRed
+                            neuralTtsStatus.modelState == NeuralTtsModelState.DOWNLOADING -> TikTokCyan
+                            neuralTtsStatus.modelState == NeuralTtsModelState.READY &&
+                                neuralTtsStatus.isNeuralEnabled &&
+                                !neuralTtsStatus.isNeuralActive -> ConnectingAmber
+                            else -> TikTokCyan
+                        }
                         Column {
                             Text(
                                 text = stringResource(R.string.webgame_tts_title),
@@ -428,13 +568,10 @@ fun WebGameHubPanel(
                                 color = TextPrimary
                             )
                             Text(
-                                text = if (uiState.isTtsReady) {
-                                    "Aktif • ${uiState.activeVoiceLabel}"
-                                } else {
-                                    "Menyiapkan mesin suara Indonesia…"
-                                },
+                                text = neuralTtsStatus.displayStatusLabel(),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (uiState.isTtsReady) ConnectedGreen else ConnectingAmber
+                                color = ttsStatusColor,
+                                modifier = Modifier.testTag("webgame_tts_status_label")
                             )
                         }
                     }
@@ -504,6 +641,45 @@ fun WebGameHubPanel(
                         modifier = Modifier.testTag("hub_tts_gift_switch")
                     )
                 }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.webgame_tts_chat_reply_label),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = uiState.isTtsChatReplyEnabled,
+                        onCheckedChange = onToggleTtsChatReply,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = StudioObsidian,
+                            checkedTrackColor = TikTokCyan
+                        ),
+                        modifier = Modifier.testTag("hub_tts_chat_reply_switch")
+                    )
+                }
+
+                Text(
+                    text = stringResource(R.string.webgame_tts_priority_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+
+                HorizontalDivider(color = StudioOutline.copy(alpha = 0.6f))
+
+                NeuralTtsSettingsCard(
+                    neuralTtsStatus = neuralTtsStatus,
+                    onToggleNeuralTts = onToggleNeuralTts,
+                    onDownloadNeuralModel = onDownloadNeuralModel,
+                    onRedownloadNeuralModel = onRedownloadNeuralModel,
+                    onCancelNeuralDownload = onCancelNeuralDownload,
+                    onDeleteNeuralModel = onDeleteNeuralModel
+                )
             }
         }
 

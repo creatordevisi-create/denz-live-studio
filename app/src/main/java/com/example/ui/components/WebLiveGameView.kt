@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,7 +60,6 @@ import com.example.R
 import com.example.ui.theme.LiveRed
 import com.example.ui.theme.StudioCharcoal
 import com.example.ui.theme.StudioObsidian
-import com.example.ui.theme.StudioOutline
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TikTokCyan
@@ -95,6 +95,28 @@ private class DenzLiveJsHostInterface(
     }
 }
 
+/**
+ * Full teardown for a retired WebView instance so game loops, timers, audio elements,
+ * WebGL contexts, and JS bridges are completely released before loading another game.
+ */
+private fun disposeWebViewCompletely(webView: WebView) {
+    runCatching {
+        webView.evaluateJavascript(WebGameBridge.buildCleanupScript(), null)
+    }
+    runCatching {
+        webView.stopLoading()
+        webView.onPause()
+        webView.removeJavascriptInterface(WebGameBridge.JS_INTERFACE_NAME)
+        webView.loadUrl("about:blank")
+        webView.clearHistory()
+        webView.clearFormData()
+        webView.clearCache(false)
+        webView.removeAllViews()
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        webView.destroy()
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun WebLiveGameView(
@@ -114,6 +136,7 @@ fun WebLiveGameView(
     onProvideHostStatusJson: () -> String,
     onRetryLoad: () -> Unit,
     onBackToHub: () -> Unit,
+    activeGameKey: String = if (isBridgeTesterActive) "TESTER_LOCAL" else activeUrl.orEmpty(),
     modifier: Modifier = Modifier
 ) {
     val currentOnLoading by rememberUpdatedState(onLoadingChanged)
@@ -122,209 +145,210 @@ fun WebLiveGameView(
     val currentOnSpeak by rememberUpdatedState(onJsSpeakRequest)
     val currentOnStatus by rememberUpdatedState(onProvideHostStatusJson)
 
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var lastLoadedKey by remember { mutableStateOf<String?>(null) }
-    var lastReloadSignal by remember { mutableLongStateOf(reloadSignal) }
-    var lastDesktopUa by remember { mutableStateOf(useDesktopUserAgent) }
-    var defaultUserAgent by remember { mutableStateOf<String?>(null) }
-
-    // Forward real-time TikTok WebSocket events safely into the loaded web game page
-    LaunchedEffect(outboundEvents, webViewRef) {
-        val view = webViewRef ?: return@LaunchedEffect
-        outboundEvents.collect { payload ->
-            val script = WebGameBridge.buildDispatchScript(payload)
-            view.evaluateJavascript(script, null)
-        }
-    }
-
-    // Apply WebView audio mute toggle safely via media element muting helper
-    LaunchedEffect(isWebAudioMuted, webViewRef, isPageLoading) {
-        val view = webViewRef ?: return@LaunchedEffect
-        val mutedJs = if (isWebAudioMuted) "true" else "false"
-        val script = """
-            (function(){
-              try {
-                window.__denzMuted = $mutedJs;
-                var media = document.querySelectorAll('audio, video');
-                for (var i = 0; i < media.length; i++) {
-                  media[i].muted = $mutedJs;
-                }
-              } catch (e) {}
-            })();
-        """.trimIndent()
-        view.evaluateJavascript(script, null)
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            webViewRef?.apply {
-                stopLoading()
-                removeJavascriptInterface(WebGameBridge.JS_INTERFACE_NAME)
-                destroy()
-            }
-            webViewRef = null
-        }
-    }
-
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(StudioObsidian)
             .testTag("web_live_game_container")
     ) {
-        AndroidView(
-            factory = { context ->
-                WebView(context).apply {
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                    setBackgroundColor(android.graphics.Color.parseColor("#0B0E17"))
-                    setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        // Keying by activeGameKey guarantees the previous game's WebView, WebGL context,
+        // timers, listeners, and audio are fully disposed before constructing the new game.
+        key(activeGameKey) {
+            var webViewRef by remember { mutableStateOf<WebView?>(null) }
+            var lastLoadedKey by remember { mutableStateOf<String?>(null) }
+            var lastReloadSignal by remember { mutableLongStateOf(reloadSignal) }
+            var lastDesktopUa by remember { mutableStateOf(useDesktopUserAgent) }
+            var defaultUserAgent by remember { mutableStateOf<String?>(null) }
 
-                    defaultUserAgent = settings.userAgentString
-                    settings.apply {
-                        javaScriptEnabled = true
-                        domStorageEnabled = true
-                        mediaPlaybackRequiresUserGesture = false
-                        allowFileAccess = false
-                        allowContentAccess = false
-                        @Suppress("DEPRECATION")
-                        allowFileAccessFromFileURLs = false
-                        @Suppress("DEPRECATION")
-                        allowUniversalAccessFromFileURLs = false
-                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        useWideViewPort = true
-                        loadWithOverviewMode = true
-                        setSupportZoom(true)
-                        builtInZoomControls = true
-                        displayZoomControls = false
-                        cacheMode = WebSettings.LOAD_DEFAULT
-                        userAgentString = if (useDesktopUserAgent) {
+            LaunchedEffect(outboundEvents, webViewRef) {
+                val view = webViewRef ?: return@LaunchedEffect
+                outboundEvents.collect { payload ->
+                    val script = WebGameBridge.buildDispatchScript(payload)
+                    view.evaluateJavascript(script, null)
+                }
+            }
+
+            LaunchedEffect(isWebAudioMuted, webViewRef, isPageLoading) {
+                val view = webViewRef ?: return@LaunchedEffect
+                val mutedJs = if (isWebAudioMuted) "true" else "false"
+                val script = """
+                    (function(){
+                      try {
+                        window.__denzMuted = $mutedJs;
+                        var media = document.querySelectorAll('audio, video');
+                        for (var i = 0; i < media.length; i++) {
+                          media[i].muted = $mutedJs;
+                        }
+                      } catch (e) {}
+                    })();
+                """.trimIndent()
+                view.evaluateJavascript(script, null)
+            }
+
+            DisposableEffect(activeGameKey) {
+                onDispose {
+                    webViewRef?.let { disposeWebViewCompletely(it) }
+                    webViewRef = null
+                    lastLoadedKey = null
+                }
+            }
+
+            AndroidView(
+                factory = { context ->
+                    WebView(context).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        setBackgroundColor(android.graphics.Color.parseColor("#0B0E17"))
+                        setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                        onResume()
+                        resumeTimers()
+
+                        defaultUserAgent = settings.userAgentString
+                        settings.apply {
+                            javaScriptEnabled = true
+                            domStorageEnabled = true
+                            mediaPlaybackRequiresUserGesture = false
+                            allowFileAccess = false
+                            allowContentAccess = false
+                            @Suppress("DEPRECATION")
+                            allowFileAccessFromFileURLs = false
+                            @Suppress("DEPRECATION")
+                            allowUniversalAccessFromFileURLs = false
+                            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                            useWideViewPort = true
+                            loadWithOverviewMode = true
+                            setSupportZoom(true)
+                            builtInZoomControls = true
+                            displayZoomControls = false
+                            cacheMode = WebSettings.LOAD_DEFAULT
+                            userAgentString = if (useDesktopUserAgent) {
+                                DESKTOP_USER_AGENT
+                            } else {
+                                defaultUserAgent ?: userAgentString
+                            }
+                        }
+
+                        addJavascriptInterface(
+                            DenzLiveJsHostInterface(
+                                onSpeakRequest = { text -> currentOnSpeak(text) },
+                                onGetStatus = { currentOnStatus() }
+                            ),
+                            WebGameBridge.JS_INTERFACE_NAME
+                        )
+
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val target = request?.url?.toString()
+                                return !WebGameBridge.isSafeNavigationUrl(target)
+                            }
+
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                currentOnError(null)
+                                currentOnLoading(true, 10)
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                currentOnLoading(false, 100)
+                                val pageTitle = view?.title?.trim().orEmpty()
+                                if (pageTitle.isNotBlank() && !pageTitle.startsWith("http") && pageTitle != "about:blank") {
+                                    currentOnTitle(pageTitle)
+                                }
+                                val statusJson = currentOnStatus()
+                                runCatching {
+                                    val statusObj = JSONObject(statusJson).apply {
+                                        put("type", WebGameBridge.TYPE_BRIDGE_STATUS)
+                                        put("event", "status")
+                                    }
+                                    view?.evaluateJavascript(WebGameBridge.buildDispatchScript(statusObj), null)
+                                }
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                if (request?.isForMainFrame == true) {
+                                    val desc = error?.description?.toString() ?: "Gagal memuat halaman game web."
+                                    currentOnLoading(false, 0)
+                                    currentOnError(desc)
+                                }
+                            }
+                        }
+
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                currentOnLoading(newProgress < 100, newProgress)
+                            }
+
+                            override fun onReceivedTitle(view: WebView?, title: String?) {
+                                val clean = title?.trim().orEmpty()
+                                if (clean.isNotBlank() && !clean.startsWith("http") && clean != "about:blank") {
+                                    currentOnTitle(clean)
+                                }
+                            }
+                        }
+
+                        webViewRef = this
+                    }
+                },
+                update = { view ->
+                    if (lastDesktopUa != useDesktopUserAgent) {
+                        lastDesktopUa = useDesktopUserAgent
+                        view.settings.userAgentString = if (useDesktopUserAgent) {
                             DESKTOP_USER_AGENT
                         } else {
-                            defaultUserAgent ?: userAgentString
+                            defaultUserAgent ?: view.settings.userAgentString
                         }
-                    }
-
-                    addJavascriptInterface(
-                        DenzLiveJsHostInterface(
-                            onSpeakRequest = { text -> currentOnSpeak(text) },
-                            onGetStatus = { currentOnStatus() }
-                        ),
-                        WebGameBridge.JS_INTERFACE_NAME
-                    )
-
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?
-                        ): Boolean {
-                            val target = request?.url?.toString()
-                            // Allow only http/https navigations to prevent dangerous schemes
-                            return !WebGameBridge.isSafeNavigationUrl(target)
-                        }
-
-                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                            currentOnError(null)
-                            currentOnLoading(true, 10)
-                        }
-
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            currentOnLoading(false, 100)
-                            val pageTitle = view?.title?.trim().orEmpty()
-                            if (pageTitle.isNotBlank() && !pageTitle.startsWith("http")) {
-                                currentOnTitle(pageTitle)
-                            }
-                            // Immediately push current connection status once the game page finishes loading
-                            val statusJson = currentOnStatus()
-                            runCatching {
-                                val statusObj = JSONObject(statusJson).apply { put("event", "status") }
-                                view?.evaluateJavascript(WebGameBridge.buildDispatchScript(statusObj), null)
-                            }
-                        }
-
-                        override fun onReceivedError(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                            error: WebResourceError?
-                        ) {
-                            if (request?.isForMainFrame == true) {
-                                val desc = error?.description?.toString() ?: "Gagal memuat halaman game web."
-                                currentOnLoading(false, 0)
-                                currentOnError(desc)
-                            }
-                        }
-                    }
-
-                    webChromeClient = object : WebChromeClient() {
-                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                            currentOnLoading(newProgress < 100, newProgress)
-                        }
-
-                        override fun onReceivedTitle(view: WebView?, title: String?) {
-                            val clean = title?.trim().orEmpty()
-                            if (clean.isNotBlank() && !clean.startsWith("http")) {
-                                currentOnTitle(clean)
-                            }
-                        }
-                    }
-
-                    webViewRef = this
-                }
-            },
-            update = { view ->
-                if (lastDesktopUa != useDesktopUserAgent) {
-                    lastDesktopUa = useDesktopUserAgent
-                    view.settings.userAgentString = if (useDesktopUserAgent) {
-                        DESKTOP_USER_AGENT
-                    } else {
-                        defaultUserAgent ?: view.settings.userAgentString
-                    }
-                    view.reload()
-                }
-
-                val targetKey = when {
-                    isBridgeTesterActive -> "TESTER_LOCAL"
-                    !activeUrl.isNullOrBlank() -> activeUrl
-                    else -> null
-                }
-
-                if (targetKey != null && targetKey != lastLoadedKey) {
-                    lastLoadedKey = targetKey
-                    lastReloadSignal = reloadSignal
-                    if (isBridgeTesterActive) {
-                        view.loadDataWithBaseURL(
-                            WebGameBridge.TESTER_BASE_URL,
-                            WebGameBridge.buildBridgeTesterHtml(),
-                            "text/html",
-                            "UTF-8",
-                            null
-                        )
-                    } else if (!activeUrl.isNullOrBlank() && WebGameBridge.isSafeNavigationUrl(activeUrl)) {
-                        view.loadUrl(activeUrl)
-                    }
-                } else if (reloadSignal != lastReloadSignal && targetKey != null) {
-                    lastReloadSignal = reloadSignal
-                    if (isBridgeTesterActive) {
-                        view.loadDataWithBaseURL(
-                            WebGameBridge.TESTER_BASE_URL,
-                            WebGameBridge.buildBridgeTesterHtml(),
-                            "text/html",
-                            "UTF-8",
-                            null
-                        )
-                    } else {
                         view.reload()
                     }
-                }
-            },
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("web_live_game_webview")
-        )
 
-        // Subtle loading indicator at top edge
+                    val targetKey = when {
+                        isBridgeTesterActive -> "TESTER_LOCAL"
+                        !activeUrl.isNullOrBlank() -> activeUrl
+                        else -> null
+                    }
+
+                    if (targetKey != null && targetKey != lastLoadedKey) {
+                        lastLoadedKey = targetKey
+                        lastReloadSignal = reloadSignal
+                        if (isBridgeTesterActive) {
+                            view.loadDataWithBaseURL(
+                                WebGameBridge.TESTER_BASE_URL,
+                                WebGameBridge.buildBridgeTesterHtml(),
+                                "text/html",
+                                "UTF-8",
+                                null
+                            )
+                        } else if (!activeUrl.isNullOrBlank() && WebGameBridge.isSafeNavigationUrl(activeUrl)) {
+                            view.loadUrl(activeUrl)
+                        }
+                    } else if (reloadSignal != lastReloadSignal && targetKey != null) {
+                        lastReloadSignal = reloadSignal
+                        if (isBridgeTesterActive) {
+                            view.loadDataWithBaseURL(
+                                WebGameBridge.TESTER_BASE_URL,
+                                WebGameBridge.buildBridgeTesterHtml(),
+                                "text/html",
+                                "UTF-8",
+                                null
+                            )
+                        } else {
+                            view.reload()
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("web_live_game_webview")
+            )
+        }
+
         AnimatedVisibility(
             visible = isPageLoading && pageError == null,
             enter = fadeIn(),
@@ -343,7 +367,6 @@ fun WebLiveGameView(
             )
         }
 
-        // Error overlay when page fails to load
         if (!pageError.isNullOrBlank()) {
             Box(
                 modifier = Modifier

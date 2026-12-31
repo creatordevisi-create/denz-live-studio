@@ -144,6 +144,9 @@ data class WebGameEventStats(
 )
 
 data class WebGameState(
+    val activeGameId: String = "",
+    val activeGameCategory: String = "",
+    val activeGameIsCustom: Boolean = false,
     val activeUrl: String? = null,
     val activeTitle: String = "",
     val isBridgeTesterActive: Boolean = false,
@@ -151,6 +154,9 @@ data class WebGameState(
     val loadProgress: Int = 0,
     val pageError: String? = null,
     val savedGames: List<SavedWebGame> = emptyList(),
+    val moduleUrlOverrides: Map<String, String> = emptyMap(),
+    val pendingModuleSetupId: String? = null,
+    val lastSwitchCount: Int = 0,
     val orientation: WebGameOrientation = WebGameOrientation.PORTRAIT,
     val useDesktopUserAgent: Boolean = false,
     val isWebAudioMuted: Boolean = false,
@@ -176,8 +182,9 @@ data class LiveStudioUiState(
     val currentGiftVideo: QueuedGiftVideo? = null,
     val isTtsGreetingEnabled: Boolean = true,
     val isTtsGiftEnabled: Boolean = true,
+    val isTtsChatReplyEnabled: Boolean = true,
     val isTtsReady: Boolean = false,
-    val activeVoiceLabel: String = "Indonesia (Natural)",
+    val activeVoiceLabel: String = "Aktif • TTS Bawaan HP",
     val isGiftMappingSheetOpen: Boolean = false,
     val streamState: StreamConnectionState = StreamConnectionState.OFFLINE,
     val wsStatus: WebSocketStatus = WebSocketStatus.DISCONNECTED,

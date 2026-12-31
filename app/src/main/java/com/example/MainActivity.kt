@@ -250,6 +250,7 @@ class MainActivity : ComponentActivity() {
                     onAddGiftMapping = studioViewModel::addGiftMapping,
                     onToggleTtsGreeting = studioViewModel::toggleTtsGreeting,
                     onToggleTtsGift = studioViewModel::toggleTtsGift,
+                    onToggleTtsChatReply = studioViewModel::toggleTtsChatReply,
                     onTestAiVoice = studioViewModel::testAiVoice,
                     onOpenSettings = studioViewModel::openSettings,
                     onCloseSettings = studioViewModel::closeSettings,
@@ -265,6 +266,7 @@ class MainActivity : ComponentActivity() {
                     onToggleCleanScreenMode = studioViewModel::toggleCleanScreenMode,
                     // Live Game Web callbacks
                     onOpenWebGameUrl = studioViewModel::openWebGameUrl,
+                    onOpenWebGameModule = studioViewModel::openRegistryWebGame,
                     onOpenWebGameBridgeTester = studioViewModel::openWebGameBridgeTester,
                     onOpenSavedWebGame = studioViewModel::openSavedWebGame,
                     onSaveWebGameBookmark = studioViewModel::saveWebGameBookmark,

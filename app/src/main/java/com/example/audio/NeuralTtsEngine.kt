@@ -54,7 +54,23 @@ data class NeuralTtsStatus(
     val testStatusMessage: String? = null,
     val isTestPlaying: Boolean = false,
     val isTestError: Boolean = false
-)
+) {
+    /**
+     * Unified human-readable status line shared between the Hub TTS card,
+     * StreamSettingsSheet, and NeuralTtsSettingsCard.
+     */
+    fun displayStatusLabel(): String = when {
+        isNeuralActive -> "Aktif • Neural Offline"
+        modelState == NeuralTtsModelState.DOWNLOADING ->
+            "Mengunduh model Neural (${(downloadProgress.coerceIn(0f, 1f) * 100).toInt()}%)…"
+        modelState == NeuralTtsModelState.READY && isNeuralEnabled && !isSherpaLibraryAvailable ->
+            "Fallback TTS HP (Menunggu .aar)"
+        hasEngineError -> activeEngineLabel
+        modelState == NeuralTtsModelState.READY && isNeuralEnabled && !isNeuralActive ->
+            "Menyiapkan Neural Offline…"
+        else -> "Aktif • TTS Bawaan HP"
+    }
+}
 
 /**
  * Mesin suara hybrid offline untuk DenzLiveStudio:

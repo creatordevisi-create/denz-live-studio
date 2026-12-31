@@ -225,17 +225,19 @@ fun WebGameBridgeGuideSheet(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "Daftar Event yang Dikirim ke Web:",
+                        text = stringResource(R.string.webgame_guide_events_header),
                         style = MaterialTheme.typography.labelLarge,
                         color = GiftGold
                     )
                     Text(
-                        text = "• join  — { username, uniqueId, avatarUrl }\n" +
-                            "• chat  — { username, comment, avatarUrl }\n" +
-                            "• gift  — { username, giftName, avatarUrl }\n" +
-                            "• like  — { username, count, avatarUrl }\n" +
-                            "• follow — { username, uniqueId, avatarUrl }\n" +
-                            "• status — { wsStatus, streamState, viewerCount, likeCount }",
+                        text = "• game:switch — { previousGame, activeGame, reason }\n" +
+                            "• live:event [join]   — { username, uniqueId, avatarUrl, activeGame }\n" +
+                            "• live:event [chat]   — { username, comment, avatarUrl, activeGame }\n" +
+                            "• live:event [gift]   — { username, giftName, mediaKind, activeGame }\n" +
+                            "• live:event [gif]    — { username, giftName, mediaKind:'gif', activeGame }\n" +
+                            "• live:event [like]   — { username, count, avatarUrl, activeGame }\n" +
+                            "• live:event [follow] — { username, uniqueId, avatarUrl, activeGame }\n" +
+                            "• bridge:status       — { wsStatus, streamState, viewerCount, likeCount, activeGame }",
                         style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                         color = TextPrimary
                     )

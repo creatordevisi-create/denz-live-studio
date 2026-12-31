@@ -1489,6 +1489,8 @@ fun AudioMixerAndTtsSheet(
     onUpdateAudioMixer: (Float, Float, Float, Boolean) -> Unit,
     onToggleTtsGreeting: (Boolean) -> Unit,
     onToggleTtsGift: (Boolean) -> Unit,
+    isTtsChatReplyEnabled: Boolean = true,
+    onToggleTtsChatReply: (Boolean) -> Unit = {},
     onToggleNeuralTts: (Boolean) -> Unit,
     onDownloadNeuralModel: () -> Unit,
     onRedownloadNeuralModel: () -> Unit,
@@ -1632,6 +1634,34 @@ fun AudioMixerAndTtsSheet(
                             )
                         )
                     }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.webgame_tts_chat_reply_label),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = isTtsChatReplyEnabled,
+                            onCheckedChange = onToggleTtsChatReply,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = StudioCharcoal,
+                                checkedTrackColor = TikTokCyan
+                            )
+                        )
+                    }
+
+                    Text(
+                        text = stringResource(R.string.webgame_tts_priority_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
 
                     HorizontalDivider(color = StudioOutline.copy(alpha = 0.6f))
 

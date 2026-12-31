@@ -89,6 +89,7 @@ import com.example.ui.components.WebGameTestPanelCard
 import com.example.ui.components.WebGameUrlDialog
 import com.example.ui.components.WebLiveGameView
 import com.example.webgame.WebGameBridge
+import com.example.webgame.WebGameRegistry
 import org.json.JSONObject
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -223,6 +224,7 @@ fun LiveStudioScreen(
     onAddGiftMapping: (String) -> Unit,
     onToggleTtsGreeting: (Boolean) -> Unit,
     onToggleTtsGift: (Boolean) -> Unit = {},
+    onToggleTtsChatReply: (Boolean) -> Unit = {},
     onTestAiVoice: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onCloseSettings: () -> Unit,
@@ -237,6 +239,7 @@ fun LiveStudioScreen(
     onSelectCameraEffect: (CameraEffect) -> Unit = {},
     onToggleCleanScreenMode: () -> Unit = {},
     onOpenWebGameUrl: (String) -> Unit = {},
+    onOpenWebGameModule: (String) -> Unit = {},
     onOpenWebGameBridgeTester: () -> Unit = {},
     onOpenSavedWebGame: (com.example.model.SavedWebGame) -> Unit = {},
     onSaveWebGameBookmark: (String, String, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
@@ -442,16 +445,27 @@ fun LiveStudioScreen(
                                     onPageTitleChanged = { title -> onWebGamePageFinished(title) },
                                     onJsSpeakRequest = onWebGameSpeakRequest,
                                     onProvideHostStatusJson = {
+                                        val activeSnapshot = WebGameRegistry.buildActiveSnapshot(
+                                            gameId = uiState.webGame.activeGameId,
+                                            title = uiState.webGame.activeTitle,
+                                            category = uiState.webGame.activeGameCategory,
+                                            url = uiState.webGame.activeUrl,
+                                            isCustom = uiState.webGame.activeGameIsCustom,
+                                            isBridgeTesterActive = uiState.webGame.isBridgeTesterActive,
+                                            orientation = uiState.webGame.orientation
+                                        )
                                         WebGameBridge.buildStatusPayload(
                                             wsStatus = uiState.wsStatus,
                                             streamState = uiState.streamState,
                                             viewerCount = uiState.viewerCount,
                                             likeCount = uiState.likeCount,
-                                            tiktokUsername = uiState.config.tiktokUsername
+                                            tiktokUsername = uiState.config.tiktokUsername,
+                                            activeGame = activeSnapshot
                                         ).toString()
                                     },
                                     onRetryLoad = onReloadWebGame,
                                     onBackToHub = onReturnToWebGameHub,
+                                    activeGameKey = "${uiState.webGame.activeGameId}|${uiState.webGame.lastSwitchCount}|${uiState.webGame.activeUrl.orEmpty()}",
                                     modifier = Modifier.fillMaxSize()
                                 )
 
@@ -566,6 +580,7 @@ fun LiveStudioScreen(
                                 WebGameHubPanel(
                                     uiState = uiState,
                                     onOpenUrl = onOpenWebGameUrl,
+                                    onOpenRegistryModule = onOpenWebGameModule,
                                     onOpenBridgeTester = onOpenWebGameBridgeTester,
                                     onOpenSavedGame = onOpenSavedWebGame,
                                     onDeleteSavedGame = onDeleteSavedWebGame,
@@ -575,7 +590,14 @@ fun LiveStudioScreen(
                                     onToggleDesktopUa = onToggleWebGameDesktopUa,
                                     onToggleTtsGreeting = onToggleTtsGreeting,
                                     onToggleTtsGift = onToggleTtsGift,
+                                    onToggleTtsChatReply = onToggleTtsChatReply,
                                     onTestAiVoice = onTestAiVoice,
+                                    neuralTtsStatus = neuralTtsStatus,
+                                    onToggleNeuralTts = onToggleNeuralTts,
+                                    onDownloadNeuralModel = onDownloadNeuralModel,
+                                    onRedownloadNeuralModel = onRedownloadNeuralModel,
+                                    onCancelNeuralDownload = onCancelNeuralDownload,
+                                    onDeleteNeuralModel = onDeleteNeuralModel,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -861,6 +883,8 @@ fun LiveStudioScreen(
                 onUpdateAudioMixer = onUpdateAudioMixer,
                 onToggleTtsGreeting = onToggleTtsGreeting,
                 onToggleTtsGift = onToggleTtsGift,
+                isTtsChatReplyEnabled = uiState.isTtsChatReplyEnabled,
+                onToggleTtsChatReply = onToggleTtsChatReply,
                 onToggleNeuralTts = onToggleNeuralTts,
                 onDownloadNeuralModel = onDownloadNeuralModel,
                 onRedownloadNeuralModel = onRedownloadNeuralModel,
