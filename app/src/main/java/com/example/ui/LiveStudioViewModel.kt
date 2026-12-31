@@ -6,6 +6,12 @@ import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.apkgames.ApkGamePreferences
+import com.example.apkgames.ApkLaunchResult
+import com.example.apkgames.ApkLauncherState
+import com.example.apkgames.InstalledGameApp
+import com.example.apkgames.InstalledGamesManager
+import com.example.audio.BackgroundTtsBridgeService
 import com.example.audio.IndonesianTtsManager
 import com.example.audio.NeuralTtsEngine
 import com.example.audio.NeuralTtsStatus
@@ -64,6 +70,8 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     private val indonesianTtsManager = IndonesianTtsManager(application.applicationContext, neuralTtsEngine)
     private val voiceRoomManager = VoiceRoomManager(application.applicationContext)
     private val webGamePrefs = WebGamePreferences(application.applicationContext)
+    private val apkGamePrefs = ApkGamePreferences(application.applicationContext)
+    private val installedGamesManager = InstalledGamesManager(application.applicationContext)
 
     private val _uiState = MutableStateFlow(LiveStudioUiState())
     val uiState: StateFlow<LiveStudioUiState> = _uiState.asStateFlow()
@@ -175,6 +183,13 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         val savedTtsGift = webGamePrefs.isTtsGiftEnabled()
         val savedTtsChatReply = webGamePrefs.isTtsChatReplyEnabled()
 
+        val savedApkFavorites = apkGamePrefs.loadFavorites()
+        val savedApkHidden = apkGamePrefs.loadHidden()
+        val savedApkManual = apkGamePrefs.loadManualPackages()
+        val savedShowNonGames = apkGamePrefs.getShowNonGames()
+        val savedKeepFgTts = apkGamePrefs.isKeepForegroundTtsEnabled()
+        val savedShowShareHint = apkGamePrefs.isShowShareScreenHintEnabled()
+
         val savedHostAvatarUrl = loadLivePrefString(KEY_HOST_AVATAR_URL, "")
         _uiState.update { state ->
             state.copy(
@@ -203,10 +218,21 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                     moduleUrlOverrides = savedModuleUrls,
                     orientation = savedWebOrientation,
                     useDesktopUserAgent = savedDesktopUa
+                ),
+                apkLauncher = ApkLauncherState(
+                    favoritePackages = savedApkFavorites,
+                    hiddenPackages = savedApkHidden,
+                    manualPackages = savedApkManual,
+                    showNonGames = savedShowNonGames,
+                    keepForegroundTtsEnabled = savedKeepFgTts,
+                    showShareScreenHint = savedShowShareHint,
+                    isForegroundTtsServiceActive = BackgroundTtsBridgeService.isRunning.value,
+                    activeExternalGameName = BackgroundTtsBridgeService.activeGameName.value
                 )
             )
         }
         voiceRoomManager.updateBaseWsUrl(savedWsUrl)
+        refreshInstalledApkGames()
 
         val savedBgm = audioPrefs.getFloat(KEY_BGM_VOLUME, 0.35f).coerceIn(0f, 1f)
         val savedSfx = audioPrefs.getFloat(KEY_SFX_VOLUME, 0.65f).coerceIn(0f, 1f)
@@ -224,10 +250,36 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
 
         viewModelScope.launch {
             neuralTtsEngine.status.collect { ttsStatus ->
+                val label = ttsStatus.displayStatusLabel()
                 _uiState.update {
                     it.copy(
                         isTtsReady = !ttsStatus.hasEngineError,
-                        activeVoiceLabel = ttsStatus.displayStatusLabel()
+                        activeVoiceLabel = label
+                    )
+                }
+                BackgroundTtsBridgeService.updateIfRunning(
+                    context = getApplication(),
+                    gameName = _uiState.value.apkLauncher.activeExternalGameName,
+                    wsConnected = _uiState.value.wsStatus == WebSocketStatus.CONNECTED,
+                    ttsLabel = label
+                )
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
+                BackgroundTtsBridgeService.isRunning,
+                BackgroundTtsBridgeService.activeGameName
+            ) { running, gameName ->
+                running to gameName
+            }.collect { (running, gameName) ->
+                _uiState.update { state ->
+                    state.copy(
+                        apkLauncher = state.apkLauncher.copy(
+                            isForegroundTtsServiceActive = running,
+                            activeExternalGameName = if (running) gameName ?: state.apkLauncher.activeExternalGameName else null,
+                            activeExternalPackageName = if (running) state.apkLauncher.activeExternalPackageName else null
+                        )
                     )
                 }
             }
@@ -331,7 +383,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                         username = resolvedGift.username,
                         giftName = giftName,
                         isGif = isGif,
-                        activeGameName = activeGame?.name
+                        activeGameName = currentTtsGameContext()
                     )
                 }
 
@@ -394,7 +446,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 if (_uiState.value.isTtsGreetingEnabled) {
                     indonesianTtsManager.speakGreetingIfAllowed(
                         username = resolvedJoin.username,
-                        activeGameName = activeGame?.name
+                        activeGameName = currentTtsGameContext()
                     )
                 }
                 joinBannerJob = launch {
@@ -422,7 +474,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                     indonesianTtsManager.speakChatReplyIfAllowed(
                         username = resolvedChat.username,
                         comment = resolvedChat.comment,
-                        activeGameName = activeGame?.name
+                        activeGameName = currentTtsGameContext()
                     )
                 }
             }
@@ -521,6 +573,14 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             isBridgeTesterActive = wg.isBridgeTesterActive,
             orientation = wg.orientation
         )
+    }
+
+    private fun currentTtsGameContext(): String? {
+        val apk = _uiState.value.apkLauncher
+        if (apk.isForegroundTtsServiceActive && !apk.activeExternalGameName.isNullOrBlank()) {
+            return apk.activeExternalGameName
+        }
+        return currentActiveGame()?.name ?: apk.activeExternalGameName
     }
 
     private fun emitGameSwitch(previous: ActiveGameSnapshot?, next: ActiveGameSnapshot?, reason: String) {
@@ -695,6 +755,10 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                     isUrlDialogOpen = false,
                     pendingModuleSetupId = null,
                     lastSwitchCount = state.webGame.lastSwitchCount + 1
+                ),
+                apkLauncher = state.apkLauncher.copy(
+                    activeExternalGameName = if (state.apkLauncher.isForegroundTtsServiceActive) title else null,
+                    activeExternalPackageName = null
                 ),
                 statusMessage = "Membuka $title"
             )
@@ -972,6 +1036,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
 
     fun onHostResume() {
         neuralTtsEngine.refreshModelState()
+        refreshInstalledApkGames()
         if (_uiState.value.streamMode == StreamMode.CAMERA) {
             liveStreamManager.onHostResume()
         }
@@ -980,6 +1045,215 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     fun onHostPause() {
         if (_uiState.value.streamMode == StreamMode.CAMERA) {
             liveStreamManager.onHostPause()
+        }
+    }
+
+    // --- Installed APK Game Launcher controls ---
+
+    fun refreshInstalledApkGames() {
+        _uiState.update { it.copy(apkLauncher = it.apkLauncher.copy(isLoading = true)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = _uiState.value.apkLauncher
+            val apps = installedGamesManager.queryLaunchableApps(
+                favoritePackages = current.favoritePackages,
+                hiddenPackages = current.hiddenPackages,
+                manualPackages = current.manualPackages
+            )
+            _uiState.update { state ->
+                state.copy(
+                    apkLauncher = state.apkLauncher.copy(
+                        apps = apps,
+                        isLoading = false
+                    )
+                )
+            }
+        }
+    }
+
+    fun toggleApkFavorite(packageName: String) {
+        val current = _uiState.value.apkLauncher.favoritePackages.toMutableSet()
+        if (!current.add(packageName)) {
+            current.remove(packageName)
+        }
+        apkGamePrefs.saveFavorites(current)
+        _uiState.update { state ->
+            val updatedApps = InstalledGamesManager.sortInstalledApps(
+                state.apkLauncher.apps.map { app ->
+                    if (app.packageName == packageName) app.copy(isFavorite = packageName in current) else app
+                }
+            )
+            state.copy(
+                apkLauncher = state.apkLauncher.copy(
+                    favoritePackages = current,
+                    apps = updatedApps
+                )
+            )
+        }
+    }
+
+    fun toggleApkHidden(packageName: String) {
+        val current = _uiState.value.apkLauncher.hiddenPackages.toMutableSet()
+        if (!current.add(packageName)) {
+            current.remove(packageName)
+        }
+        apkGamePrefs.saveHidden(current)
+        _uiState.update { state ->
+            val updatedApps = state.apkLauncher.apps.map { app ->
+                if (app.packageName == packageName) app.copy(isHidden = packageName in current) else app
+            }
+            state.copy(
+                apkLauncher = state.apkLauncher.copy(
+                    hiddenPackages = current,
+                    apps = updatedApps
+                ),
+                statusMessage = if (packageName in current) "Aplikasi disembunyikan dari daftar" else "Aplikasi ditampilkan kembali"
+            )
+        }
+    }
+
+    fun restoreHiddenApkGames() {
+        apkGamePrefs.saveHidden(emptySet())
+        _uiState.update { state ->
+            state.copy(
+                apkLauncher = state.apkLauncher.copy(
+                    hiddenPackages = emptySet(),
+                    apps = state.apkLauncher.apps.map { it.copy(isHidden = false) }
+                ),
+                statusMessage = "Semua aplikasi tersembunyi ditampilkan kembali"
+            )
+        }
+    }
+
+    fun addManualApkPackage(rawPackage: String, rawLabel: String) {
+        val pkg = rawPackage.trim()
+        if (!InstalledGamesManager.isValidPackageName(pkg)) {
+            _uiState.update { it.copy(statusMessage = "Format nama paket tidak valid (contoh: com.example.game)") }
+            return
+        }
+        val cleanLabel = rawLabel.trim().take(40)
+        val updatedManual = _uiState.value.apkLauncher.manualPackages.toMutableMap()
+        updatedManual[pkg] = cleanLabel
+        apkGamePrefs.saveManualPackages(updatedManual)
+
+        val updatedHidden = _uiState.value.apkLauncher.hiddenPackages - pkg
+        if (updatedHidden.size != _uiState.value.apkLauncher.hiddenPackages.size) {
+            apkGamePrefs.saveHidden(updatedHidden)
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                apkLauncher = state.apkLauncher.copy(
+                    manualPackages = updatedManual,
+                    hiddenPackages = updatedHidden
+                ),
+                statusMessage = "Paket $pkg ditambahkan ke daftar"
+            )
+        }
+        refreshInstalledApkGames()
+    }
+
+    fun toggleApkShowNonGames(show: Boolean) {
+        apkGamePrefs.setShowNonGames(show)
+        _uiState.update { state ->
+            state.copy(apkLauncher = state.apkLauncher.copy(showNonGames = show))
+        }
+    }
+
+    fun toggleApkKeepForegroundTts(enabled: Boolean) {
+        apkGamePrefs.setKeepForegroundTtsEnabled(enabled)
+        _uiState.update { state ->
+            state.copy(apkLauncher = state.apkLauncher.copy(keepForegroundTtsEnabled = enabled))
+        }
+        if (!enabled && _uiState.value.apkLauncher.isForegroundTtsServiceActive) {
+            stopBackgroundTtsService()
+        }
+    }
+
+    fun toggleApkShowShareScreenHint(enabled: Boolean) {
+        apkGamePrefs.setShowShareScreenHintEnabled(enabled)
+        _uiState.update { state ->
+            state.copy(apkLauncher = state.apkLauncher.copy(showShareScreenHint = enabled))
+        }
+    }
+
+    fun launchApkGame(app: InstalledGameApp, liveMode: Boolean) {
+        val state = _uiState.value
+        val wasServiceRunning = state.apkLauncher.isForegroundTtsServiceActive
+        val shouldStartFgTts = liveMode || state.apkLauncher.keepForegroundTtsEnabled
+        val startedService = if (shouldStartFgTts) {
+            // Start FGS while DenzLiveStudio is still in foreground (Android 12+ requirement)
+            BackgroundTtsBridgeService.start(
+                context = getApplication(),
+                gameName = app.label,
+                wsConnected = state.wsStatus == WebSocketStatus.CONNECTED,
+                ttsLabel = neuralTtsEngine.status.value.displayStatusLabel()
+            )
+        } else {
+            false
+        }
+
+        when (val result = installedGamesManager.launchApp(app.packageName)) {
+            is ApkLaunchResult.Success -> {
+                if (shouldStartFgTts) {
+                    val message = if (liveMode && state.apkLauncher.showShareScreenHint) {
+                        getApplication<Application>().getString(R.string.apk_share_hint_message, app.label)
+                    } else if (startedService) {
+                        "Membuka ${app.label} — TTS Latar & WS Railway tetap aktif"
+                    } else {
+                        "Membuka ${app.label} (izinkan notifikasi agar TTS latar stabil)"
+                    }
+                    _uiState.update { s ->
+                        s.copy(
+                            apkLauncher = s.apkLauncher.copy(
+                                activeExternalGameName = app.label,
+                                activeExternalPackageName = app.packageName,
+                                isForegroundTtsServiceActive = startedService
+                            ),
+                            statusMessage = message
+                        )
+                    }
+                } else {
+                    _uiState.update { s ->
+                        s.copy(
+                            apkLauncher = s.apkLauncher.copy(
+                                activeExternalGameName = app.label,
+                                activeExternalPackageName = app.packageName
+                            ),
+                            statusMessage = "Membuka ${app.label}"
+                        )
+                    }
+                }
+            }
+            is ApkLaunchResult.NotInstalled -> {
+                if (!wasServiceRunning && startedService) {
+                    BackgroundTtsBridgeService.stop(getApplication())
+                }
+                _uiState.update {
+                    it.copy(statusMessage = "Aplikasi ${app.label} (${result.packageName}) belum terpasang di HP ini")
+                }
+            }
+            is ApkLaunchResult.Failed -> {
+                if (!wasServiceRunning && startedService) {
+                    BackgroundTtsBridgeService.stop(getApplication())
+                }
+                _uiState.update {
+                    it.copy(statusMessage = "Gagal membuka ${app.label}: ${result.reason}")
+                }
+            }
+        }
+    }
+
+    fun stopBackgroundTtsService() {
+        BackgroundTtsBridgeService.stop(getApplication())
+        _uiState.update { state ->
+            state.copy(
+                apkLauncher = state.apkLauncher.copy(
+                    isForegroundTtsServiceActive = false,
+                    activeExternalGameName = null,
+                    activeExternalPackageName = null
+                ),
+                statusMessage = "Layanan TTS latar dihentikan"
+            )
         }
     }
 
@@ -1661,6 +1935,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         voiceRoomManager.release()
         webSocketManager.release()
         StreamForegroundService.stop(getApplication())
+        BackgroundTtsBridgeService.stop(getApplication())
     }
 
     private data class WsSnapshot(

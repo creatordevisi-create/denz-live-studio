@@ -110,6 +110,16 @@ fun WebGameHubPanel(
     onRedownloadNeuralModel: () -> Unit = {},
     onCancelNeuralDownload: () -> Unit = {},
     onDeleteNeuralModel: () -> Unit = {},
+    onRefreshApkGames: () -> Unit = {},
+    onLaunchApkGame: (com.example.apkgames.InstalledGameApp, Boolean) -> Unit = { _, _ -> },
+    onToggleApkFavorite: (String) -> Unit = {},
+    onToggleApkHidden: (String) -> Unit = {},
+    onRestoreApkHidden: () -> Unit = {},
+    onAddManualApkPackage: (String, String) -> Unit = { _, _ -> },
+    onToggleApkShowNonGames: (Boolean) -> Unit = {},
+    onToggleApkKeepForegroundTts: (Boolean) -> Unit = {},
+    onToggleApkShareScreenHint: (Boolean) -> Unit = {},
+    onStopBackgroundTts: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val webState = uiState.webGame
@@ -381,6 +391,22 @@ fun WebGameHubPanel(
                 }
             }
         }
+
+        // Installed APK Game Launcher right below Multi-Game Web Hub
+        ApkGameLauncherCard(
+            apkState = uiState.apkLauncher,
+            onRefresh = onRefreshApkGames,
+            onLaunchApp = onLaunchApkGame,
+            onToggleFavorite = onToggleApkFavorite,
+            onToggleHidden = onToggleApkHidden,
+            onRestoreHidden = onRestoreApkHidden,
+            onAddManualPackage = onAddManualApkPackage,
+            onToggleShowNonGames = onToggleApkShowNonGames,
+            onToggleKeepForegroundTts = onToggleApkKeepForegroundTts,
+            onToggleShareScreenHint = onToggleApkShareScreenHint,
+            onStopBackgroundTts = onStopBackgroundTts,
+            modifier = Modifier.fillMaxWidth()
+        )
 
         // Quick display & compatibility settings
         Surface(

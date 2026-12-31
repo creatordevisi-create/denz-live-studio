@@ -204,7 +204,8 @@ data class LiveStudioUiState(
     val statusMessage: String? = null,
     val isSettingsSheetOpen: Boolean = false,
     val isCleanScreenMode: Boolean = false,
-    val webGame: WebGameState = WebGameState()
+    val webGame: WebGameState = WebGameState(),
+    val apkLauncher: com.example.apkgames.ApkLauncherState = com.example.apkgames.ApkLauncherState()
 )
 
 fun defaultGiftMappings(): List<GiftVideoMapping> = listOf(

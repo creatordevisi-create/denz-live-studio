@@ -148,6 +148,16 @@ fun DenzHomeDashboard(
     onSimulateGift: () -> Unit,
     onSimulateLike: () -> Unit,
     onSimulateJoin: () -> Unit,
+    onRefreshApkGames: () -> Unit = {},
+    onLaunchApkGame: (com.example.apkgames.InstalledGameApp, Boolean) -> Unit = { _, _ -> },
+    onToggleApkFavorite: (String) -> Unit = {},
+    onToggleApkHidden: (String) -> Unit = {},
+    onRestoreApkHidden: () -> Unit = {},
+    onAddManualApkPackage: (String, String) -> Unit = { _, _ -> },
+    onToggleApkShowNonGames: (Boolean) -> Unit = {},
+    onToggleApkKeepForegroundTts: (Boolean) -> Unit = {},
+    onToggleApkShareScreenHint: (Boolean) -> Unit = {},
+    onStopBackgroundTts: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showWsDialog by rememberSaveable { mutableStateOf(false) }
@@ -198,6 +208,22 @@ fun DenzHomeDashboard(
                 hasActiveUrl = !uiState.webGame.activeUrl.isNullOrBlank() || uiState.webGame.isBridgeTesterActive,
                 savedCount = uiState.webGame.savedGames.size,
                 onOpenWebGame = onOpenWebGame,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // 4b. Kartu Peluncur Aplikasi Game (APK terpasang)
+            ApkGameLauncherCard(
+                apkState = uiState.apkLauncher,
+                onRefresh = onRefreshApkGames,
+                onLaunchApp = onLaunchApkGame,
+                onToggleFavorite = onToggleApkFavorite,
+                onToggleHidden = onToggleApkHidden,
+                onRestoreHidden = onRestoreApkHidden,
+                onAddManualPackage = onAddManualApkPackage,
+                onToggleShowNonGames = onToggleApkShowNonGames,
+                onToggleKeepForegroundTts = onToggleApkKeepForegroundTts,
+                onToggleShareScreenHint = onToggleApkShareScreenHint,
+                onStopBackgroundTts = onStopBackgroundTts,
                 modifier = Modifier.fillMaxWidth()
             )
 

@@ -258,6 +258,16 @@ fun LiveStudioScreen(
     onToggleWebGameTestPanel: () -> Unit = {},
     onWebGamePageLoading: (Int) -> Unit = {},
     onWebGamePageFinished: (String?) -> Unit = {},
+    onRefreshApkGames: () -> Unit = {},
+    onLaunchApkGame: (com.example.apkgames.InstalledGameApp, Boolean) -> Unit = { _, _ -> },
+    onToggleApkFavorite: (String) -> Unit = {},
+    onToggleApkHidden: (String) -> Unit = {},
+    onRestoreApkHidden: () -> Unit = {},
+    onAddManualApkPackage: (String, String) -> Unit = { _, _ -> },
+    onToggleApkShowNonGames: (Boolean) -> Unit = {},
+    onToggleApkKeepForegroundTts: (Boolean) -> Unit = {},
+    onToggleApkShareScreenHint: (Boolean) -> Unit = {},
+    onStopBackgroundTts: () -> Unit = {},
     onWebGamePageError: (String) -> Unit = {},
     onWebGameSpeakRequest: (String) -> Unit = {},
     neuralTtsStatus: NeuralTtsStatus = NeuralTtsStatus(),
@@ -598,6 +608,16 @@ fun LiveStudioScreen(
                                     onRedownloadNeuralModel = onRedownloadNeuralModel,
                                     onCancelNeuralDownload = onCancelNeuralDownload,
                                     onDeleteNeuralModel = onDeleteNeuralModel,
+                                    onRefreshApkGames = onRefreshApkGames,
+                                    onLaunchApkGame = onLaunchApkGame,
+                                    onToggleApkFavorite = onToggleApkFavorite,
+                                    onToggleApkHidden = onToggleApkHidden,
+                                    onRestoreApkHidden = onRestoreApkHidden,
+                                    onAddManualApkPackage = onAddManualApkPackage,
+                                    onToggleApkShowNonGames = onToggleApkShowNonGames,
+                                    onToggleApkKeepForegroundTts = onToggleApkKeepForegroundTts,
+                                    onToggleApkShareScreenHint = onToggleApkShareScreenHint,
+                                    onStopBackgroundTts = onStopBackgroundTts,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -666,7 +686,17 @@ fun LiveStudioScreen(
                             onSimulateComment = onSimulateComment,
                             onSimulateGift = onSimulateGift,
                             onSimulateLike = onSimulateLike,
-                            onSimulateJoin = onSimulateJoin
+                            onSimulateJoin = onSimulateJoin,
+                            onRefreshApkGames = onRefreshApkGames,
+                            onLaunchApkGame = onLaunchApkGame,
+                            onToggleApkFavorite = onToggleApkFavorite,
+                            onToggleApkHidden = onToggleApkHidden,
+                            onRestoreApkHidden = onRestoreApkHidden,
+                            onAddManualApkPackage = onAddManualApkPackage,
+                            onToggleApkShowNonGames = onToggleApkShowNonGames,
+                            onToggleApkKeepForegroundTts = onToggleApkKeepForegroundTts,
+                            onToggleApkShareScreenHint = onToggleApkShareScreenHint,
+                            onStopBackgroundTts = onStopBackgroundTts
                         )
 
                         AnimatedVisibility(

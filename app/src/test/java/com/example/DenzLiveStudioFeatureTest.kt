@@ -386,4 +386,71 @@ class DenzLiveStudioFeatureTest {
         assertTrue(savedGameMode)
         assertFalse(savedFloating)
     }
+
+    @Test
+    fun `apk game launcher validates packages detects games and filters favorites and hidden apps`() {
+        assertTrue(com.example.apkgames.InstalledGamesManager.isValidPackageName("com.example.pjl"))
+        assertFalse(com.example.apkgames.InstalledGamesManager.isValidPackageName("not a package"))
+        assertFalse(com.example.apkgames.InstalledGamesManager.isValidPackageName("single"))
+
+        assertTrue(
+            com.example.apkgames.InstalledGamesManager.looksLikeGameByName(
+                "com.maleo.bussimulatorid",
+                "Bus Simulator Indonesia"
+            )
+        )
+        assertFalse(
+            com.example.apkgames.InstalledGamesManager.looksLikeGameByName(
+                "com.android.calculator2",
+                "Kalkulator"
+            )
+        )
+
+        val apps = listOf(
+            com.example.apkgames.InstalledGameApp(
+                packageName = "com.android.calculator2",
+                label = "Kalkulator",
+                isLikelyGame = false
+            ),
+            com.example.apkgames.InstalledGameApp(
+                packageName = "com.example.hidden",
+                label = "Hidden Game",
+                isLikelyGame = true,
+                isHidden = true
+            ),
+            com.example.apkgames.InstalledGameApp(
+                packageName = "com.example.race",
+                label = "Beta Race",
+                isLikelyGame = true
+            ),
+            com.example.apkgames.InstalledGameApp(
+                packageName = "com.example.pjl",
+                label = "PJL Simulator",
+                isLikelyGame = true,
+                isFavorite = true
+            )
+        )
+
+        val gamesOnly = com.example.apkgames.InstalledGamesManager.filterVisibleApps(
+            apps = apps,
+            showNonGames = false
+        )
+        assertEquals(listOf("com.example.pjl", "com.example.race"), gamesOnly.map { it.packageName })
+
+        val allVisible = com.example.apkgames.InstalledGamesManager.filterVisibleApps(
+            apps = apps,
+            showNonGames = true
+        )
+        assertEquals(
+            listOf("com.example.pjl", "com.example.race", "com.android.calculator2"),
+            allVisible.map { it.packageName }
+        )
+
+        val searched = com.example.apkgames.InstalledGamesManager.filterVisibleApps(
+            apps = apps,
+            showNonGames = true,
+            query = "kalku"
+        )
+        assertEquals(listOf("com.android.calculator2"), searched.map { it.packageName })
+    }
 }
