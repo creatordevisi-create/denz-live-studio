@@ -96,6 +96,18 @@ class WebGamePreferences(context: Context) {
         prefs.edit().putBoolean(KEY_TTS_CHAT_REPLY, enabled).apply()
     }
 
+    fun isTtsReadCommentEnabled(): Boolean = prefs.getBoolean(KEY_TTS_READ_COMMENT, true)
+
+    fun setTtsReadCommentEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_TTS_READ_COMMENT, enabled).apply()
+    }
+
+    fun isTtsCtaEnabled(): Boolean = prefs.getBoolean(KEY_TTS_CTA, true)
+
+    fun setTtsCtaEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_TTS_CTA, enabled).apply()
+    }
+
     fun loadModuleUrlOverrides(): Map<String, String> {
         val raw = prefs.getString(KEY_MODULE_URLS, null) ?: return emptyMap()
         return try {
@@ -138,6 +150,8 @@ class WebGamePreferences(context: Context) {
         private const val KEY_TTS_GREETING = "tts_greeting"
         private const val KEY_TTS_GIFT = "tts_gift"
         private const val KEY_TTS_CHAT_REPLY = "tts_chat_reply"
+        private const val KEY_TTS_READ_COMMENT = "tts_read_comment"
+        private const val KEY_TTS_CTA = "tts_cta"
         private const val MAX_SAVED_GAMES = 15
     }
 }

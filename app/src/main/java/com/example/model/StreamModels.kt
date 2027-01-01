@@ -11,6 +11,7 @@ data class TikTokComment(
     val isJoin: Boolean = false,
     val giftName: String? = null,
     val coinValue: Int = 0,
+    val repeatCount: Int = 1,
     val timestamp: Long = System.currentTimeMillis(),
     val uniqueId: String = ""
 )
@@ -99,6 +100,85 @@ data class WsLogEntry(
     val message: String,
     val isError: Boolean = false
 )
+
+data class EventDropLog(
+    val id: String = UUID.randomUUID().toString(),
+    val time: String,
+    val eventType: String,
+    val reason: String,
+    val detail: String = "",
+    val isFallback: Boolean = false
+)
+
+data class EventTelemetryState(
+    val joinCount: Int = 0,
+    val chatCount: Int = 0,
+    val giftCount: Int = 0,
+    val gifCount: Int = 0,
+    val ctaCount: Int = 0,
+    val ttsEnqueuedCount: Int = 0,
+    val ttsDroppedCount: Int = 0,
+    val llmFallbackCount: Int = 0,
+    val isBoundToForegroundService: Boolean = false,
+    val activeListenerOwner: String = "Standby",
+    val isRoomConnected: Boolean = false,
+    val isWaitingForRoomEvents: Boolean = false,
+    val recentDropLogs: List<EventDropLog> = emptyList()
+) {
+    fun withEventCounted(eventType: String): EventTelemetryState = when (eventType) {
+        "join" -> copy(joinCount = joinCount + 1)
+        "chat" -> copy(chatCount = chatCount + 1)
+        "gif" -> copy(giftCount = giftCount + 1, gifCount = gifCount + 1)
+        "gift" -> copy(giftCount = giftCount + 1)
+        "cta" -> copy(ctaCount = ctaCount + 1)
+        else -> this
+    }
+
+    fun withEnqueued(
+        time: String,
+        eventType: String,
+        usedFallback: Boolean = false,
+        fallbackReason: String? = null,
+        detail: String = ""
+    ): EventTelemetryState {
+        val nextLogs = if (usedFallback && !fallbackReason.isNullOrBlank()) {
+            (recentDropLogs + EventDropLog(
+                time = time,
+                eventType = eventType,
+                reason = fallbackReason,
+                detail = detail,
+                isFallback = true
+            )).takeLast(MAX_DROP_LOGS)
+        } else {
+            recentDropLogs
+        }
+        return copy(
+            ttsEnqueuedCount = ttsEnqueuedCount + 1,
+            llmFallbackCount = if (usedFallback) llmFallbackCount + 1 else llmFallbackCount,
+            recentDropLogs = nextLogs
+        )
+    }
+
+    fun withDropped(
+        time: String,
+        eventType: String,
+        reason: String,
+        detail: String = ""
+    ): EventTelemetryState = copy(
+        ttsDroppedCount = ttsDroppedCount + 1,
+        recentDropLogs = (recentDropLogs + EventDropLog(
+            time = time,
+            eventType = eventType,
+            reason = reason,
+            detail = detail,
+            isFallback = false
+        )).takeLast(MAX_DROP_LOGS)
+    )
+
+    companion object {
+        const val MAX_DROP_LOGS = 12
+    }
+}
 
 data class TikTokJoinEvent(
     val id: String = UUID.randomUUID().toString(),
@@ -200,6 +280,7 @@ data class LiveStudioUiState(
     val isCameraEffectsSheetOpen: Boolean = false,
     val comments: List<TikTokComment> = emptyList(),
     val activeGiftEvent: TikTokComment? = null,
+    val activeGiftDisplay: com.example.overlay.ActiveGiftDisplay? = null,
     val activeJoinGreeting: String? = null,
     val activeJoinAvatarUrl: String? = null,
     val giftVideoMappings: List<GiftVideoMapping> = defaultGiftMappings(),
@@ -207,7 +288,9 @@ data class LiveStudioUiState(
     val currentGiftVideo: QueuedGiftVideo? = null,
     val isTtsGreetingEnabled: Boolean = true,
     val isTtsGiftEnabled: Boolean = true,
+    val isTtsReadCommentEnabled: Boolean = true,
     val isTtsChatReplyEnabled: Boolean = true,
+    val isTtsCtaEnabled: Boolean = true,
     val isTtsReady: Boolean = false,
     val activeVoiceLabel: String = "Aktif • TTS Bawaan HP",
     val isGiftMappingSheetOpen: Boolean = false,
@@ -231,7 +314,8 @@ data class LiveStudioUiState(
     val isSettingsSheetOpen: Boolean = false,
     val isCleanScreenMode: Boolean = false,
     val webGame: WebGameState = WebGameState(),
-    val apkLauncher: com.example.apkgames.ApkLauncherState = com.example.apkgames.ApkLauncherState()
+    val apkLauncher: com.example.apkgames.ApkLauncherState = com.example.apkgames.ApkLauncherState(),
+    val eventTelemetry: EventTelemetryState = EventTelemetryState()
 )
 
 fun defaultGiftMappings(): List<GiftVideoMapping> = listOf(

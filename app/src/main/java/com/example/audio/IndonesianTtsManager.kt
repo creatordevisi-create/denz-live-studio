@@ -1,7 +1,36 @@
 package com.example.audio
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+
+/**
+ * Structured outcome of attempting to enqueue an event into the unified priority TTS queue.
+ */
+sealed class TtsDispatchResult {
+    data class Enqueued(
+        val kind: String,
+        val text: String,
+        val usedFallback: Boolean = false,
+        val fallbackReason: String? = null
+    ) : TtsDispatchResult()
+
+    data class Dropped(
+        val kind: String,
+        val reason: String
+    ) : TtsDispatchResult()
+}
+
+/**
+ * Deterministic result of resolving a chat reply via optional AI/LLM provider
+ * with automatic fallback to reading the viewer's comment aloud.
+ */
+data class ResolvedChatReply(
+    val text: String,
+    val usedFallback: Boolean,
+    val fallbackReason: String?
+)
 
 /**
  * Unified priority queue for natural Indonesian AI Voice powered by [NeuralTtsEngine]
@@ -24,6 +53,8 @@ class IndonesianTtsManager(
     private var isMuted = false
     private var lastCustomSpeakAtMs = 0L
     private var lastChatReplyAtMs = 0L
+    private var lastCtaAtMs = 0L
+    private var lastGiftActivityAtMs = 0L
 
     private val pendingQueue = mutableListOf<QueuedUtterance>()
     private val recentlyGreetedMs = LinkedHashMap<String, Long>()
@@ -54,6 +85,17 @@ class IndonesianTtsManager(
             "Terima kasih banyak %1\$s untuk GIF %2\$s%3\$s!",
             "Wah keren banget! Makasih %1\$s sudah kirim GIF %2\$s%3\$s!",
             "Mantap %1\$s! Terima kasih animasi GIF %2\$s%3\$s!"
+        )
+    )
+
+    private val ctaDeck = NoRepeatDeck(
+        listOf(
+            "Yang lagi asyik nonton %s, boleh banget bantu tap-tap layar pelan-pelan ya, biar makin rame!",
+            "Kalau seru lihat %s, jangan lupa follow akunnya dulu ya biar nggak ketinggalan live berikutnya.",
+            "Yuk ramaikan %s bareng-bareng! Cukup tap layar dan sapa di komentar, aku baca satu-satu nih.",
+            "Baru mampir di %s? Salam kenal ya! Boleh bantu follow dan tap-tap biar room kita makin hangat.",
+            "Makasih ya buat yang sudah nemenin dari tadi di %s! Bantu tap-tap layar yuk kalau lagi santai.",
+            "Biar nggak ketinggalan momen seru di %s, pencet follow dulu yuk, terus tulis di komen dari kota mana!"
         )
     )
 
@@ -107,7 +149,12 @@ class IndonesianTtsManager(
     fun speakGreetingIfAllowed(
         username: String,
         activeGameName: String? = null
-    ): Boolean {
+    ): Boolean = speakGreetingWithResult(username, activeGameName) is TtsDispatchResult.Enqueued
+
+    fun speakGreetingWithResult(
+        username: String,
+        activeGameName: String? = null
+    ): TtsDispatchResult {
         val cleanName = sanitizeDisplayName(username)
         val userKey = cleanName.lowercase(Locale.ROOT)
         val gameLabel = sanitizeGameContext(activeGameName)
@@ -115,13 +162,12 @@ class IndonesianTtsManager(
         val sentence: String
 
         synchronized(lock) {
-            if (isMuted) return false
+            if (isMuted) return TtsDispatchResult.Dropped(KIND_JOIN, DROP_MUTE)
             pruneExpired(recentlyGreetedMs, now, USER_DEDUPE_WINDOW_MS)
             val lastUserTime = recentlyGreetedMs[userKey]
             if (lastUserTime != null && now - lastUserTime < USER_DEDUPE_WINDOW_MS) {
-                return false
+                return TtsDispatchResult.Dropped(KIND_JOIN, DROP_COOLDOWN_USER)
             }
-            recentlyGreetedMs[userKey] = now
 
             val template = joinDeck.next()
             sentence = if (template.count { it == '%' } >= 2) {
@@ -129,11 +175,17 @@ class IndonesianTtsManager(
             } else {
                 String.format(ID_LOCALE, template, cleanName)
             }
-            enqueueLocked(QueuedUtterance(text = sentence, priority = PRIORITY_GREETING, kind = SpeechKind.GREETING))
+            val added = enqueueLocked(
+                QueuedUtterance(text = sentence, priority = PRIORITY_GREETING, kind = SpeechKind.GREETING)
+            )
+            if (!added) {
+                return TtsDispatchResult.Dropped(KIND_JOIN, DROP_QUEUE_FULL)
+            }
+            recentlyGreetedMs[userKey] = now
         }
 
         drainNextIfIdle()
-        return true
+        return TtsDispatchResult.Enqueued(kind = KIND_JOIN, text = sentence)
     }
 
     /**
@@ -145,7 +197,15 @@ class IndonesianTtsManager(
         giftName: String,
         isGif: Boolean = false,
         activeGameName: String? = null
-    ): Boolean {
+    ): Boolean = speakGiftThankYouWithResult(username, giftName, isGif, activeGameName) is TtsDispatchResult.Enqueued
+
+    fun speakGiftThankYouWithResult(
+        username: String,
+        giftName: String,
+        isGif: Boolean = false,
+        activeGameName: String? = null
+    ): TtsDispatchResult {
+        val eventKind = if (isGif) KIND_GIF else KIND_GIFT
         val cleanName = sanitizeDisplayName(username)
         val cleanItem = sanitizeGiftLabel(giftName, isGif)
         val gameSuffix = activeGameName?.trim()?.takeIf { it.isNotBlank() }?.let {
@@ -155,8 +215,16 @@ class IndonesianTtsManager(
         val sentence = String.format(ID_LOCALE, template, cleanName, cleanItem, gameSuffix)
 
         synchronized(lock) {
-            if (isMuted) return false
-            enqueueLocked(QueuedUtterance(text = sentence, priority = PRIORITY_GIFT_GIF, kind = SpeechKind.GIFT_GIF))
+            if (isMuted) return TtsDispatchResult.Dropped(eventKind, DROP_MUTE)
+            val added = enqueueLocked(
+                QueuedUtterance(text = sentence, priority = PRIORITY_GIFT_GIF, kind = SpeechKind.GIFT_GIF)
+            )
+            if (!added) {
+                return TtsDispatchResult.Dropped(eventKind, DROP_QUEUE_FULL)
+            }
+            lastGiftActivityAtMs = System.currentTimeMillis()
+            // Drop any pending low-priority CTA when a gift/GIF arrives
+            pendingQueue.removeAll { it.priority <= PRIORITY_CTA }
             if (isSpeaking && currentSpeakingPriority < PRIORITY_GIFT_GIF) {
                 isSpeaking = false
                 currentSpeakingPriority = 0
@@ -165,7 +233,7 @@ class IndonesianTtsManager(
         }
 
         drainNextIfIdle()
-        return true
+        return TtsDispatchResult.Enqueued(kind = eventKind, text = sentence)
     }
 
     /**
@@ -179,29 +247,197 @@ class IndonesianTtsManager(
     ): Boolean {
         val cleanComment = sanitizeChatComment(comment) ?: return false
         val cleanName = sanitizeDisplayName(username)
-        val userKey = cleanName.lowercase(Locale.ROOT)
-        val now = System.currentTimeMillis()
-        val sentence = formatChatReply(cleanName, cleanComment, activeGameName)
+        val resolved = resolveChatReplyText(
+            username = cleanName,
+            comment = cleanComment,
+            activeGameName = activeGameName,
+            aiReply = null,
+            aiFailureReason = null
+        )
+        return enqueueChatReplyInternal(cleanName, resolved) is TtsDispatchResult.Enqueued
+    }
 
+    /**
+     * Attempts an optional AI/LLM chat reply under [timeoutMs]; if the provider is absent,
+     * throws, returns blank, or times out, automatically falls back to reading the viewer's
+     * comment aloud ("bacakan komen").
+     */
+    suspend fun speakChatReplyWithFallback(
+        username: String,
+        comment: String,
+        activeGameName: String? = null,
+        smartReplyEnabled: Boolean = true,
+        readCommentEnabled: Boolean = true,
+        aiReplyProvider: (suspend (username: String, comment: String, activeGameName: String) -> String?)? = null,
+        timeoutMs: Long = LLM_REPLY_TIMEOUT_MS
+    ): TtsDispatchResult {
+        if (!smartReplyEnabled && !readCommentEnabled) {
+            return TtsDispatchResult.Dropped(KIND_CHAT, DROP_TOGGLE_OFF)
+        }
+        val cleanComment = sanitizeChatComment(comment)
+            ?: return TtsDispatchResult.Dropped(KIND_CHAT, DROP_FILTER_TEXT)
+        val cleanName = sanitizeDisplayName(username)
+        val gameLabel = sanitizeGameContext(activeGameName)
+
+        // Check mute / debounce / cooldown BEFORE spending time calling an AI/LLM provider
+        val precheckDrop = checkChatEligibility(cleanName)
+        if (precheckDrop != null) {
+            return TtsDispatchResult.Dropped(KIND_CHAT, precheckDrop)
+        }
+
+        // If only "Baca Komen" is enabled, skip AI and read the comment directly
+        if (!smartReplyEnabled && readCommentEnabled) {
+            val readOnly = resolveChatReplyText(
+                username = cleanName,
+                comment = cleanComment,
+                activeGameName = gameLabel,
+                aiReply = null,
+                aiFailureReason = FALLBACK_READ_COMMENT,
+                preferSmartTemplate = false
+            )
+            return enqueueChatReplyInternal(cleanName, readOnly)
+        }
+
+        var aiReply: String? = null
+        var failureReason: String? = null
+        if (aiReplyProvider != null) {
+            try {
+                val response = withTimeoutOrNull(timeoutMs) {
+                    aiReplyProvider(cleanName, cleanComment, gameLabel)
+                }
+                if (response == null) {
+                    failureReason = FALLBACK_LLM_TIMEOUT
+                } else if (response.isBlank()) {
+                    failureReason = FALLBACK_READ_COMMENT
+                } else {
+                    aiReply = response
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Throwable) {
+                failureReason = FALLBACK_LLM_ERROR
+            }
+        } else {
+            failureReason = FALLBACK_SMART_TEMPLATE
+        }
+
+        val resolved = resolveChatReplyText(
+            username = cleanName,
+            comment = cleanComment,
+            activeGameName = gameLabel,
+            aiReply = aiReply,
+            aiFailureReason = failureReason,
+            preferSmartTemplate = true,
+            allowReadCommentFallback = readCommentEnabled
+        )
+        return enqueueChatReplyInternal(cleanName, resolved)
+    }
+
+    /**
+     * Priority 4 (Lowest): Natural Indonesian Tap-Screen & Follow CTA.
+     * Automatically paused during active/recent Gift/GIF moments and respects global cooldown
+     * or event-burst cadence without repeating the same sentence back-to-back.
+     */
+    fun speakCtaWithResult(
+        activeGameName: String? = null,
+        eventsSinceLastCta: Int = 0,
+        forceManual: Boolean = false,
+        nowMs: Long = System.currentTimeMillis()
+    ): TtsDispatchResult {
+        val gameLabel = sanitizeGameContext(activeGameName)
+        val sentence: String
         synchronized(lock) {
-            if (isMuted) return false
-            if (now - lastChatReplyAtMs < CHAT_REPLY_GLOBAL_DEBOUNCE_MS) return false
-            pruneExpired(recentlyRepliedChatMs, now, CHAT_REPLY_USER_COOLDOWN_MS)
-            val lastUserTime = recentlyRepliedChatMs[userKey]
-            if (lastUserTime != null && now - lastUserTime < CHAT_REPLY_USER_COOLDOWN_MS) {
-                return false
+            if (isMuted) return TtsDispatchResult.Dropped(KIND_CTA, DROP_MUTE)
+
+            val hasActiveOrQueuedGift = (isSpeaking && currentSpeakingPriority >= PRIORITY_GIFT_GIF) ||
+                pendingQueue.any { it.priority >= PRIORITY_GIFT_GIF } ||
+                (lastGiftActivityAtMs > 0L && nowMs - lastGiftActivityAtMs < GIFT_CTA_PAUSE_WINDOW_MS)
+            if (!forceManual && hasActiveOrQueuedGift) {
+                return TtsDispatchResult.Dropped(KIND_CTA, DROP_CTA_PAUSED_GIFT)
             }
-            // Drop stale chat replies if higher-priority gift/greeting utterances are already waiting
-            if (pendingQueue.count { it.priority == PRIORITY_CHAT_REPLY } >= 1) {
-                return false
+
+            if (!forceManual) {
+                val elapsed = if (lastCtaAtMs == 0L) Long.MAX_VALUE else nowMs - lastCtaAtMs
+                val burstReady = eventsSinceLastCta >= CTA_EVENT_BURST_THRESHOLD && elapsed >= CTA_MIN_GAP_MS
+                val timerReady = elapsed >= CTA_COOLDOWN_MS
+                if (!burstReady && !timerReady) {
+                    return TtsDispatchResult.Dropped(KIND_CTA, DROP_CTA_COOLDOWN)
+                }
+                // Don't interrupt active speech or pile up CTA behind waiting events
+                if (isSpeaking || pendingQueue.isNotEmpty()) {
+                    return TtsDispatchResult.Dropped(KIND_CTA, DROP_QUEUE_FULL)
+                }
             }
-            lastChatReplyAtMs = now
-            recentlyRepliedChatMs[userKey] = now
-            enqueueLocked(QueuedUtterance(text = sentence, priority = PRIORITY_CHAT_REPLY, kind = SpeechKind.CHAT_REPLY))
+
+            sentence = String.format(ID_LOCALE, ctaDeck.next(), gameLabel)
+            val added = enqueueLocked(
+                QueuedUtterance(text = sentence, priority = PRIORITY_CTA, kind = SpeechKind.CTA)
+            )
+            if (!added) {
+                return TtsDispatchResult.Dropped(KIND_CTA, DROP_QUEUE_FULL)
+            }
+            lastCtaAtMs = nowMs
         }
 
         drainNextIfIdle()
-        return true
+        return TtsDispatchResult.Enqueued(kind = KIND_CTA, text = sentence)
+    }
+
+    private fun checkChatEligibility(cleanName: String): String? {
+        val userKey = cleanName.lowercase(Locale.ROOT)
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            if (isMuted) return DROP_MUTE
+            if (now - lastChatReplyAtMs < CHAT_REPLY_GLOBAL_DEBOUNCE_MS) return DROP_DEBOUNCE_BUSY
+            pruneExpired(recentlyRepliedChatMs, now, CHAT_REPLY_USER_COOLDOWN_MS)
+            val lastUserTime = recentlyRepliedChatMs[userKey]
+            if (lastUserTime != null && now - lastUserTime < CHAT_REPLY_USER_COOLDOWN_MS) {
+                return DROP_COOLDOWN_USER
+            }
+            if (pendingQueue.count { it.priority == PRIORITY_CHAT_REPLY } >= 1) {
+                return DROP_QUEUE_FULL
+            }
+        }
+        return null
+    }
+
+    private fun enqueueChatReplyInternal(
+        cleanName: String,
+        resolved: ResolvedChatReply
+    ): TtsDispatchResult {
+        val userKey = cleanName.lowercase(Locale.ROOT)
+        val now = System.currentTimeMillis()
+
+        synchronized(lock) {
+            if (isMuted) return TtsDispatchResult.Dropped(KIND_CHAT, DROP_MUTE)
+            if (now - lastChatReplyAtMs < CHAT_REPLY_GLOBAL_DEBOUNCE_MS) {
+                return TtsDispatchResult.Dropped(KIND_CHAT, DROP_DEBOUNCE_BUSY)
+            }
+            pruneExpired(recentlyRepliedChatMs, now, CHAT_REPLY_USER_COOLDOWN_MS)
+            val lastUserTime = recentlyRepliedChatMs[userKey]
+            if (lastUserTime != null && now - lastUserTime < CHAT_REPLY_USER_COOLDOWN_MS) {
+                return TtsDispatchResult.Dropped(KIND_CHAT, DROP_COOLDOWN_USER)
+            }
+            if (pendingQueue.count { it.priority == PRIORITY_CHAT_REPLY } >= 1) {
+                return TtsDispatchResult.Dropped(KIND_CHAT, DROP_QUEUE_FULL)
+            }
+            val added = enqueueLocked(
+                QueuedUtterance(text = resolved.text, priority = PRIORITY_CHAT_REPLY, kind = SpeechKind.CHAT_REPLY)
+            )
+            if (!added) {
+                return TtsDispatchResult.Dropped(KIND_CHAT, DROP_QUEUE_FULL)
+            }
+            lastChatReplyAtMs = now
+            recentlyRepliedChatMs[userKey] = now
+        }
+
+        drainNextIfIdle()
+        return TtsDispatchResult.Enqueued(
+            kind = KIND_CHAT,
+            text = resolved.text,
+            usedFallback = resolved.usedFallback,
+            fallbackReason = resolved.fallbackReason
+        )
     }
 
     fun speakCustomText(rawText: String, activeGameName: String? = null): Boolean {
@@ -246,10 +482,10 @@ class IndonesianTtsManager(
         }
     }
 
-    private fun enqueueLocked(item: QueuedUtterance) {
+    private fun enqueueLocked(item: QueuedUtterance): Boolean {
         if (pendingQueue.size >= MAX_QUEUE_SIZE) {
             if (item.priority <= PRIORITY_CHAT_REPLY) {
-                return
+                return false
             }
             val lowestIdx = pendingQueue.indexOfLast { it.priority < item.priority }
             if (lowestIdx >= 0) {
@@ -257,7 +493,7 @@ class IndonesianTtsManager(
             } else if (item.priority == PRIORITY_GIFT_GIF) {
                 pendingQueue.removeAt(pendingQueue.lastIndex)
             } else {
-                return
+                return false
             }
         }
         val insertIdx = pendingQueue.indexOfFirst { it.priority < item.priority }
@@ -266,6 +502,7 @@ class IndonesianTtsManager(
         } else {
             pendingQueue.add(item)
         }
+        return true
     }
 
     private fun pruneExpired(map: LinkedHashMap<String, Long>, now: Long, windowMs: Long) {
@@ -364,6 +601,7 @@ class IndonesianTtsManager(
         GIFT_GIF,
         GREETING,
         CHAT_REPLY,
+        CTA,
         CUSTOM
     }
 
@@ -396,20 +634,126 @@ class IndonesianTtsManager(
 
     companion object {
         private val ID_LOCALE: Locale = Locale.forLanguageTag("id-ID")
-        const val PRIORITY_GIFT_GIF = 3
-        const val PRIORITY_GREETING = 2
-        const val PRIORITY_CHAT_REPLY = 1
+        const val PRIORITY_GIFT_GIF = 4
+        const val PRIORITY_GREETING = 3
+        const val PRIORITY_CHAT_REPLY = 2
+        const val PRIORITY_CTA = 1
         const val CUSTOM_SPEAK_COOLDOWN_MS = 1_200L
         const val USER_DEDUPE_WINDOW_MS = 15_000L
         const val CHAT_REPLY_GLOBAL_DEBOUNCE_MS = 6_000L
         const val CHAT_REPLY_USER_COOLDOWN_MS = 18_000L
+        const val CTA_COOLDOWN_MS = 210_000L // 3.5 minutes default (within 3-5 min range)
+        const val CTA_MIN_GAP_MS = 90_000L
+        const val CTA_EVENT_BURST_THRESHOLD = 6
+        const val GIFT_CTA_PAUSE_WINDOW_MS = 12_000L
         const val MAX_QUEUE_SIZE = 5
         const val MAX_CUSTOM_TEXT_LENGTH = 180
         const val MAX_CHAT_REPLY_LENGTH = 90
+        const val LLM_REPLY_TIMEOUT_MS = 2_500L
+
+        const val KIND_JOIN = "join"
+        const val KIND_CHAT = "chat"
+        const val KIND_GIFT = "gift"
+        const val KIND_GIF = "gif"
+        const val KIND_CTA = "cta"
+
+        const val DROP_ROOM_NOT_CONNECTED = "room_belum_tersambung"
+        const val DROP_TOGGLE_OFF = "toggle_off"
+        const val DROP_MUTE = "mute"
+        const val DROP_COOLDOWN_USER = "cooldown_user"
+        const val DROP_DEBOUNCE_BUSY = "debounce_ramai"
+        const val DROP_FILTER_TEXT = "filter_teks"
+        const val DROP_QUEUE_FULL = "antrean_penuh"
+        const val DROP_CTA_PAUSED_GIFT = "cta_paused_gift"
+        const val DROP_CTA_COOLDOWN = "cta_cooldown"
+
+        const val FALLBACK_READ_COMMENT = "fallback_baca_komen"
+        const val FALLBACK_SMART_TEMPLATE = "fallback_template_aman"
+        const val FALLBACK_LLM_TIMEOUT = "llm_timeout_fallback"
+        const val FALLBACK_LLM_ERROR = "llm_error_fallback"
 
         /**
          * Pure helper for deterministic priority sorting verification in unit tests.
          */
         fun sortByPriority(priorities: List<Int>): List<Int> = priorities.sortedDescending()
+
+        /**
+         * Builds a short, relaxed, contextual Indonesian reply for recognizable viewer
+         * questions or greetings. Returns null when no safe template matches.
+         */
+        fun buildContextualSmartTemplate(
+            cleanName: String,
+            comment: String,
+            gameLabel: String
+        ): String? {
+            val lower = comment.lowercase(Locale.ROOT)
+            return when {
+                lower.contains("game apa") || lower.contains("main apa") ->
+                    "Halo $cleanName, ini kita lagi seru main $gameLabel nih!"
+                lower.contains("cara main") || lower.contains("gimana main") || lower.contains("tutor") ->
+                    "Gampang banget $cleanName, di $gameLabel kamu tinggal tap layar, komen, atau kirim gift buat ikut!"
+                lower.contains("mabar") || lower.contains("ikut main") ->
+                    "Boleh banget $cleanName! Tetap stay di live $gameLabel ya, nanti kita gantian bareng."
+                lower.contains("assalamualaikum") || lower.contains("salam") ->
+                    "Waalaikumsalam $cleanName! Makasih sudah mampir ke $gameLabel."
+                lower.startsWith("halo") || lower.startsWith("hai") || lower.startsWith("hi ") || lower == "hi" ->
+                    "Hai $cleanName, salam kenal ya! Yuk ikut ramein $gameLabel."
+                lower.contains("lag") || lower.contains("patah") ->
+                    "Makasih infonya $cleanName, coba ku-stabilin dulu koneksi $gameLabel ya."
+                lower.contains("seru") || lower.contains("keren") || lower.contains("mantap") ->
+                    "Makasih banyak $cleanName! Seneng banget kalau $gameLabel bikin terhibur."
+                else -> null
+            }
+        }
+
+        /**
+         * Resolves a chat reply text using an optional AI/LLM reply, automatically falling back
+         * to a safe contextual template or "bacakan komen" whenever AI output is missing, blank,
+         * failed, or timed out.
+         */
+        fun resolveChatReplyText(
+            username: String,
+            comment: String,
+            activeGameName: String?,
+            aiReply: String?,
+            aiFailureReason: String? = null,
+            preferSmartTemplate: Boolean = false,
+            allowReadCommentFallback: Boolean = true
+        ): ResolvedChatReply {
+            val cleanAi = aiReply
+                ?.replace(Regex("[\\r\\n\\t]+"), " ")
+                ?.replace(Regex("\\s+"), " ")
+                ?.trim()
+                ?.take(MAX_CUSTOM_TEXT_LENGTH)
+            if (!cleanAi.isNullOrBlank()) {
+                return ResolvedChatReply(
+                    text = cleanAi,
+                    usedFallback = false,
+                    fallbackReason = null
+                )
+            }
+            val cleanName = username.removePrefix("@").trim().ifBlank { "Teman" }.take(28)
+            val gameLabel = activeGameName?.trim()?.takeIf { it.isNotBlank() }?.take(32) ?: "Live Game Web"
+            if (preferSmartTemplate) {
+                val smart = buildContextualSmartTemplate(cleanName, comment, gameLabel)
+                if (!smart.isNullOrBlank()) {
+                    return ResolvedChatReply(
+                        text = smart,
+                        usedFallback = true,
+                        fallbackReason = aiFailureReason?.takeIf { it.isNotBlank() } ?: FALLBACK_SMART_TEMPLATE
+                    )
+                }
+            }
+            val fallbackText = if (allowReadCommentFallback) {
+                "Kata $cleanName di $gameLabel: ${comment.trim().take(MAX_CHAT_REPLY_LENGTH)}"
+            } else {
+                "Makasih komennya ya $cleanName!"
+            }
+            return ResolvedChatReply(
+                text = fallbackText,
+                usedFallback = true,
+                fallbackReason = aiFailureReason?.takeIf { it.isNotBlank() } ?: FALLBACK_READ_COMMENT
+            )
+        }
     }
 }

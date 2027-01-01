@@ -64,6 +64,8 @@ class BackgroundTtsBridgeService : Service() {
             }
 
             ACTION_RETRY_WS -> {
+                LiveEventRuntime.get(applicationContext).webSocketManager
+                    .forceReconnect(resetAttempt = true, delayMs = 0L)
                 StreamStateBridge.requestWsReconnect()
                 updateNotificationAndOverlay()
             }
@@ -74,6 +76,12 @@ class BackgroundTtsBridgeService : Service() {
                 val ttsLabel = intent.getStringExtra(EXTRA_TTS_LABEL) ?: lastTtsLabel
                 lastTtsLabel = ttsLabel
                 _activeGameName.value = gameName
+                LiveEventRuntime.get(applicationContext).apply {
+                    updateActiveGameContext(gameName)
+                    if (_isRunning.value) {
+                        attachServiceCollectors(serviceScope)
+                    }
+                }
                 if (_isRunning.value) {
                     pillController?.ensureShown()
                     updateNotificationAndOverlay()
@@ -107,6 +115,10 @@ class BackgroundTtsBridgeService : Service() {
                 if (started) {
                     _isRunning.value = true
                     _activeGameName.value = gameName
+                    LiveEventRuntime.get(applicationContext).apply {
+                        updateActiveGameContext(gameName)
+                        attachServiceCollectors(serviceScope)
+                    }
                     ensurePillAndObservers()
                 } else {
                     cleanupResources()
@@ -132,12 +144,18 @@ class BackgroundTtsBridgeService : Service() {
         if (observersStarted) return
         observersStarted = true
 
+        val runtimeTelemetry = LiveEventRuntime.get(applicationContext).telemetry
         serviceScope.launch {
             combine(
                 serviceNetState,
-                StreamStateBridge.wsHealth
-            ) { netState, health ->
-                LiveConnectionFormatter.fromHealth(health = health, netStateOverride = netState)
+                StreamStateBridge.wsHealth,
+                runtimeTelemetry
+            ) { netState, health, telemetry ->
+                LiveConnectionFormatter.fromHealth(
+                    health = health,
+                    netStateOverride = netState,
+                    waitingForRoomEvents = telemetry.isWaitingForRoomEvents
+                )
             }.collect { snapshot ->
                 _connectionSnapshot.value = snapshot
                 val presentation = LiveConnectionFormatter.formatPill(snapshot)
@@ -202,6 +220,7 @@ class BackgroundTtsBridgeService : Service() {
         _isRunning.value = false
         _activeGameName.value = null
         observersStarted = false
+        LiveEventRuntime.get(applicationContext).detachServiceCollectors()
         pillController?.detach()
         pillController = null
         networkCallback?.let { cb ->

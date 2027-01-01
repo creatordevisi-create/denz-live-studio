@@ -92,6 +92,22 @@ class TikTokWebSocketManager {
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
     private val eventDeduplicator = WsEventDeduplicator()
     private val importantEventBuffer = ArrayDeque<String>()
+    private val simulatedEventIds = LinkedHashSet<String>()
+    private val simulatedIdsLock = Any()
+
+    private fun markSimulatedEvent(id: String) {
+        synchronized(simulatedIdsLock) {
+            if (simulatedEventIds.size >= 64) {
+                val oldest = simulatedEventIds.firstOrNull()
+                if (oldest != null) simulatedEventIds.remove(oldest)
+            }
+            simulatedEventIds.add(id)
+        }
+    }
+
+    fun isSimulatedEvent(id: String): Boolean = synchronized(simulatedIdsLock) {
+        id in simulatedEventIds
+    }
 
     @Volatile
     private var isAppInBackground = false
@@ -1227,12 +1243,17 @@ class TikTokWebSocketManager {
                     keys = listOf("diamondCount", "diamond_count", "coinCount", "coins", "coin", "diamonds", "price"),
                     default = 0
                 ).coerceAtLeast(0)
+                val repeatCount = optFirstInt(
+                    objs = listOf(payload, giftDetails, innerData, root),
+                    keys = listOf("repeatCount", "repeat_count", "comboCount", "combo_count", "quantity", "count"),
+                    default = 1
+                ).coerceAtLeast(1)
                 val giftEventId = optFirstString(
                     objs = listOf(root, payload, innerData, root.optJSONObject("common")),
                     keys = listOf("msgId", "msg_id", "eventId", "event_id", "groupId", "id")
                 )
-                if (!eventDeduplicator.markAndCheckIsNew("gift", giftEventId, uniqueId.ifBlank { user }, "$giftName:$coinValue")) {
-                    Log.d(TAG, "Deduped duplicate gift event $giftName from @$user")
+                if (!eventDeduplicator.markAndCheckIsNew("gift", giftEventId, uniqueId.ifBlank { user }, "$giftName:$coinValue:$repeatCount")) {
+                    Log.d(TAG, "Deduped duplicate gift event $giftName x$repeatCount from @$user")
                     return
                 }
                 if (_status.value != WebSocketStatus.CONNECTED) {
@@ -1241,10 +1262,11 @@ class TikTokWebSocketManager {
                 val giftComment = TikTokComment(
                     username = user,
                     avatarUrl = avatar,
-                    comment = "mengirim $giftName!",
+                    comment = if (repeatCount > 1) "mengirim $giftName x$repeatCount!" else "mengirim $giftName!",
                     isGift = true,
                     giftName = giftName,
                     coinValue = coinValue,
+                    repeatCount = repeatCount,
                     uniqueId = uniqueId
                 )
                 appendComment(giftComment)
@@ -1490,6 +1512,7 @@ class TikTokWebSocketManager {
             isGift = false,
             uniqueId = user
         )
+        markSimulatedEvent(chatComment.id)
         appendComment(chatComment)
         _chatEvents.tryEmit(chatComment)
         if (_viewerCount.value == 0) {
@@ -1521,6 +1544,7 @@ class TikTokWebSocketManager {
             coinValue = resolvedCoins,
             uniqueId = user
         )
+        markSimulatedEvent(giftComment.id)
         appendComment(giftComment)
         StreamStateBridge.emitGift(giftComment)
         _giftEvents.tryEmit(giftComment)
@@ -1549,6 +1573,7 @@ class TikTokWebSocketManager {
             uniqueId = uniqueId,
             avatarUrl = ""
         )
+        markSimulatedEvent(joinEvent.id)
         appendComment(
             TikTokComment(
                 username = viewerName,

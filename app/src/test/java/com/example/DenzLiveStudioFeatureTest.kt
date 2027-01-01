@@ -28,6 +28,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -534,5 +535,413 @@ class DenzLiveStudioFeatureTest {
         )
         assertEquals(com.example.overlay.PillTone.RED, disconnected.tone)
         assertEquals("Putus · Tap Retry", disconnected.label)
+    }
+
+    @Test
+    fun `chat reply fallback resolves ai output or falls back to reading comment aloud with reason`() = runBlocking {
+        val aiOk = com.example.audio.IndonesianTtsManager.resolveChatReplyText(
+            username = "@budi",
+            comment = "Halo bang!",
+            activeGameName = "PJL Simulator",
+            aiReply = "Halo Budi, terima kasih sudah mampir di PJL Simulator!"
+        )
+        assertFalse(aiOk.usedFallback)
+        assertNull(aiOk.fallbackReason)
+        assertEquals("Halo Budi, terima kasih sudah mampir di PJL Simulator!", aiOk.text)
+
+        val noAi = com.example.audio.IndonesianTtsManager.resolveChatReplyText(
+            username = "@siti",
+            comment = "Gas terus!",
+            activeGameName = "Bus Simulator",
+            aiReply = null
+        )
+        assertTrue(noAi.usedFallback)
+        assertEquals(com.example.audio.IndonesianTtsManager.FALLBACK_READ_COMMENT, noAi.fallbackReason)
+        assertEquals("Kata siti di Bus Simulator: Gas terus!", noAi.text)
+
+        val timeoutAi = com.example.audio.IndonesianTtsManager.resolveChatReplyText(
+            username = "raka",
+            comment = "Mantap banget",
+            activeGameName = null,
+            aiReply = "   ",
+            aiFailureReason = com.example.audio.IndonesianTtsManager.FALLBACK_LLM_TIMEOUT
+        )
+        assertTrue(timeoutAi.usedFallback)
+        assertEquals(com.example.audio.IndonesianTtsManager.FALLBACK_LLM_TIMEOUT, timeoutAi.fallbackReason)
+        assertEquals("Kata raka di Live Game Web: Mantap banget", timeoutAi.text)
+
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val engine = com.example.audio.NeuralTtsEngine(app)
+        val ttsManager = com.example.audio.IndonesianTtsManager(app, engine)
+        val result = ttsManager.speakChatReplyWithFallback(
+            username = "dina",
+            comment = "Lanjut bang mainnya",
+            activeGameName = "PJL Simulator",
+            aiReplyProvider = { _, _, _ ->
+                kotlinx.coroutines.delay(250L)
+                "Balasan terlambat"
+            },
+            timeoutMs = 40L
+        )
+        assertTrue(result is com.example.audio.TtsDispatchResult.Enqueued)
+        val enqueued = result as com.example.audio.TtsDispatchResult.Enqueued
+        assertTrue(enqueued.usedFallback)
+        assertEquals(com.example.audio.IndonesianTtsManager.FALLBACK_LLM_TIMEOUT, enqueued.fallbackReason)
+        assertEquals("Kata dina di PJL Simulator: Lanjut bang mainnya", enqueued.text)
+
+        // Second immediate chat hits global debounce and logs exact drop reason
+        val dropped = ttsManager.speakChatReplyWithFallback(
+            username = "andi",
+            comment = "Komen kedua cepat",
+            activeGameName = "PJL Simulator"
+        )
+        assertTrue(dropped is com.example.audio.TtsDispatchResult.Dropped)
+        assertEquals(
+            com.example.audio.IndonesianTtsManager.DROP_DEBOUNCE_BUSY,
+            (dropped as com.example.audio.TtsDispatchResult.Dropped).reason
+        )
+        ttsManager.shutdown()
+    }
+
+    @Test
+    fun `event telemetry tracks join chat gift gif counters drop reasons and caps history`() {
+        var telemetry = com.example.model.EventTelemetryState()
+            .withEventCounted("join")
+            .withEventCounted("chat")
+            .withEventCounted("gift")
+            .withEventCounted("gif")
+            .withEnqueued(
+                time = "21:15:01",
+                eventType = "chat",
+                usedFallback = true,
+                fallbackReason = com.example.audio.IndonesianTtsManager.FALLBACK_READ_COMMENT,
+                detail = "budi"
+            )
+            .withDropped(
+                time = "21:15:02",
+                eventType = "join",
+                reason = com.example.audio.IndonesianTtsManager.DROP_COOLDOWN_USER,
+                detail = "siti"
+            )
+
+        assertEquals(1, telemetry.joinCount)
+        assertEquals(1, telemetry.chatCount)
+        assertEquals(2, telemetry.giftCount)
+        assertEquals(1, telemetry.gifCount)
+        assertEquals(1, telemetry.ttsEnqueuedCount)
+        assertEquals(1, telemetry.llmFallbackCount)
+        assertEquals(1, telemetry.ttsDroppedCount)
+        assertEquals(2, telemetry.recentDropLogs.size)
+        assertTrue(telemetry.recentDropLogs[0].isFallback)
+        assertFalse(telemetry.recentDropLogs[1].isFallback)
+        assertEquals(com.example.audio.IndonesianTtsManager.DROP_COOLDOWN_USER, telemetry.recentDropLogs[1].reason)
+
+        repeat(20) { idx ->
+            telemetry = telemetry.withDropped(
+                time = "21:16:$idx",
+                eventType = "chat",
+                reason = com.example.audio.IndonesianTtsManager.DROP_ROOM_NOT_CONNECTED
+            )
+        }
+        assertEquals(com.example.model.EventTelemetryState.MAX_DROP_LOGS, telemetry.recentDropLogs.size)
+    }
+
+    @Test
+    fun `waiting for room events triggers after 30 seconds with zero events and formats pill warning`() {
+        assertFalse(
+            com.example.audio.LiveEventRuntime.shouldFlagWaitingForRoomEvents(
+                isWsConnected = true,
+                wsConnectedAtMs = 1_000L,
+                eventsSinceConnect = 0,
+                nowMs = 20_000L
+            )
+        )
+        assertTrue(
+            com.example.audio.LiveEventRuntime.shouldFlagWaitingForRoomEvents(
+                isWsConnected = true,
+                wsConnectedAtMs = 1_000L,
+                eventsSinceConnect = 0,
+                nowMs = 31_000L
+            )
+        )
+        assertFalse(
+            com.example.audio.LiveEventRuntime.shouldFlagWaitingForRoomEvents(
+                isWsConnected = true,
+                wsConnectedAtMs = 1_000L,
+                eventsSinceConnect = 1,
+                nowMs = 45_000L
+            )
+        )
+        assertFalse(
+            com.example.audio.LiveEventRuntime.shouldFlagWaitingForRoomEvents(
+                isWsConnected = false,
+                wsConnectedAtMs = 1_000L,
+                eventsSinceConnect = 0,
+                nowMs = 60_000L
+            )
+        )
+
+        val waitingPresentation = com.example.overlay.LiveConnectionFormatter.formatPill(
+            com.example.overlay.LiveConnectionSnapshot(
+                netState = com.example.overlay.NetState.ONLINE,
+                wsState = com.example.overlay.WsConnState.Connected,
+                latencyMs = 55,
+                waitingForRoomEvents = true
+            )
+        )
+        assertEquals(com.example.overlay.PillTone.AMBER, waitingPresentation.tone)
+        assertEquals("WS OK · Tunggu Room", waitingPresentation.label)
+        assertEquals("WS tersambung · Menunggu event room", waitingPresentation.notificationText)
+    }
+
+    @Test
+    fun `gift tier engine computes fallback coins combo upgrades in place and join guard drops spam`() = runBlocking {
+        // Fallback mapping + 4 tiers
+        assertEquals(com.example.overlay.GiftTier.LITE, com.example.overlay.GiftTierEngine.tierForCoins(1))
+        assertEquals(com.example.overlay.GiftTier.GLOW, com.example.overlay.GiftTierEngine.tierForCoins(30))
+        assertEquals(com.example.overlay.GiftTier.HYPE, com.example.overlay.GiftTierEngine.tierForCoins(150))
+        assertEquals(com.example.overlay.GiftTier.SULTAN_MYTHIC, com.example.overlay.GiftTierEngine.tierForCoins(500))
+
+        val (donutCoins, donutTotal) = com.example.overlay.GiftTierEngine.resolveEffectiveCoins(
+            giftName = "Donut",
+            rawCoinPerGift = 0,
+            comboCount = 4
+        )
+        assertEquals(30, donutCoins)
+        assertEquals(120, donutTotal)
+
+        val tracker = com.example.overlay.GiftComboTracker(comboWindowMs = 6_000L)
+        val first = tracker.onGift(
+            username = "sultan",
+            giftName = "Donut",
+            rawCoinPerGift = 0,
+            repeatCount = 1,
+            nowMs = 1_000L
+        )
+        assertEquals(com.example.overlay.GiftTier.GLOW, first.tier)
+        assertEquals(1, first.comboCount)
+
+        val second = tracker.onGift(
+            username = "sultan",
+            giftName = "Donut",
+            rawCoinPerGift = 0,
+            repeatCount = 3,
+            nowMs = 2_500L
+        )
+        assertEquals(first.id, second.id)
+        assertEquals(4, second.comboCount)
+        assertEquals(120, second.effectiveCoins)
+        assertEquals(com.example.overlay.GiftTier.HYPE, second.tier)
+
+        val third = tracker.onGift(
+            username = "sultan",
+            giftName = "Donut",
+            rawCoinPerGift = 0,
+            repeatCount = 14,
+            nowMs = 4_000L
+        )
+        assertEquals(first.id, third.id)
+        assertEquals(18, third.comboCount)
+        assertEquals(540, third.effectiveCoins)
+        assertEquals(com.example.overlay.GiftTier.SULTAN_MYTHIC, third.tier)
+
+        // Join pill guard cooldown & drop when queue is full
+        val joinGuard = com.example.overlay.JoinPillQueueGuard(perUserCooldownMs = 10_000L, maxPending = 2)
+        assertTrue(joinGuard.shouldDisplay("@budi", pendingCount = 0, nowMs = 1_000L))
+        assertFalse(joinGuard.shouldDisplay("@budi", pendingCount = 0, nowMs = 3_000L))
+        assertFalse(joinGuard.shouldDisplay("@siti", pendingCount = 2, nowMs = 3_000L))
+        assertTrue(joinGuard.shouldDisplay("@siti", pendingCount = 1, nowMs = 3_000L))
+        assertTrue(joinGuard.shouldDisplay("@budi", pendingCount = 0, nowMs = 12_000L))
+
+        // Verify repeatCount parsing inside TikTokWebSocketManager allows combo progression
+        val manager = TikTokWebSocketManager()
+        manager.handleIncomingJson("""{"event":"gift","user":"sultan","giftName":"Rose","diamondCount":1,"repeatCount":1}""")
+        manager.handleIncomingJson("""{"event":"gift","user":"sultan","giftName":"Rose","diamondCount":1,"repeatCount":5}""")
+        val giftComments = manager.comments.value.filter { it.isGift }
+        assertEquals(2, giftComments.size)
+        assertEquals(1, giftComments[0].repeatCount)
+        assertEquals(5, giftComments[1].repeatCount)
+        manager.release()
+    }
+
+    @Test
+    fun `four tier tts priority smart reply templates and read comment fallback work as expected`() {
+        val ordered = com.example.audio.IndonesianTtsManager.sortByPriority(
+            listOf(
+                com.example.audio.IndonesianTtsManager.PRIORITY_CTA,
+                com.example.audio.IndonesianTtsManager.PRIORITY_CHAT_REPLY,
+                com.example.audio.IndonesianTtsManager.PRIORITY_GIFT_GIF,
+                com.example.audio.IndonesianTtsManager.PRIORITY_GREETING
+            )
+        )
+        assertEquals(
+            listOf(
+                com.example.audio.IndonesianTtsManager.PRIORITY_GIFT_GIF,
+                com.example.audio.IndonesianTtsManager.PRIORITY_GREETING,
+                com.example.audio.IndonesianTtsManager.PRIORITY_CHAT_REPLY,
+                com.example.audio.IndonesianTtsManager.PRIORITY_CTA
+            ),
+            ordered
+        )
+
+        // Contextual smart templates for common viewer comments
+        assertTrue(
+            com.example.audio.IndonesianTtsManager.buildContextualSmartTemplate("Budi", "ini game apa bang?", "PJL Simulator")
+                .orEmpty().contains("PJL Simulator")
+        )
+        assertTrue(
+            com.example.audio.IndonesianTtsManager.buildContextualSmartTemplate("Siti", "cara main gimana?", "PJL Simulator")
+                .orEmpty().contains("tap layar")
+        )
+        assertTrue(
+            com.example.audio.IndonesianTtsManager.buildContextualSmartTemplate("Raka", "bisa mabar gak", "PJL Simulator")
+                .orEmpty().contains("Raka")
+        )
+        assertTrue(
+            com.example.audio.IndonesianTtsManager.buildContextualSmartTemplate("Dina", "halo bang", "PJL Simulator")
+                .orEmpty().contains("Dina")
+        )
+        assertTrue(
+            com.example.audio.IndonesianTtsManager.buildContextualSmartTemplate("Eko", "agak lag nih", "PJL Simulator")
+                .orEmpty().contains("koneksi")
+        )
+        assertTrue(
+            com.example.audio.IndonesianTtsManager.buildContextualSmartTemplate("Lina", "seru banget!", "PJL Simulator")
+                .orEmpty().contains("Lina")
+        )
+
+        // Fallback when AI reply is missing: prefers smart template, else reads comment, else short thank-you
+        val smartFallback = com.example.audio.IndonesianTtsManager.resolveChatReplyText(
+            username = "@budi",
+            comment = "ini game apa bang?",
+            activeGameName = "PJL Simulator",
+            aiReply = null,
+            aiFailureReason = com.example.audio.IndonesianTtsManager.FALLBACK_LLM_TIMEOUT,
+            preferSmartTemplate = true,
+            allowReadCommentFallback = true
+        )
+        assertTrue(smartFallback.usedFallback)
+        assertTrue(smartFallback.text.contains("PJL Simulator"))
+        assertEquals(com.example.audio.IndonesianTtsManager.FALLBACK_LLM_TIMEOUT, smartFallback.fallbackReason)
+
+        val readFallback = com.example.audio.IndonesianTtsManager.resolveChatReplyText(
+            username = "@siti",
+            comment = "kereta nomor tiga lewat ya",
+            activeGameName = "PJL Simulator",
+            aiReply = null,
+            preferSmartTemplate = true,
+            allowReadCommentFallback = true
+        )
+        assertTrue(readFallback.usedFallback)
+        assertTrue(readFallback.text.contains("kereta nomor tiga lewat ya"))
+
+        val noReadFallback = com.example.audio.IndonesianTtsManager.resolveChatReplyText(
+            username = "@siti",
+            comment = "kereta nomor tiga lewat ya",
+            activeGameName = "PJL Simulator",
+            aiReply = null,
+            preferSmartTemplate = true,
+            allowReadCommentFallback = false
+        )
+        assertTrue(noReadFallback.usedFallback)
+        assertFalse(noReadFallback.text.contains("kereta nomor tiga lewat ya"))
+
+        val readOnly = com.example.audio.IndonesianTtsManager.resolveChatReplyText(
+            username = "@andi",
+            comment = "mantap lanjut",
+            activeGameName = "PJL Simulator",
+            aiReply = null,
+            preferSmartTemplate = false,
+            allowReadCommentFallback = true
+        )
+        assertTrue(readOnly.text.startsWith("Kata andi"))
+    }
+
+    @Test
+    fun `cta scheduler respects cooldown gift pause and avoids back to back repetition`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val ttsManager = com.example.audio.IndonesianTtsManager(context)
+        val baseNow = System.currentTimeMillis()
+
+        // First CTA fires when idle
+        val first = ttsManager.speakCtaWithResult(
+            activeGameName = "PJL Simulator",
+            eventsSinceLastCta = 0,
+            forceManual = false,
+            nowMs = baseNow
+        )
+        assertTrue(first is com.example.audio.TtsDispatchResult.Enqueued)
+        val firstText = (first as com.example.audio.TtsDispatchResult.Enqueued).text
+        assertTrue(firstText.contains("PJL Simulator"))
+
+        // Immediate second auto CTA is blocked by cooldown
+        val blocked = ttsManager.speakCtaWithResult(
+            activeGameName = "PJL Simulator",
+            eventsSinceLastCta = 0,
+            forceManual = false,
+            nowMs = baseNow + 10_000L
+        )
+        assertTrue(blocked is com.example.audio.TtsDispatchResult.Dropped)
+        assertEquals(
+            com.example.audio.IndonesianTtsManager.DROP_CTA_COOLDOWN,
+            (blocked as com.example.audio.TtsDispatchResult.Dropped).reason
+        )
+
+        // Manual CTA always fires and never repeats the exact same sentence back-to-back
+        val secondManual = ttsManager.speakCtaWithResult(
+            activeGameName = "PJL Simulator",
+            forceManual = true,
+            nowMs = baseNow + 11_000L
+        )
+        assertTrue(secondManual is com.example.audio.TtsDispatchResult.Enqueued)
+        assertNotEquals(firstText, (secondManual as com.example.audio.TtsDispatchResult.Enqueued).text)
+
+        // Gift/GIF pauses auto CTA while active/recent
+        ttsManager.clearQueue()
+        val giftRes = ttsManager.speakGiftThankYouWithResult(
+            username = "@sultan",
+            giftName = "Rose",
+            isGif = false,
+            activeGameName = "PJL Simulator"
+        )
+        assertTrue(giftRes is com.example.audio.TtsDispatchResult.Enqueued)
+        val pausedByGift = ttsManager.speakCtaWithResult(
+            activeGameName = "PJL Simulator",
+            eventsSinceLastCta = 10,
+            forceManual = false,
+            nowMs = System.currentTimeMillis() + 500L
+        )
+        assertTrue(pausedByGift is com.example.audio.TtsDispatchResult.Dropped)
+        assertEquals(
+            com.example.audio.IndonesianTtsManager.DROP_CTA_PAUSED_GIFT,
+            (pausedByGift as com.example.audio.TtsDispatchResult.Dropped).reason
+        )
+
+        // Telemetry tracks cta events separately
+        val telemetry = com.example.model.EventTelemetryState().withEventCounted("cta")
+        assertEquals(1, telemetry.ctaCount)
+
+        ttsManager.shutdown()
+    }
+
+    @Test
+    fun `speakChatReplyWithFallback drops when both smart reply and read comment toggles are off`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val ttsManager = com.example.audio.IndonesianTtsManager(context)
+
+        val dropped = ttsManager.speakChatReplyWithFallback(
+            username = "@budi",
+            comment = "halo bang",
+            activeGameName = "PJL Simulator",
+            smartReplyEnabled = false,
+            readCommentEnabled = false
+        )
+        assertTrue(dropped is com.example.audio.TtsDispatchResult.Dropped)
+        assertEquals(
+            com.example.audio.IndonesianTtsManager.DROP_TOGGLE_OFF,
+            (dropped as com.example.audio.TtsDispatchResult.Dropped).reason
+        )
+
+        ttsManager.shutdown()
     }
 }

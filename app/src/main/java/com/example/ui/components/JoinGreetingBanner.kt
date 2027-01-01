@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.ui.theme.StudioObsidian
+import com.example.ui.theme.StudioSurfaceElevated
 import com.example.ui.theme.TikTokCyan
 
 @Composable
@@ -72,9 +73,9 @@ fun JoinGreetingBanner(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(22.dp)
+                        .size(24.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF134857))
+                        .background(StudioSurfaceElevated)
                         .border(1.dp, TikTokCyan, CircleShape)
                 ) {
                     if (initialChar != null && initialChar.isLetterOrDigit()) {
@@ -93,13 +94,13 @@ fun JoinGreetingBanner(
                             modifier = Modifier.size(13.dp)
                         )
                     }
-                    if (!avatarUrl.isNullOrBlank()) {
+                    if (!avatarUrl.isNullOrBlank() && !avatarUrl.contains("dicebear.com", ignoreCase = true)) {
                         val req = remember(avatarUrl, context) {
                             buildAvatarImageRequest(
                                 context = context,
                                 avatarUrl = avatarUrl,
                                 sizePx = 72,
-                                crossfade = true
+                                crossfade = false
                             )
                         }
                         AsyncImage(

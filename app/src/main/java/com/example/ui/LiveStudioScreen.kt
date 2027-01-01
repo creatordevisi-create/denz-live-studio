@@ -228,6 +228,9 @@ fun LiveStudioScreen(
     onToggleTtsGreeting: (Boolean) -> Unit,
     onToggleTtsGift: (Boolean) -> Unit = {},
     onToggleTtsChatReply: (Boolean) -> Unit = {},
+    onToggleTtsReadComment: (Boolean) -> Unit = {},
+    onToggleTtsCta: (Boolean) -> Unit = {},
+    onTestCtaVoice: () -> Unit = {},
     onTestAiVoice: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onCloseSettings: () -> Unit,
@@ -238,6 +241,7 @@ fun LiveStudioScreen(
     onForceReconnectWs: () -> Unit = {},
     openWsPanelSignal: Int = 0,
     onClearWsLogs: () -> Unit = {},
+    onResetEventTelemetry: () -> Unit = {},
     onClearStatusMessage: () -> Unit,
     onOpenCameraEffects: () -> Unit = {},
     onCloseCameraEffects: () -> Unit = {},
@@ -568,6 +572,7 @@ fun LiveStudioScreen(
                                     // Clean Screen Mode: tetap tampilkan badge koneksi WS mini di pojok kiri atas & tombol mata di kanan atas
                                     WsConnectionCornerBadge(
                                         health = uiState.wsHealth,
+                                        waitingForRoomEvents = uiState.eventTelemetry.isWaitingForRoomEvents,
                                         onClick = { isWsStatusDialogOpen = true },
                                         modifier = Modifier
                                             .align(Alignment.TopStart)
@@ -659,6 +664,9 @@ fun LiveStudioScreen(
                                     onToggleTtsGreeting = onToggleTtsGreeting,
                                     onToggleTtsGift = onToggleTtsGift,
                                     onToggleTtsChatReply = onToggleTtsChatReply,
+                                    onToggleTtsReadComment = onToggleTtsReadComment,
+                                    onToggleTtsCta = onToggleTtsCta,
+                                    onTestCtaVoice = onTestCtaVoice,
                                     onTestAiVoice = onTestAiVoice,
                                     neuralTtsStatus = neuralTtsStatus,
                                     onToggleNeuralTts = onToggleNeuralTts,
@@ -695,7 +703,7 @@ fun LiveStudioScreen(
                                 .padding(top = 60.dp, start = 20.dp, end = 20.dp)
                         ) {
                             uiState.activeGiftEvent?.let { gift ->
-                                GiftTriggerBanner(gift = gift)
+                                GiftTriggerBanner(gift = gift, display = uiState.activeGiftDisplay)
                             }
                         }
                     } else if (uiState.isCleanScreenMode) {
@@ -771,7 +779,7 @@ fun LiveStudioScreen(
                                 .padding(top = 68.dp, start = 20.dp, end = 20.dp)
                         ) {
                             uiState.activeGiftEvent?.let { gift ->
-                                GiftTriggerBanner(gift = gift)
+                                GiftTriggerBanner(gift = gift, display = uiState.activeGiftDisplay)
                             }
                         }
                     } else if (uiState.streamMode == StreamMode.GAME_SCREEN) {
@@ -815,7 +823,7 @@ fun LiveStudioScreen(
                                 .padding(top = 84.dp, start = 20.dp, end = 20.dp)
                         ) {
                             uiState.activeGiftEvent?.let { gift ->
-                                GiftTriggerBanner(gift = gift)
+                                GiftTriggerBanner(gift = gift, display = uiState.activeGiftDisplay)
                             }
                         }
                     } else {
@@ -846,7 +854,7 @@ fun LiveStudioScreen(
                                 .padding(top = 84.dp, start = 20.dp, end = 20.dp)
                         ) {
                             uiState.activeGiftEvent?.let { gift ->
-                                GiftTriggerBanner(gift = gift)
+                                GiftTriggerBanner(gift = gift, display = uiState.activeGiftDisplay)
                             }
                         }
 
@@ -974,6 +982,11 @@ fun LiveStudioScreen(
                 onToggleTtsGift = onToggleTtsGift,
                 isTtsChatReplyEnabled = uiState.isTtsChatReplyEnabled,
                 onToggleTtsChatReply = onToggleTtsChatReply,
+                isTtsReadCommentEnabled = uiState.isTtsReadCommentEnabled,
+                onToggleTtsReadComment = onToggleTtsReadComment,
+                isTtsCtaEnabled = uiState.isTtsCtaEnabled,
+                onToggleTtsCta = onToggleTtsCta,
+                onTestCtaVoice = onTestCtaVoice,
                 onToggleNeuralTts = onToggleNeuralTts,
                 onDownloadNeuralModel = onDownloadNeuralModel,
                 onRedownloadNeuralModel = onRedownloadNeuralModel,
@@ -1005,6 +1018,8 @@ fun LiveStudioScreen(
             WsConnectionStatusDialog(
                 health = uiState.wsHealth,
                 logs = uiState.wsLogs,
+                telemetry = uiState.eventTelemetry,
+                onResetTelemetry = onResetEventTelemetry,
                 onRetry = onForceReconnectWs,
                 onOpenSettings = onOpenSettings,
                 onDismiss = { isWsStatusDialogOpen = false }
@@ -1746,11 +1761,51 @@ private fun CommentCapsuleItem(item: TikTokComment) {
 }
 
 @Composable
-private fun GiftTriggerBanner(gift: TikTokComment) {
+private fun GiftTriggerBanner(
+    gift: TikTokComment,
+    display: com.example.overlay.ActiveGiftDisplay? = null
+) {
+    val context = LocalContext.current
+    val tier = display?.tier ?: com.example.overlay.GiftTierEngine.tierForCoins(
+        com.example.overlay.GiftTierEngine.resolveEffectiveCoins(
+            giftName = gift.giftName ?: "Gift",
+            rawCoinPerGift = gift.coinValue,
+            comboCount = gift.repeatCount
+        ).second
+    )
+    val comboCount = display?.comboCount ?: gift.repeatCount.coerceAtLeast(1)
+    val effectiveCoins = display?.effectiveCoins ?: com.example.overlay.GiftTierEngine.resolveEffectiveCoins(
+        giftName = gift.giftName ?: "Gift",
+        rawCoinPerGift = gift.coinValue,
+        comboCount = comboCount
+    ).second
+    val giftLabel = display?.giftName ?: gift.giftName ?: "Gift"
+    val avatarUrl = display?.avatarUrl?.takeIf { it.isNotBlank() } ?: gift.avatarUrl
+    val initialChar = gift.username.trim().removePrefix("@").firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+
+    val (gradientColors, borderAccent) = when (tier) {
+        com.example.overlay.GiftTier.LITE -> listOf(
+            StudioSurfaceElevated.copy(alpha = 0.94f),
+            StudioCharcoal.copy(alpha = 0.94f)
+        ) to TikTokCyan
+        com.example.overlay.GiftTier.GLOW -> listOf(
+            StudioCharcoal.copy(alpha = 0.94f),
+            TikTokCyan.copy(alpha = 0.55f)
+        ) to TikTokCyan
+        com.example.overlay.GiftTier.HYPE -> listOf(
+            TikTokRose.copy(alpha = 0.88f),
+            GiftAmber.copy(alpha = 0.82f)
+        ) to GiftGold
+        com.example.overlay.GiftTier.SULTAN_MYTHIC -> listOf(
+            GiftAmber.copy(alpha = 0.94f),
+            TikTokRose.copy(alpha = 0.94f)
+        ) to GiftGold
+    }
+
     Surface(
         shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.5.dp, GiftGold),
-        shadowElevation = 10.dp,
+        border = BorderStroke(1.5.dp, borderAccent),
+        shadowElevation = 8.dp,
         color = Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
@@ -1758,54 +1813,102 @@ private fun GiftTriggerBanner(gift: TikTokComment) {
     ) {
         Row(
             modifier = Modifier
-                .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(
-                            TikTokRose.copy(alpha = 0.92f),
-                            GiftAmber.copy(alpha = 0.92f)
-                        )
-                    )
-                )
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .background(Brush.horizontalGradient(colors = gradientColors))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Circular real profile photo with clean initial fallback
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.2f)),
+                    .background(StudioObsidian)
+                    .border(1.5.dp, borderAccent, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = stringResource(R.string.cd_gift_icon),
-                    tint = GiftGold,
-                    modifier = Modifier.size(24.dp)
+                Text(
+                    text = initialChar,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = TextPrimary,
+                    maxLines = 1
                 )
+                if (avatarUrl.isNotBlank() && !avatarUrl.contains("dicebear.com", ignoreCase = true)) {
+                    val req = remember(avatarUrl, context) {
+                        buildAvatarImageRequest(
+                            context = context,
+                            avatarUrl = avatarUrl,
+                            sizePx = 96,
+                            crossfade = false
+                        )
+                    }
+                    AsyncImage(
+                        model = req,
+                        contentDescription = stringResource(R.string.cd_user_avatar),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                    )
+                }
             }
             Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "@${gift.username}",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(
+                        color = StudioObsidian.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, borderAccent.copy(alpha = 0.7f))
+                    ) {
+                        Text(
+                            text = tier.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = borderAccent,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
                 Text(
-                    text = "@${gift.username}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${stringResource(R.string.gift_banner_subtitle)} ${gift.giftName ?: "Gift"}",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                    color = Color(0xFFFFF8E1),
+                    text = "${stringResource(R.string.gift_banner_subtitle)} $giftLabel • ${stringResource(R.string.gift_coins_label, effectiveCoins)}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = TextPrimary.copy(alpha = 0.92f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Icon(
-                imageVector = Icons.Rounded.CardGiftcard,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(28.dp)
-            )
+            if (comboCount > 1) {
+                Surface(
+                    color = StudioObsidian.copy(alpha = 0.85f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.5.dp, GiftGold),
+                    modifier = Modifier.testTag("gift_combo_badge")
+                ) {
+                    Text(
+                        text = "x$comboCount",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = GiftGold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.CardGiftcard,
+                    contentDescription = stringResource(R.string.cd_gift_icon),
+                    tint = borderAccent,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
         }
     }
 }

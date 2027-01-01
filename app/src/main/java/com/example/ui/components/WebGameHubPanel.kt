@@ -103,6 +103,9 @@ fun WebGameHubPanel(
     onToggleTtsGreeting: (Boolean) -> Unit,
     onToggleTtsGift: (Boolean) -> Unit,
     onToggleTtsChatReply: (Boolean) -> Unit = {},
+    onToggleTtsReadComment: (Boolean) -> Unit = {},
+    onToggleTtsCta: (Boolean) -> Unit = {},
+    onTestCtaVoice: () -> Unit = {},
     onTestAiVoice: () -> Unit,
     neuralTtsStatus: NeuralTtsStatus = NeuralTtsStatus(),
     onToggleNeuralTts: (Boolean) -> Unit = {},
@@ -673,11 +676,82 @@ fun WebGameHubPanel(
                     )
                 }
 
-                Text(
-                    text = stringResource(R.string.webgame_tts_priority_hint),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.webgame_tts_read_comment_label),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = uiState.isTtsReadCommentEnabled,
+                        onCheckedChange = onToggleTtsReadComment,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = StudioObsidian,
+                            checkedTrackColor = TikTokCyan
+                        ),
+                        modifier = Modifier.testTag("hub_tts_read_comment_switch")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = stringResource(R.string.webgame_tts_cta_label),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = stringResource(R.string.webgame_tts_cta_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = uiState.isTtsCtaEnabled,
+                        onCheckedChange = onToggleTtsCta,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = StudioObsidian,
+                            checkedTrackColor = GiftGold
+                        ),
+                        modifier = Modifier.testTag("hub_tts_cta_switch")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.webgame_tts_priority_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                    OutlinedButton(
+                        onClick = onTestCtaVoice,
+                        border = BorderStroke(1.dp, GiftGold.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("hub_tts_test_cta_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.webgame_tts_btn_test_cta),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GiftGold
+                        )
+                    }
+                }
 
                 HorizontalDivider(color = StudioOutline.copy(alpha = 0.6f))
 

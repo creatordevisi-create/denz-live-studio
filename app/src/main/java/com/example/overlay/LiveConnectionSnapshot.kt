@@ -22,7 +22,8 @@ sealed interface WsConnState {
 data class LiveConnectionSnapshot(
     val netState: NetState = NetState.ONLINE,
     val wsState: WsConnState = WsConnState.Disconnected(""),
-    val latencyMs: Int? = null
+    val latencyMs: Int? = null,
+    val waitingForRoomEvents: Boolean = false
 )
 
 enum class PillTone {
@@ -41,7 +42,8 @@ object LiveConnectionFormatter {
 
     fun fromHealth(
         health: WsConnectionHealth,
-        netStateOverride: NetState? = null
+        netStateOverride: NetState? = null,
+        waitingForRoomEvents: Boolean = false
     ): LiveConnectionSnapshot {
         val netState = netStateOverride ?: if (health.isNetworkAvailable) NetState.ONLINE else NetState.OFFLINE
         val compactReason = compactErrorReason(health.errorKind, health.shortReason)
@@ -60,7 +62,8 @@ object LiveConnectionFormatter {
         return LiveConnectionSnapshot(
             netState = netState,
             wsState = wsState,
-            latencyMs = if (health.status == WebSocketStatus.CONNECTED) health.latencyMs else null
+            latencyMs = if (health.status == WebSocketStatus.CONNECTED) health.latencyMs else null,
+            waitingForRoomEvents = health.status == WebSocketStatus.CONNECTED && waitingForRoomEvents
         )
     }
 
@@ -86,6 +89,13 @@ object LiveConnectionFormatter {
         }
         return when (val ws = snapshot.wsState) {
             is WsConnState.Connected -> {
+                if (snapshot.waitingForRoomEvents) {
+                    return ConnectionPillPresentation(
+                        tone = PillTone.AMBER,
+                        label = "WS OK · Tunggu Room",
+                        notificationText = "WS tersambung · Menunggu event room"
+                    )
+                }
                 val label = if (snapshot.latencyMs != null && snapshot.latencyMs > 0) {
                     "WS OK · ${snapshot.latencyMs}ms"
                 } else {

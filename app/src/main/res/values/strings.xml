@@ -41,7 +41,7 @@
     <string name="btn_test_join">Tes Penonton Masuk</string>
     <string name="gift_mapping_title">Pemetaan Gift ke Video Hantu</string>
     <string name="gift_mapping_desc">Pilih file video lokal (.mp4 / .webm) untuk diputar otomatis full-screen dengan sistem antrean saat gift masuk.</string>
-    <string name="label_tts_greeting">Auto-Greeting Suara (TTS Indonesia)</string>
+    <string name="label_tts_greeting">Sapa Masuk (Auto-Greeting)</string>
     <string name="label_tts_cooldown">Jeda otomatis minimal 4 detik antar sapaan</string>
     <string name="btn_choose_video">Pilih Video</string>
     <string name="btn_reset_video">Reset</string>
@@ -236,8 +236,12 @@
     <string name="webgame_hub_badge_setup">Atur URL</string>
     <string name="webgame_hub_badge_active">Aktif</string>
     <string name="webgame_hub_btn_add_slot">+ Slot URL Kustom</string>
-    <string name="webgame_tts_chat_reply_label">Jawaban Chat / Komentar (TTS)</string>
-    <string name="webgame_tts_priority_hint">Prioritas antrean tunggal: 1) Gift/GIF • 2) Sapaan Penonton • 3) Jawaban Chat (debounce otomatis)</string>
+    <string name="webgame_tts_read_comment_label">Baca Komen</string>
+    <string name="webgame_tts_chat_reply_label">Balas Komen (AI/Smart Reply)</string>
+    <string name="webgame_tts_cta_label">CTA Tap Layar &amp; Follow</string>
+    <string name="webgame_tts_cta_hint">Otomatis tiap ~3,5 menit atau setelah beberapa chat &amp; join. Dijeda otomatis saat ada Gift/GIF.</string>
+    <string name="webgame_tts_btn_test_cta">Tes CTA</string>
+    <string name="webgame_tts_priority_hint">Prioritas TTS: Gift/GIF &gt; Sapaan &gt; Jawab/Baca Chat &gt; CTA Tap/Follow</string>
     <string name="webgame_guide_events_header">Format Standar Event Bridge (activeGame selalu disertakan):</string>
     <string name="apk_section_title">Buka Aplikasi Game (APK)</string>
     <string name="apk_section_subtitle">Luncurkan game terpasang di HP sambil menjaga suara AI neural &amp; WebSocket Railway tetap aktif.</string>
@@ -281,4 +285,19 @@
     <string name="ws_panel_offline_warning">Koneksi TikTok Bridge terputus (%1$s). Sedang menyambung ulang…</string>
     <string name="ws_panel_open_settings">Pengaturan WS</string>
     <string name="ws_cd_status_badge">Status koneksi WebSocket, ketuk untuk detail atau coba lagi</string>
+    <string name="ws_panel_listener_label">Listener TTS: %1$s</string>
+    <string name="ws_panel_room_not_ready">Room TikTok belum tersambung — event live ditahan (room_belum_tersambung).</string>
+    <string name="ws_panel_waiting_room_events">WS tersambung · Menunggu event room</string>
+    <string name="ws_panel_counters_title">Statistik Event &amp; Antrean TTS</string>
+    <string name="ws_panel_counter_join">Join</string>
+    <string name="ws_panel_counter_chat">Chat</string>
+    <string name="ws_panel_counter_gift">Gift/GIF</string>
+    <string name="ws_panel_counter_tts_ok">TTS Masuk</string>
+    <string name="ws_panel_counter_tts_drop">Drop</string>
+    <string name="ws_panel_counter_fallback">Fallback</string>
+    <string name="ws_panel_drop_logs_title">Log Drop &amp; Fallback Event</string>
+    <string name="ws_panel_drop_logs_empty">Belum ada event di-drop atau fallback.</string>
+    <string name="ws_panel_reset_counters">Reset Counter</string>
+    <string name="ws_panel_priority_hint">Prioritas TTS: Gift/GIF &gt; Sapaan &gt; Jawab/Baca Chat &gt; CTA Tap/Follow</string>
+    <string name="gift_coins_label">%1$d koin</string>
 </resources>

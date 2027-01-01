@@ -1517,6 +1517,11 @@ fun AudioMixerAndTtsSheet(
     onToggleTtsGift: (Boolean) -> Unit,
     isTtsChatReplyEnabled: Boolean = true,
     onToggleTtsChatReply: (Boolean) -> Unit = {},
+    isTtsReadCommentEnabled: Boolean = true,
+    onToggleTtsReadComment: (Boolean) -> Unit = {},
+    isTtsCtaEnabled: Boolean = true,
+    onToggleTtsCta: (Boolean) -> Unit = {},
+    onTestCtaVoice: () -> Unit = {},
     onToggleNeuralTts: (Boolean) -> Unit,
     onDownloadNeuralModel: () -> Unit,
     onRedownloadNeuralModel: () -> Unit,
@@ -1679,15 +1684,90 @@ fun AudioMixerAndTtsSheet(
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = StudioCharcoal,
                                 checkedTrackColor = TikTokCyan
-                            )
+                            ),
+                            modifier = Modifier.testTag("audio_sheet_tts_chat_reply_switch")
                         )
                     }
 
-                    Text(
-                        text = stringResource(R.string.webgame_tts_priority_hint),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.webgame_tts_read_comment_label),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = isTtsReadCommentEnabled,
+                            onCheckedChange = onToggleTtsReadComment,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = StudioCharcoal,
+                                checkedTrackColor = TikTokCyan
+                            ),
+                            modifier = Modifier.testTag("audio_sheet_tts_read_comment_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = stringResource(R.string.webgame_tts_cta_label),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = stringResource(R.string.webgame_tts_cta_hint),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = isTtsCtaEnabled,
+                            onCheckedChange = onToggleTtsCta,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = StudioCharcoal,
+                                checkedTrackColor = GiftGold
+                            ),
+                            modifier = Modifier.testTag("audio_sheet_tts_cta_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.webgame_tts_priority_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
+                        OutlinedButton(
+                            onClick = onTestCtaVoice,
+                            border = BorderStroke(1.dp, GiftGold.copy(alpha = 0.6f)),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("audio_sheet_tts_test_cta_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.webgame_tts_btn_test_cta),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = GiftGold
+                            )
+                        }
+                    }
 
                     HorizontalDivider(color = StudioOutline.copy(alpha = 0.6f))
 

@@ -12,8 +12,7 @@ import com.example.apkgames.ApkLauncherState
 import com.example.apkgames.InstalledGameApp
 import com.example.apkgames.InstalledGamesManager
 import com.example.audio.BackgroundTtsBridgeService
-import com.example.audio.IndonesianTtsManager
-import com.example.audio.NeuralTtsEngine
+import com.example.audio.LiveEventRuntime
 import com.example.audio.NeuralTtsStatus
 import com.example.model.CameraEffect
 import com.example.model.GiftVideoMapping
@@ -30,6 +29,8 @@ import com.example.model.WebGameOrientation
 import com.example.model.WebSocketStatus
 import com.example.network.TikTokWebSocketManager
 import com.example.overlay.FloatingOverlayService
+import com.example.overlay.GiftComboTracker
+import com.example.overlay.JoinPillQueueGuard
 import com.example.stream.LiveStreamManager
 import com.example.stream.ScreenCaptureService
 import com.example.stream.StreamForegroundService
@@ -65,9 +66,10 @@ data class AudioMixerUiState(
 
 class LiveStudioViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val webSocketManager = TikTokWebSocketManager()
-    private val neuralTtsEngine = NeuralTtsEngine(application.applicationContext)
-    private val indonesianTtsManager = IndonesianTtsManager(application.applicationContext, neuralTtsEngine)
+    private val eventRuntime = LiveEventRuntime.get(application.applicationContext)
+    private val webSocketManager = eventRuntime.webSocketManager
+    private val neuralTtsEngine = eventRuntime.neuralTtsEngine
+    private val indonesianTtsManager = eventRuntime.indonesianTtsManager
     private val voiceRoomManager = VoiceRoomManager(application.applicationContext)
     private val webGamePrefs = WebGamePreferences(application.applicationContext)
     private val apkGamePrefs = ApkGamePreferences(application.applicationContext)
@@ -90,6 +92,8 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     private var joinBannerJob: Job? = null
     private var liveTimerJob: Job? = null
     private val knownViewerAvatars = mutableMapOf<String, String>()
+    private val giftComboTracker = GiftComboTracker()
+    private val joinPillGuard = JoinPillQueueGuard()
 
     private val liveStreamManager = LiveStreamManager(
         context = application.applicationContext,
@@ -182,6 +186,8 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         val savedTtsGreeting = webGamePrefs.isTtsGreetingEnabled()
         val savedTtsGift = webGamePrefs.isTtsGiftEnabled()
         val savedTtsChatReply = webGamePrefs.isTtsChatReplyEnabled()
+        val savedTtsReadComment = webGamePrefs.isTtsReadCommentEnabled()
+        val savedTtsCta = webGamePrefs.isTtsCtaEnabled()
 
         val savedApkFavorites = apkGamePrefs.loadFavorites()
         val savedApkHidden = apkGamePrefs.loadHidden()
@@ -205,6 +211,8 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 isTtsGreetingEnabled = savedTtsGreeting,
                 isTtsGiftEnabled = savedTtsGift,
                 isTtsChatReplyEnabled = savedTtsChatReply,
+                isTtsReadCommentEnabled = savedTtsReadComment,
+                isTtsCtaEnabled = savedTtsCta,
                 isTtsReady = !neuralTtsEngine.status.value.hasEngineError,
                 activeVoiceLabel = neuralTtsEngine.status.value.displayStatusLabel(),
                 shareScreenOrientation = savedOrientation,
@@ -232,7 +240,15 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             )
         }
         voiceRoomManager.updateBaseWsUrl(savedWsUrl)
-        webSocketManager.attachNetworkMonitor(application.applicationContext)
+        eventRuntime.updateTtsToggles(
+            greetingEnabled = savedTtsGreeting,
+            giftEnabled = savedTtsGift,
+            chatReplyEnabled = savedTtsChatReply,
+            readCommentEnabled = savedTtsReadComment,
+            ctaEnabled = savedTtsCta
+        )
+        eventRuntime.updateActiveGameContext(currentTtsGameContext())
+        eventRuntime.attachViewModelCollectors(viewModelScope)
         refreshInstalledApkGames()
 
         val savedBgm = audioPrefs.getFloat(KEY_BGM_VOLUME, 0.35f).coerceIn(0f, 1f)
@@ -248,6 +264,12 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         neuralTtsEngine.setVolume(savedTts)
         neuralTtsEngine.setMuted(savedMuted)
         indonesianTtsManager.setMuted(savedMuted)
+
+        viewModelScope.launch {
+            eventRuntime.telemetry.collect { telemetry ->
+                _uiState.update { it.copy(eventTelemetry = telemetry) }
+            }
+        }
 
         viewModelScope.launch {
             neuralTtsEngine.status.collect { ttsStatus ->
@@ -392,19 +414,20 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 val resolvedAvatar = resolveForwardedAvatar(gift.username, gift.uniqueId, gift.avatarUrl)
                 val resolvedGift = gift.copy(avatarUrl = resolvedAvatar, giftName = giftName)
                 val activeGame = currentActiveGame()
+                val giftDisplay = giftComboTracker.onGift(
+                    username = resolvedGift.username,
+                    uniqueId = resolvedGift.uniqueId,
+                    avatarUrl = resolvedAvatar,
+                    giftName = giftName,
+                    isGif = isGif,
+                    rawCoinPerGift = resolvedGift.coinValue,
+                    repeatCount = resolvedGift.repeatCount
+                )
 
                 emitWebGameEvent(
                     WebGameBridge.buildGiftPayload(resolvedGift, activeGame),
                     eventType = if (isGif) "gif" else "gift"
                 )
-                if (_uiState.value.isTtsGiftEnabled) {
-                    indonesianTtsManager.speakGiftThankYou(
-                        username = resolvedGift.username,
-                        giftName = giftName,
-                        isGif = isGif,
-                        activeGameName = currentTtsGameContext()
-                    )
-                }
 
                 val mapping = findMappingForGift(giftName)
                 val queuedVideo = QueuedGiftVideo(
@@ -424,6 +447,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                         val shouldEnqueue = state.currentGiftVideo != null
                         state.copy(
                             activeGiftEvent = resolvedGift,
+                            activeGiftDisplay = giftDisplay,
                             currentGiftVideo = if (shouldEnqueue) state.currentGiftVideo else queuedVideo,
                             giftVideoQueue = if (shouldEnqueue) state.giftVideoQueue + queuedVideo else state.giftVideoQueue
                         )
@@ -435,37 +459,36 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 ) {
                     liveStreamManager.showGiftOverlay(
                         username = resolvedGift.username,
-                        giftName = giftName,
-                        durationMs = GIFT_DURATION_MS
+                        giftName = if (giftDisplay.comboCount > 1) "$giftName x${giftDisplay.comboCount}" else giftName,
+                        durationMs = giftDisplay.tier.durationMs
                     )
                 }
 
                 giftBannerJob = launch {
-                    delay(GIFT_DURATION_MS)
-                    _uiState.update { it.copy(activeGiftEvent = null) }
+                    delay(giftDisplay.tier.durationMs)
+                    giftComboTracker.clear()
+                    _uiState.update { it.copy(activeGiftEvent = null, activeGiftDisplay = null) }
                 }
             }
         }
 
         viewModelScope.launch(Dispatchers.Default) {
             webSocketManager.joinEvents.collect { joinEvent ->
-                joinBannerJob?.cancel()
                 val resolvedAvatar = resolveForwardedAvatar(joinEvent.username, joinEvent.uniqueId, joinEvent.avatarUrl)
                 val resolvedJoin = joinEvent.copy(avatarUrl = resolvedAvatar)
                 val activeGame = currentActiveGame()
 
                 emitWebGameEvent(WebGameBridge.buildJoinPayload(resolvedJoin, activeGame), eventType = "join")
 
+                val pending = if (_uiState.value.activeJoinGreeting != null) 1 else 0
+                if (!joinPillGuard.shouldDisplay(resolvedJoin.username, pendingCount = pending)) {
+                    return@collect
+                }
+                joinBannerJob?.cancel()
                 _uiState.update {
                     it.copy(
                         activeJoinGreeting = resolvedJoin.username,
                         activeJoinAvatarUrl = resolvedAvatar
-                    )
-                }
-                if (_uiState.value.isTtsGreetingEnabled) {
-                    indonesianTtsManager.speakGreetingIfAllowed(
-                        username = resolvedJoin.username,
-                        activeGameName = currentTtsGameContext()
                     )
                 }
                 joinBannerJob = launch {
@@ -489,13 +512,6 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                     WebGameBridge.buildChatPayload(resolvedChat, activeGame),
                     eventType = "chat"
                 )
-                if (_uiState.value.isTtsChatReplyEnabled) {
-                    indonesianTtsManager.speakChatReplyIfAllowed(
-                        username = resolvedChat.username,
-                        comment = resolvedChat.comment,
-                        activeGameName = currentTtsGameContext()
-                    )
-                }
             }
         }
 
@@ -782,6 +798,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 statusMessage = "Membuka $title"
             )
         }
+        eventRuntime.updateActiveGameContext(currentTtsGameContext())
         emitGameSwitch(previous, next, reason)
         emitWebGameStatus()
     }
@@ -880,6 +897,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                 )
             )
         }
+        eventRuntime.updateActiveGameContext(currentTtsGameContext())
         emitGameSwitch(previous, null, "return_to_hub")
     }
 
@@ -1212,6 +1230,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         val wasServiceRunning = state.apkLauncher.isForegroundTtsServiceActive
         val shouldStartFgTts = liveMode || state.apkLauncher.keepForegroundTtsEnabled
         val startedService = if (shouldStartFgTts) {
+            eventRuntime.updateActiveGameContext(app.label)
             // Start FGS while DenzLiveStudio is still in foreground (Android 12+ requirement)
             BackgroundTtsBridgeService.start(
                 context = getApplication(),
@@ -1654,6 +1673,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
 
     fun toggleTtsGreeting(enabled: Boolean) {
         webGamePrefs.setTtsGreetingEnabled(enabled)
+        eventRuntime.updateTtsToggles(greetingEnabled = enabled)
         _uiState.update {
             it.copy(
                 isTtsGreetingEnabled = enabled,
@@ -1664,6 +1684,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
 
     fun toggleTtsGift(enabled: Boolean) {
         webGamePrefs.setTtsGiftEnabled(enabled)
+        eventRuntime.updateTtsToggles(giftEnabled = enabled)
         _uiState.update {
             it.copy(
                 isTtsGiftEnabled = enabled,
@@ -1674,12 +1695,39 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
 
     fun toggleTtsChatReply(enabled: Boolean) {
         webGamePrefs.setTtsChatReplyEnabled(enabled)
+        eventRuntime.updateTtsToggles(chatReplyEnabled = enabled)
         _uiState.update {
             it.copy(
                 isTtsChatReplyEnabled = enabled,
-                statusMessage = if (enabled) "Jawaban chat TTS aktif" else "Jawaban chat TTS dimatikan"
+                statusMessage = if (enabled) "Balas komen AI/Smart Reply aktif" else "Balas komen AI/Smart Reply dimatikan"
             )
         }
+    }
+
+    fun toggleTtsReadComment(enabled: Boolean) {
+        webGamePrefs.setTtsReadCommentEnabled(enabled)
+        eventRuntime.updateTtsToggles(readCommentEnabled = enabled)
+        _uiState.update {
+            it.copy(
+                isTtsReadCommentEnabled = enabled,
+                statusMessage = if (enabled) "Baca komen TTS aktif" else "Baca komen TTS dimatikan"
+            )
+        }
+    }
+
+    fun toggleTtsCta(enabled: Boolean) {
+        webGamePrefs.setTtsCtaEnabled(enabled)
+        eventRuntime.updateTtsToggles(ctaEnabled = enabled)
+        _uiState.update {
+            it.copy(
+                isTtsCtaEnabled = enabled,
+                statusMessage = if (enabled) "CTA Tap Layar & Follow aktif" else "CTA Tap Layar & Follow dimatikan"
+            )
+        }
+    }
+
+    fun testCtaVoice() {
+        eventRuntime.triggerManualCtaTest()
     }
 
     fun toggleNeuralTts(enabled: Boolean) {
@@ -1778,6 +1826,10 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
 
     fun clearWebSocketLogs() {
         webSocketManager.clearLogs()
+    }
+
+    fun resetEventTelemetry() {
+        eventRuntime.resetTelemetry()
     }
 
     fun saveSettings(
@@ -1961,12 +2013,11 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
         stopLiveTimer()
         giftBannerJob?.cancel()
         joinBannerJob?.cancel()
-        indonesianTtsManager.shutdown()
         liveStreamManager.release()
         voiceRoomManager.release()
-        webSocketManager.release()
         StreamForegroundService.stop(getApplication())
-        BackgroundTtsBridgeService.stop(getApplication())
+        // Keep shared WebSocket + TTS alive when BackgroundTtsBridgeService is running!
+        eventRuntime.onViewModelCleared()
     }
 
     private data class WsSnapshot(
