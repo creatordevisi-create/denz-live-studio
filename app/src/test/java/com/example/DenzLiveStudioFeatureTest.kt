@@ -944,4 +944,90 @@ class DenzLiveStudioFeatureTest {
 
         ttsManager.shutdown()
     }
+
+    @Test
+    fun `micro pill labels drop telemetry and gift combo dedupe behave correctly`() = runBlocking {
+        // 1) Compact micro-pill labels
+        val okMs = com.example.overlay.LiveConnectionFormatter.formatPill(
+            com.example.overlay.LiveConnectionSnapshot(
+                netState = com.example.overlay.NetState.ONLINE,
+                wsState = com.example.overlay.WsConnState.Connected,
+                latencyMs = 214
+            )
+        )
+        assertEquals("214ms", okMs.microLabel)
+        assertEquals("WS OK · 214ms", okMs.label)
+
+        val okNoMs = com.example.overlay.LiveConnectionFormatter.formatPill(
+            com.example.overlay.LiveConnectionSnapshot(
+                netState = com.example.overlay.NetState.ONLINE,
+                wsState = com.example.overlay.WsConnState.Connected,
+                latencyMs = null
+            )
+        )
+        assertEquals("WS", okNoMs.microLabel)
+
+        val waiting = com.example.overlay.LiveConnectionFormatter.formatPill(
+            com.example.overlay.LiveConnectionSnapshot(
+                netState = com.example.overlay.NetState.ONLINE,
+                wsState = com.example.overlay.WsConnState.Connected,
+                latencyMs = 180,
+                waitingForRoomEvents = true
+            )
+        )
+        assertEquals("Tunggu", waiting.microLabel)
+
+        val retry = com.example.overlay.LiveConnectionFormatter.formatPill(
+            com.example.overlay.LiveConnectionSnapshot(
+                netState = com.example.overlay.NetState.ONLINE,
+                wsState = com.example.overlay.WsConnState.Reconnecting(attempt = 2, reason = "DNS")
+            )
+        )
+        assertEquals("#2", retry.microLabel)
+
+        val offline = com.example.overlay.LiveConnectionFormatter.formatPill(
+            com.example.overlay.LiveConnectionSnapshot(
+                netState = com.example.overlay.NetState.OFFLINE,
+                wsState = com.example.overlay.WsConnState.Disconnected("Offline")
+            )
+        )
+        assertEquals("Offline", offline.microLabel)
+
+        val disconnected = com.example.overlay.LiveConnectionFormatter.formatPill(
+            com.example.overlay.LiveConnectionSnapshot(
+                netState = com.example.overlay.NetState.ONLINE,
+                wsState = com.example.overlay.WsConnState.Disconnected("TLS")
+            )
+        )
+        assertEquals("Putus", disconnected.microLabel)
+
+        // 2) WS drop telemetry + gift combo updates sharing groupId
+        val manager = TikTokWebSocketManager()
+        val capturedDrops = mutableListOf<com.example.network.WsDropEvent>()
+        val collectJob = async(kotlinx.coroutines.Dispatchers.Unconfined) {
+            manager.dropEvents.collect { capturedDrops.add(it) }
+        }
+
+        manager.handleIncomingJson("""{invalid-json""")
+        manager.handleIncomingJson("""{"event":"chat","user":"budi","comment":""}""")
+        manager.handleIncomingJson("""{"event":"chat","user":"budi","comment":"halo","msgId":"c1"}""")
+        manager.handleIncomingJson("""{"event":"chat","user":"budi","comment":"halo","msgId":"c1"}""")
+        // Gift combo updates sharing groupId should NOT be dropped until exact replay
+        manager.handleIncomingJson("""{"event":"gift","user":"sultan","giftName":"Rose","groupId":"g1","diamondCount":1,"repeatCount":1}""")
+        manager.handleIncomingJson("""{"event":"gift","user":"sultan","giftName":"Rose","groupId":"g1","diamondCount":1,"repeatCount":3}""")
+        manager.handleIncomingJson("""{"event":"gift","user":"sultan","giftName":"Rose","groupId":"g1","diamondCount":1,"repeatCount":3}""")
+
+        assertTrue(capturedDrops.any { it.reason == TikTokWebSocketManager.DROP_REASON_BAD_PAYLOAD })
+        assertTrue(capturedDrops.any { it.eventType == "chat" && it.reason == TikTokWebSocketManager.DROP_REASON_EMPTY })
+        assertTrue(capturedDrops.any { it.eventType == "chat" && it.reason == TikTokWebSocketManager.DROP_REASON_DUPLICATE })
+        assertTrue(capturedDrops.any { it.eventType == "gift" && it.reason == TikTokWebSocketManager.DROP_REASON_DUPLICATE })
+
+        val gifts = manager.comments.value.filter { it.isGift }
+        assertEquals(2, gifts.size)
+        assertEquals(1, gifts[0].repeatCount)
+        assertEquals(3, gifts[1].repeatCount)
+
+        collectJob.cancel()
+        manager.release()
+    }
 }

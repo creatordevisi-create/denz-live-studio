@@ -35,7 +35,8 @@ enum class PillTone {
 data class ConnectionPillPresentation(
     val tone: PillTone,
     val label: String,
-    val notificationText: String
+    val notificationText: String,
+    val microLabel: String = label
 )
 
 object LiveConnectionFormatter {
@@ -84,7 +85,8 @@ object LiveConnectionFormatter {
             return ConnectionPillPresentation(
                 tone = PillTone.AMBER,
                 label = "Offline HP",
-                notificationText = "Offline HP • menunggu jaringan pulih"
+                notificationText = "Offline HP • menunggu jaringan pulih",
+                microLabel = "Offline"
             )
         }
         return when (val ws = snapshot.wsState) {
@@ -93,27 +95,33 @@ object LiveConnectionFormatter {
                     return ConnectionPillPresentation(
                         tone = PillTone.AMBER,
                         label = "WS OK · Tunggu Room",
-                        notificationText = "WS tersambung · Menunggu event room"
+                        notificationText = "WS tersambung · Menunggu event room",
+                        microLabel = "Tunggu"
                     )
                 }
-                val label = if (snapshot.latencyMs != null && snapshot.latencyMs > 0) {
+                val hasLatency = snapshot.latencyMs != null && snapshot.latencyMs > 0
+                val label = if (hasLatency) {
                     "WS OK · ${snapshot.latencyMs}ms"
                 } else {
                     "WS OK"
                 }
+                val microLabel = if (hasLatency) "${snapshot.latencyMs}ms" else "WS"
                 ConnectionPillPresentation(
                     tone = PillTone.GREEN,
                     label = label,
-                    notificationText = "$label • Bridge aktif"
+                    notificationText = "$label • Bridge aktif",
+                    microLabel = microLabel
                 )
             }
             is WsConnState.Reconnecting -> {
                 val suffix = ws.reason.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
-                val label = "Retry #${ws.attempt.coerceAtLeast(1)}$suffix"
+                val attempt = ws.attempt.coerceAtLeast(1)
+                val label = "Retry #$attempt$suffix"
                 ConnectionPillPresentation(
                     tone = PillTone.AMBER,
                     label = label,
-                    notificationText = "$label • menyambung ulang"
+                    notificationText = "$label • menyambung ulang",
+                    microLabel = "#$attempt"
                 )
             }
             is WsConnState.Disconnected -> {
@@ -121,7 +129,8 @@ object LiveConnectionFormatter {
                 ConnectionPillPresentation(
                     tone = PillTone.RED,
                     label = "Putus · Tap Retry",
-                    notificationText = "Putus · Tap Retry$reasonSuffix"
+                    notificationText = "Putus · Tap Retry$reasonSuffix",
+                    microLabel = "Putus"
                 )
             }
         }

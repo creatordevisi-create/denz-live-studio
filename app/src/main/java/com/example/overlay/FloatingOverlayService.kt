@@ -44,6 +44,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -104,6 +107,7 @@ class FloatingOverlayService : Service() {
         if (hudOverlayView == null) {
             setupOverlays()
             observeStreamEvents()
+            _isRunning.value = true
         }
         return START_STICKY
     }
@@ -158,30 +162,37 @@ class FloatingOverlayService : Service() {
         rootHud.addView(commentColumn, commentLp)
         commentsContainer = commentColumn
 
-        // Notifikasi Penonton Masuk (kiri bawah di atas komentar): pill ringkas + avatar bulat asli
+        // Notifikasi Penonton Masuk (kiri bawah di atas komentar): frosted glass pill + avatar bulat asli
         val joinRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            setPadding(dp(8), dp(5), dp(12), dp(5))
-            background = GradientDrawable().apply {
-                setColor(Color.argb(205, 16, 22, 34))
+            alpha = 0f
+            setPadding(dp(5), dp(4), dp(11), dp(4))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(
+                    Color.argb(182, 18, 26, 42),
+                    Color.argb(150, 12, 18, 30)
+                )
+            ).apply {
                 cornerRadius = dp(999).toFloat()
-                setStroke(dp(1), Color.rgb(0, 242, 234))
+                setStroke(1, Color.argb(82, 0, 242, 234))
             }
         }
         val joinAvatar = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
         }
         joinRow.addView(joinAvatar, LinearLayout.LayoutParams(dp(22), dp(22)).apply {
-            marginEnd = dp(7)
+            marginEnd = dp(6)
         })
         val joinText = TextView(this).apply {
-            setTextColor(Color.rgb(0, 242, 234))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+            includeFontPadding = false
         }
         joinRow.addView(joinText)
         val joinLp = FrameLayout.LayoutParams(
@@ -566,6 +577,7 @@ class FloatingOverlayService : Service() {
     }
 
     private fun showFloatingJoinPill(username: String, avatarUrl: String) {
+        val pill = joinGreetingContainer ?: return
         joinGreetingJob?.cancel()
         joinAvatarLoadJob?.cancel()
         isJoinPillVisible = true
@@ -576,8 +588,19 @@ class FloatingOverlayService : Service() {
             textColor = Color.WHITE
         )
         joinGreetingAvatar?.setImageBitmap(fallbackBmp)
-        joinGreetingText?.text = "$username bergabung"
-        joinGreetingContainer?.visibility = View.VISIBLE
+        joinGreetingText?.text = "${username.trim().removePrefix("@").take(18)} bergabung"
+        pill.visibility = View.VISIBLE
+        pill.translationY = dp(8).toFloat()
+        pill.alpha = 0f
+        AnimatorSet().apply {
+            playTogether(
+                ObjectAnimator.ofFloat(pill, View.TRANSLATION_Y, dp(8).toFloat(), 0f),
+                ObjectAnimator.ofFloat(pill, View.ALPHA, 0f, 1f)
+            )
+            duration = 200L
+            interpolator = DecelerateInterpolator()
+            start()
+        }
 
         if (avatarUrl.isNotBlank() && !avatarUrl.contains("dicebear.com", ignoreCase = true)) {
             joinAvatarLoadJob = serviceScope.launch {
@@ -593,9 +616,21 @@ class FloatingOverlayService : Service() {
         }
 
         joinGreetingJob = serviceScope.launch {
-            delay(2800L)
-            isJoinPillVisible = false
-            joinGreetingContainer?.visibility = View.GONE
+            delay(2_000L)
+            AnimatorSet().apply {
+                playTogether(
+                    ObjectAnimator.ofFloat(pill, View.TRANSLATION_Y, 0f, dp(6).toFloat()),
+                    ObjectAnimator.ofFloat(pill, View.ALPHA, pill.alpha, 0f)
+                )
+                duration = 170L
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        isJoinPillVisible = false
+                        pill.visibility = View.GONE
+                    }
+                })
+                start()
+            }
         }
     }
 
@@ -858,11 +893,15 @@ class FloatingOverlayService : Service() {
         controlBubbleView?.let { runCatching { windowManager?.removeView(it) } }
         hudOverlayView = null
         controlBubbleView = null
+        _isRunning.value = false
         super.onDestroy()
     }
 
     companion object {
         private const val ACTION_STOP = "com.example.overlay.STOP"
+
+        private val _isRunning = MutableStateFlow(false)
+        val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
         fun start(context: Context) {
             if (!Settings.canDrawOverlays(context)) return

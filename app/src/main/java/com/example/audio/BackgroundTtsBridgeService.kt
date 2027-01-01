@@ -19,11 +19,14 @@ import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.overlay.ConnectionOverlayPillController
+import com.example.overlay.FloatingOverlayService
 import com.example.overlay.LiveConnectionFormatter
 import com.example.overlay.LiveConnectionSnapshot
+import com.example.overlay.LiveEventOverlayHudController
 import com.example.overlay.NetState
 import com.example.overlay.WsConnState
 import com.example.stream.StreamStateBridge
+import com.example.ui.components.clearOverlayAvatarCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -47,6 +50,7 @@ class BackgroundTtsBridgeService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var pillController: ConnectionOverlayPillController? = null
+    private var hudController: LiveEventOverlayHudController? = null
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val serviceNetState = MutableStateFlow(NetState.ONLINE)
@@ -137,14 +141,33 @@ class BackgroundTtsBridgeService : Service() {
     }
 
     private fun ensurePillAndObservers() {
-        val controller = pillController ?: ConnectionOverlayPillController(this, serviceScope).also {
+        val runtime = LiveEventRuntime.get(applicationContext)
+        val hud = hudController ?: LiveEventOverlayHudController(
+            context = this,
+            scope = serviceScope,
+            onJoinDropped = { user, reason ->
+                runtime.recordOverlayDrop(IndonesianTtsManager.KIND_JOIN, reason, user)
+            }
+        ).also {
+            hudController = it
+        }
+        val controller = pillController ?: ConnectionOverlayPillController(
+            context = this,
+            scope = serviceScope,
+            onAnchorMoved = { x, y -> hud.updateAnchorPosition(x, y) }
+        ).also {
             pillController = it
         }
         controller.ensureShown()
+        val (anchorX, anchorY) = controller.currentAnchorPx()
+        hud.updateAnchorPosition(anchorX, anchorY)
+        if (!FloatingOverlayService.isRunning.value) {
+            hud.ensureAttached()
+        }
         if (observersStarted) return
         observersStarted = true
 
-        val runtimeTelemetry = LiveEventRuntime.get(applicationContext).telemetry
+        val runtimeTelemetry = runtime.telemetry
         serviceScope.launch {
             combine(
                 serviceNetState,
@@ -168,6 +191,38 @@ class BackgroundTtsBridgeService : Service() {
                         buildNotification(_activeGameName.value, snapshot, lastTtsLabel)
                     )
                 }
+            }
+        }
+
+        // Suppress duplicate Join/Gift HUD if full Share-Screen FloatingOverlayService is active
+        serviceScope.launch {
+            FloatingOverlayService.isRunning.collect { floatingActive ->
+                if (floatingActive) {
+                    hudController?.hideAll()
+                    hudController?.detach()
+                } else if (_isRunning.value) {
+                    val (ax, ay) = pillController?.currentAnchorPx() ?: (-1 to -1)
+                    if (ax >= 0 && ay >= 0) {
+                        hudController?.updateAnchorPosition(ax, ay)
+                    }
+                    hudController?.ensureAttached()
+                }
+            }
+        }
+
+        // Display compact frosted Join pill with real circular avatar over external APK games
+        serviceScope.launch {
+            StreamStateBridge.joinEvents.collect { joinEvent ->
+                if (!_isRunning.value || FloatingOverlayService.isRunning.value) return@collect
+                hudController?.showJoin(joinEvent)
+            }
+        }
+
+        // Display tiered Gift/GIF combo card with real circular avatar over external APK games
+        serviceScope.launch {
+            StreamStateBridge.giftEvents.collect { giftEvent ->
+                if (!_isRunning.value || FloatingOverlayService.isRunning.value) return@collect
+                hudController?.showGift(giftEvent)
             }
         }
     }
@@ -221,8 +276,13 @@ class BackgroundTtsBridgeService : Service() {
         _activeGameName.value = null
         observersStarted = false
         LiveEventRuntime.get(applicationContext).detachServiceCollectors()
+        hudController?.detach()
+        hudController = null
         pillController?.detach()
         pillController = null
+        if (!FloatingOverlayService.isRunning.value) {
+            clearOverlayAvatarCache()
+        }
         networkCallback?.let { cb ->
             runCatching { connectivityManager?.unregisterNetworkCallback(cb) }
         }

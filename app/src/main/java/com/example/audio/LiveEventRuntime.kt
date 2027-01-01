@@ -367,6 +367,13 @@ class LiveEventRuntime private constructor(context: Context) {
                     }
                 }
             }
+
+            // Record dropped/malformed/duplicate WS payloads for diagnostics
+            launch {
+                webSocketManager.dropEvents.collect { drop ->
+                    recordDrop(drop.eventType, drop.reason, drop.detail)
+                }
+            }
         }
 
     private fun maybeTriggerCta(forceCheck: Boolean) {
@@ -412,6 +419,10 @@ class LiveEventRuntime private constructor(context: Context) {
         } else {
             _telemetry.update { it.withEventCounted(kind) }
         }
+    }
+
+    fun recordOverlayDrop(kind: String, reason: String, detail: String = "") {
+        recordDrop(kind, reason, detail)
     }
 
     private fun recordDrop(kind: String, reason: String, detail: String = "") {

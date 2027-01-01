@@ -175,6 +175,12 @@ class TikTokWebSocketManager {
     )
     val followEvents: SharedFlow<TikTokFollowEvent> = _followEvents.asSharedFlow()
 
+    private val _dropEvents = MutableSharedFlow<WsDropEvent>(
+        extraBufferCapacity = 64,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val dropEvents: SharedFlow<WsDropEvent> = _dropEvents.asSharedFlow()
+
     private val _status = MutableStateFlow(WebSocketStatus.DISCONNECTED)
     val status: StateFlow<WebSocketStatus> = _status.asStateFlow()
 
@@ -887,6 +893,7 @@ class TikTokWebSocketManager {
             Log.d(TAG, "WS non-JSON frame: ${trimmed.take(120)}")
             if (!trimmed.equals("ping", ignoreCase = true) && !trimmed.equals("pong", ignoreCase = true)) {
                 appendLog("Raw/gagal parse: ${trimmed.take(80)}", isError = true)
+                _dropEvents.tryEmit(WsDropEvent("payload", DROP_REASON_BAD_PAYLOAD, trimmed.take(36)))
             }
         }
     }
@@ -1203,8 +1210,10 @@ class TikTokWebSocketManager {
                     )
                     if (!eventDeduplicator.markAndCheckIsNew("chat", eventId, uniqueId.ifBlank { user }, commentText)) {
                         Log.d(TAG, "Deduped duplicate chat event from @$user")
+                        _dropEvents.tryEmit(WsDropEvent("chat", DROP_REASON_DUPLICATE, user))
                         return
                     }
+                    promoteRoomConnectedOnLiveEvent()
                     synchronized(connectionLock) {
                         isSubscribeInFlight = false
                         if (pendingTikTokUsername.isNotBlank()) {
@@ -1229,6 +1238,7 @@ class TikTokWebSocketManager {
                 } else {
                     _lastEventLabel.value = "chat(kosong)"
                     appendLog("Chat kosong [$event]: ${root.toString().take(80)}", isError = true)
+                    _dropEvents.tryEmit(WsDropEvent("chat", DROP_REASON_EMPTY, user.ifBlank { "tanpa_nama" }))
                 }
             }
 
@@ -1248,14 +1258,17 @@ class TikTokWebSocketManager {
                     keys = listOf("repeatCount", "repeat_count", "comboCount", "combo_count", "quantity", "count"),
                     default = 1
                 ).coerceAtLeast(1)
-                val giftEventId = optFirstString(
+                val rawGiftEventId = optFirstString(
                     objs = listOf(root, payload, innerData, root.optJSONObject("common")),
                     keys = listOf("msgId", "msg_id", "eventId", "event_id", "groupId", "id")
                 )
+                val giftEventId = if (rawGiftEventId.isNotBlank()) "$rawGiftEventId:r$repeatCount" else ""
                 if (!eventDeduplicator.markAndCheckIsNew("gift", giftEventId, uniqueId.ifBlank { user }, "$giftName:$coinValue:$repeatCount")) {
                     Log.d(TAG, "Deduped duplicate gift event $giftName x$repeatCount from @$user")
+                    _dropEvents.tryEmit(WsDropEvent("gift", DROP_REASON_DUPLICATE, "$user:$giftName x$repeatCount"))
                     return
                 }
+                promoteRoomConnectedOnLiveEvent()
                 if (_status.value != WebSocketStatus.CONNECTED) {
                     recordImportantEvent("gift:@$user:$giftName")
                 }
@@ -1285,8 +1298,10 @@ class TikTokWebSocketManager {
                 )
                 if (!eventDeduplicator.markAndCheckIsNew("join", joinEventId, uniqueId.ifBlank { user }, "join")) {
                     Log.d(TAG, "Deduped duplicate join event from @$user")
+                    _dropEvents.tryEmit(WsDropEvent("join", DROP_REASON_DUPLICATE, user))
                     return
                 }
+                promoteRoomConnectedOnLiveEvent()
                 updateHostAvatarIfSenderMatches(user, uniqueId, avatar)
                 val joinEvent = TikTokJoinEvent(
                     username = user,
@@ -1490,8 +1505,15 @@ class TikTokWebSocketManager {
                 _lastEventLabel.value = label
                 if (event != "pong" && event != "heartbeat" && event != "ping") {
                     appendLog("Event [$label]: ${root.toString().take(90)}")
+                    _dropEvents.tryEmit(WsDropEvent("payload", DROP_REASON_BAD_PAYLOAD, label))
                 }
             }
+        }
+    }
+
+    private fun promoteRoomConnectedOnLiveEvent() {
+        if (_status.value == WebSocketStatus.CONNECTED && _connectedUsername.value.isBlank()) {
+            _connectedUsername.value = pendingTikTokUsername.ifBlank { "room" }
         }
     }
 
@@ -1734,5 +1756,14 @@ class TikTokWebSocketManager {
         private const val FORCE_RECONNECT_DEBOUNCE_MS = 1_500L
         private const val RECONNECT_INITIAL_DELAY_MS = 2_000L
         private const val RECONNECT_MAX_DELAY_MS = 30_000L
+        const val DROP_REASON_EMPTY = "kosong"
+        const val DROP_REASON_DUPLICATE = "duplikat"
+        const val DROP_REASON_BAD_PAYLOAD = "format_payload"
     }
 }
+
+data class WsDropEvent(
+    val eventType: String,
+    val reason: String,
+    val detail: String
+)
