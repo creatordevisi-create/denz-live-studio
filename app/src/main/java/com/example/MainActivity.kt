@@ -258,6 +258,7 @@ class MainActivity : ComponentActivity() {
                     onLiveSettingFieldChanged = studioViewModel::onLiveSettingFieldChanged,
                     onConnectWebSocket = studioViewModel::connectWebSocket,
                     onDisconnectWebSocket = studioViewModel::disconnectWebSocket,
+                    onForceReconnectWs = studioViewModel::forceReconnectWebSocket,
                     onClearWsLogs = studioViewModel::clearWebSocketLogs,
                     onClearStatusMessage = studioViewModel::clearStatusMessage,
                     onOpenCameraEffects = studioViewModel::openCameraEffectsSheet,

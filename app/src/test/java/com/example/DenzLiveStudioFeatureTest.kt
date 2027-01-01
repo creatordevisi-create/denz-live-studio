@@ -453,4 +453,46 @@ class DenzLiveStudioFeatureTest {
         )
         assertEquals(listOf("com.android.calculator2"), searched.map { it.packageName })
     }
+
+    @Test
+    fun `ws resilience computes exponential backoff classifies failures and deduplicates reconnect events`() {
+        // 2s -> 4s -> 8s -> 16s -> capped at 30s (jitterRatio = 0.0 for deterministic check)
+        assertEquals(2_000L, com.example.network.WsConnectionResilience.computeExponentialBackoffMs(1, 0.0))
+        assertEquals(4_000L, com.example.network.WsConnectionResilience.computeExponentialBackoffMs(2, 0.0))
+        assertEquals(8_000L, com.example.network.WsConnectionResilience.computeExponentialBackoffMs(3, 0.0))
+        assertEquals(16_000L, com.example.network.WsConnectionResilience.computeExponentialBackoffMs(4, 0.0))
+        assertEquals(30_000L, com.example.network.WsConnectionResilience.computeExponentialBackoffMs(5, 0.0))
+        assertEquals(30_000L, com.example.network.WsConnectionResilience.computeExponentialBackoffMs(9, 0.0))
+
+        // Error taxonomy
+        val (dnsKind, _) = com.example.network.WsConnectionResilience.classifyFailure(
+            java.net.UnknownHostException("Unable to resolve host")
+        )
+        assertEquals(com.example.model.WsErrorKind.DNS_RESOLVE, dnsKind)
+
+        val (tlsKind, _) = com.example.network.WsConnectionResilience.classifyFailure(
+            javax.net.ssl.SSLHandshakeException("Handshake failed")
+        )
+        assertEquals(com.example.model.WsErrorKind.TLS_CONNECT, tlsKind)
+
+        val (timeoutKind, _) = com.example.network.WsConnectionResilience.classifyFailure(
+            java.net.SocketTimeoutException("Read timed out")
+        )
+        assertEquals(com.example.model.WsErrorKind.TIMEOUT, timeoutKind)
+
+        val (bgKind, _) = com.example.network.WsConnectionResilience.classifyFailure(
+            java.net.SocketException("Socket closed"),
+            isAppInBackground = true
+        )
+        assertEquals(com.example.model.WsErrorKind.BACKGROUND_DISCONNECT, bgKind)
+
+        // Deduplicator prevents duplicate TTS triggers after reconnect
+        val dedupe = com.example.network.WsEventDeduplicator(windowMs = 15_000L)
+        assertTrue(dedupe.markAndCheckIsNew("gift", "msg-101", "budi", "Rose:1", nowMs = 1_000L))
+        assertFalse(dedupe.markAndCheckIsNew("gift", "msg-101", "budi", "Rose:1", nowMs = 3_500L))
+        assertTrue(dedupe.markAndCheckIsNew("gift", "msg-101", "budi", "Rose:1", nowMs = 20_000L))
+
+        assertTrue(dedupe.markAndCheckIsNew("chat", "", "siti", "halo bang", nowMs = 1_000L))
+        assertFalse(dedupe.markAndCheckIsNew("chat", "", "siti", "halo bang", nowMs = 5_000L))
+    }
 }

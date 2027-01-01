@@ -273,4 +273,12 @@
     <string name="bg_tts_notif_ws_standby">WS Railway Siaga</string>
     <string name="bg_tts_notif_body_default">Suara AI neural siap merespons chat &amp; gift</string>
     <string name="bg_tts_notif_action_stop">Hentikan</string>
+    <string name="ws_btn_retry">Coba Lagi</string>
+    <string name="ws_panel_title">Status Koneksi WebSocket Bridge</string>
+    <string name="ws_panel_latency">Latensi terakhir: %1$d ms</string>
+    <string name="ws_panel_attempt">Percobaan reconnect ke-%1$d (jeda %2$d dtk)</string>
+    <string name="ws_panel_buffered">Event penting tertahan sementara: %1$d</string>
+    <string name="ws_panel_offline_warning">Koneksi TikTok Bridge terputus (%1$s). Sedang menyambung ulang…</string>
+    <string name="ws_panel_open_settings">Pengaturan WS</string>
+    <string name="ws_cd_status_badge">Status koneksi WebSocket, ketuk untuk detail atau coba lagi</string>
 </resources>

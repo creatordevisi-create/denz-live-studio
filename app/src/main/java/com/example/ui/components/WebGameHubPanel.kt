@@ -120,6 +120,7 @@ fun WebGameHubPanel(
     onToggleApkKeepForegroundTts: (Boolean) -> Unit = {},
     onToggleApkShareScreenHint: (Boolean) -> Unit = {},
     onStopBackgroundTts: () -> Unit = {},
+    onOpenWsStatusPanel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val webState = uiState.webGame
@@ -512,39 +513,21 @@ fun WebGameHubPanel(
 
                 HorizontalDivider(color = StudioOutline.copy(alpha = 0.6f))
 
-                // Connection snapshot
+                // Live WebSocket health corner badge (tappable for details / retry)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when (uiState.wsStatus) {
-                                        WebSocketStatus.CONNECTED -> ConnectedGreen
-                                        WebSocketStatus.CONNECTING, WebSocketStatus.RECONNECTING -> ConnectingAmber
-                                        WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed
-                                    }
-                                )
-                        )
-                        Text(
-                            text = when (uiState.wsStatus) {
-                                WebSocketStatus.CONNECTED -> "Bridge WS Siap (${webState.bridgeStats.totalBridged} event)"
-                                WebSocketStatus.CONNECTING -> "Menghubungkan TikTok WS…"
-                                WebSocketStatus.RECONNECTING -> "Menyambung ulang TikTok WS…"
-                                WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> "WS Belum Terhubung (atur di Settings)"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
-                        )
-                    }
+                    WsConnectionCornerBadge(
+                        health = uiState.wsHealth,
+                        onClick = onOpenWsStatusPanel
+                    )
+                    Text(
+                        text = "${webState.bridgeStats.totalBridged} evt",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
                 }
             }
         }

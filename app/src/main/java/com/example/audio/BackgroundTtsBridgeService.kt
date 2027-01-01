@@ -14,6 +14,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.model.WebSocketStatus
+import com.example.model.WsConnectionHealth
+import com.example.stream.StreamStateBridge
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,25 +41,43 @@ class BackgroundTtsBridgeService : Service() {
                 return START_NOT_STICKY
             }
 
+            ACTION_RETRY_WS -> {
+                StreamStateBridge.requestWsReconnect()
+                if (_isRunning.value) {
+                    val manager = getSystemService(NotificationManager::class.java)
+                    manager?.notify(
+                        NOTIFICATION_ID,
+                        buildNotification(
+                            _activeGameName.value,
+                            StreamStateBridge.wsHealth.value,
+                            lastTtsLabel
+                        )
+                    )
+                }
+            }
+
             ACTION_UPDATE -> {
                 val gameName = intent.getStringExtra(EXTRA_GAME_NAME)
                     ?: _activeGameName.value
-                val wsConnected = intent.getBooleanExtra(EXTRA_WS_CONNECTED, false)
-                val ttsLabel = intent.getStringExtra(EXTRA_TTS_LABEL).orEmpty()
+                val ttsLabel = intent.getStringExtra(EXTRA_TTS_LABEL) ?: lastTtsLabel
+                lastTtsLabel = ttsLabel
                 _activeGameName.value = gameName
                 if (_isRunning.value) {
                     createNotificationChannel()
                     val manager = getSystemService(NotificationManager::class.java)
-                    manager?.notify(NOTIFICATION_ID, buildNotification(gameName, wsConnected, ttsLabel))
+                    manager?.notify(
+                        NOTIFICATION_ID,
+                        buildNotification(gameName, StreamStateBridge.wsHealth.value, ttsLabel)
+                    )
                 }
             }
 
             else -> {
                 val gameName = intent?.getStringExtra(EXTRA_GAME_NAME)
-                val wsConnected = intent?.getBooleanExtra(EXTRA_WS_CONNECTED, false) ?: false
                 val ttsLabel = intent?.getStringExtra(EXTRA_TTS_LABEL).orEmpty()
+                lastTtsLabel = ttsLabel
                 createNotificationChannel()
-                val notification = buildNotification(gameName, wsConnected, ttsLabel)
+                val notification = buildNotification(gameName, StreamStateBridge.wsHealth.value, ttsLabel)
                 val started = runCatching {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         ServiceCompat.startForeground(
@@ -90,7 +111,7 @@ class BackgroundTtsBridgeService : Service() {
 
     private fun buildNotification(
         gameName: String?,
-        wsConnected: Boolean,
+        health: WsConnectionHealth,
         ttsLabel: String
     ): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
@@ -119,10 +140,20 @@ class BackgroundTtsBridgeService : Service() {
             getString(R.string.bg_tts_notif_title_default)
         }
 
-        val wsText = if (wsConnected) {
-            getString(R.string.bg_tts_notif_ws_on)
-        } else {
-            getString(R.string.bg_tts_notif_ws_standby)
+        val wsText = when (health.status) {
+            WebSocketStatus.CONNECTED -> {
+                val rtt = health.latencyMs?.let { " ($it ms)" }.orEmpty()
+                "${getString(R.string.bg_tts_notif_ws_on)}$rtt"
+            }
+            WebSocketStatus.RECONNECTING -> {
+                val reason = health.shortReason.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                "WS Menyambung #${health.reconnectAttempt}$reason"
+            }
+            WebSocketStatus.CONNECTING -> "WS Menghubungkan…"
+            WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> {
+                val reason = health.shortReason.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                "WS Terputus$reason"
+            }
         }
         val body = if (ttsLabel.isNotBlank()) {
             "$wsText • $ttsLabel"
@@ -130,7 +161,7 @@ class BackgroundTtsBridgeService : Service() {
             "$wsText • ${getString(R.string.bg_tts_notif_body_default)}"
         }
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -140,6 +171,21 @@ class BackgroundTtsBridgeService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(openPendingIntent)
+
+        if (health.status != WebSocketStatus.CONNECTED) {
+            val retryIntent = Intent(this, BackgroundTtsBridgeService::class.java).apply {
+                action = ACTION_RETRY_WS
+            }
+            val retryPendingIntent = PendingIntent.getService(
+                this,
+                2,
+                retryIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, getString(R.string.ws_btn_retry), retryPendingIntent)
+        }
+
+        return builder
             .addAction(0, getString(R.string.bg_tts_notif_action_stop), stopPendingIntent)
             .build()
     }
@@ -163,10 +209,14 @@ class BackgroundTtsBridgeService : Service() {
         private const val NOTIFICATION_ID = 1004
         private const val ACTION_START = "com.example.audio.ACTION_BG_TTS_START"
         private const val ACTION_UPDATE = "com.example.audio.ACTION_BG_TTS_UPDATE"
+        private const val ACTION_RETRY_WS = "com.example.audio.ACTION_BG_TTS_RETRY_WS"
         private const val ACTION_STOP = "com.example.audio.ACTION_BG_TTS_STOP"
         private const val EXTRA_GAME_NAME = "extra_game_name"
         private const val EXTRA_WS_CONNECTED = "extra_ws_connected"
         private const val EXTRA_TTS_LABEL = "extra_tts_label"
+
+        @Volatile
+        private var lastTtsLabel: String = ""
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
@@ -180,6 +230,7 @@ class BackgroundTtsBridgeService : Service() {
             wsConnected: Boolean,
             ttsLabel: String
         ): Boolean {
+            lastTtsLabel = ttsLabel
             val intent = Intent(context, BackgroundTtsBridgeService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_GAME_NAME, gameName)
@@ -203,6 +254,7 @@ class BackgroundTtsBridgeService : Service() {
             ttsLabel: String
         ) {
             if (!_isRunning.value) return
+            lastTtsLabel = ttsLabel
             val intent = Intent(context, BackgroundTtsBridgeService::class.java).apply {
                 action = ACTION_UPDATE
                 putExtra(EXTRA_GAME_NAME, gameName)

@@ -5,6 +5,7 @@ import com.example.model.StreamConnectionState
 import com.example.model.TikTokComment
 import com.example.model.TikTokJoinEvent
 import com.example.model.TikTokLikeEvent
+import com.example.model.WsConnectionHealth
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -51,6 +52,12 @@ object StreamStateBridge {
     private val _isFloatingInteractionEnabled = MutableStateFlow(true)
     val isFloatingInteractionEnabled: StateFlow<Boolean> = _isFloatingInteractionEnabled.asStateFlow()
 
+    private val _wsHealth = MutableStateFlow(WsConnectionHealth())
+    val wsHealth: StateFlow<WsConnectionHealth> = _wsHealth.asStateFlow()
+
+    private val _wsReconnectSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val wsReconnectSignal: SharedFlow<Unit> = _wsReconnectSignal.asSharedFlow()
+
     fun updateComments(items: List<TikTokComment>) {
         _comments.value = items
     }
@@ -93,5 +100,13 @@ object StreamStateBridge {
 
     fun updateFloatingInteractionEnabled(enabled: Boolean) {
         _isFloatingInteractionEnabled.value = enabled
+    }
+
+    fun updateWsHealth(health: WsConnectionHealth) {
+        _wsHealth.value = health
+    }
+
+    fun requestWsReconnect() {
+        _wsReconnectSignal.tryEmit(Unit)
     }
 }

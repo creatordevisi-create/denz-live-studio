@@ -88,6 +88,9 @@ import com.example.ui.components.WebGameHubPanel
 import com.example.ui.components.WebGameTestPanelCard
 import com.example.ui.components.WebGameUrlDialog
 import com.example.ui.components.WebLiveGameView
+import com.example.ui.components.WsConnectionCornerBadge
+import com.example.ui.components.WsConnectionStatusDialog
+import com.example.ui.components.WsDisconnectWarningBanner
 import com.example.webgame.WebGameBridge
 import com.example.webgame.WebGameRegistry
 import org.json.JSONObject
@@ -232,6 +235,7 @@ fun LiveStudioScreen(
     onLiveSettingFieldChanged: (LiveSettingField, String) -> Unit = { _, _ -> },
     onConnectWebSocket: (String, String) -> Unit,
     onDisconnectWebSocket: () -> Unit,
+    onForceReconnectWs: () -> Unit = {},
     onClearWsLogs: () -> Unit = {},
     onClearStatusMessage: () -> Unit,
     onOpenCameraEffects: () -> Unit = {},
@@ -289,6 +293,25 @@ fun LiveStudioScreen(
     var isStudioScreenOpen by rememberSaveable { mutableStateOf(false) }
     var isWebGameScreenOpen by rememberSaveable { mutableStateOf(false) }
     var isAudioMixerSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var isWsStatusDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var showWsDisconnectWarning by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.wsHealth.status, uiState.wsHealth.disconnectedSinceMs) {
+        val disconnectedSince = uiState.wsHealth.disconnectedSinceMs
+        if (uiState.wsHealth.status != WebSocketStatus.CONNECTED && disconnectedSince > 0L) {
+            val elapsed = System.currentTimeMillis() - disconnectedSince
+            val remaining = (com.example.network.WsConnectionResilience.DISCONNECT_WARNING_THRESHOLD_MS - elapsed)
+                .coerceAtLeast(0L)
+            if (remaining > 0L) {
+                showWsDisconnectWarning = false
+                delay(remaining)
+            }
+            showWsDisconnectWarning = uiState.wsHealth.status != WebSocketStatus.CONNECTED &&
+                uiState.wsHealth.disconnectedSinceMs > 0L
+        } else {
+            showWsDisconnectWarning = false
+        }
+    }
     val isWebGamePageActive = isWebGameScreenOpen &&
         (!uiState.webGame.activeUrl.isNullOrBlank() || uiState.webGame.isBridgeTesterActive)
 
@@ -492,10 +515,21 @@ fun LiveStudioScreen(
                                         onToggleLive = onToggleLive,
                                         onToggleCleanScreen = onToggleCleanScreenMode,
                                         onOpenSettings = onOpenSettings,
+                                        onOpenWsStatusPanel = { isWsStatusDialogOpen = true },
                                         modifier = Modifier
                                             .align(Alignment.TopCenter)
                                             .padding(8.dp)
                                     )
+
+                                    if (showWsDisconnectWarning) {
+                                        WsDisconnectWarningBanner(
+                                            health = uiState.wsHealth,
+                                            onRetry = onForceReconnectWs,
+                                            modifier = Modifier
+                                                .align(Alignment.TopCenter)
+                                                .padding(start = 12.dp, end = 12.dp, top = 114.dp)
+                                        )
+                                    }
 
                                     if (uiState.webGame.showCommentsHud && uiState.comments.isNotEmpty()) {
                                         TikTokCommentOverlay(
@@ -524,6 +558,14 @@ fun LiveStudioScreen(
                                         )
                                     }
                                 } else {
+                                    // Clean Screen Mode: tetap tampilkan badge koneksi WS mini di pojok kiri atas & tombol mata di kanan atas
+                                    WsConnectionCornerBadge(
+                                        health = uiState.wsHealth,
+                                        onClick = { isWsStatusDialogOpen = true },
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(12.dp)
+                                    )
                                     Surface(
                                         shape = CircleShape,
                                         color = Color.Black.copy(alpha = 0.42f),
@@ -543,6 +585,15 @@ fun LiveStudioScreen(
                                                 modifier = Modifier.size(22.dp)
                                             )
                                         }
+                                    }
+                                    if (showWsDisconnectWarning) {
+                                        WsDisconnectWarningBanner(
+                                            health = uiState.wsHealth,
+                                            onRetry = onForceReconnectWs,
+                                            modifier = Modifier
+                                                .align(Alignment.TopCenter)
+                                                .padding(start = 12.dp, end = 12.dp, top = 66.dp)
+                                        )
                                     }
                                 }
                             }
@@ -618,6 +669,7 @@ fun LiveStudioScreen(
                                     onToggleApkKeepForegroundTts = onToggleApkKeepForegroundTts,
                                     onToggleApkShareScreenHint = onToggleApkShareScreenHint,
                                     onStopBackgroundTts = onStopBackgroundTts,
+                                    onOpenWsStatusPanel = { isWsStatusDialogOpen = true },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -939,6 +991,16 @@ fun LiveStudioScreen(
             WebGameBridgeGuideSheet(
                 onDismiss = onCloseWebGameBridgeGuide,
                 onSnippetCopied = onSnippetCopied
+            )
+        }
+
+        if (isWsStatusDialogOpen) {
+            WsConnectionStatusDialog(
+                health = uiState.wsHealth,
+                logs = uiState.wsLogs,
+                onRetry = onForceReconnectWs,
+                onOpenSettings = onOpenSettings,
+                onDismiss = { isWsStatusDialogOpen = false }
             )
         }
     }

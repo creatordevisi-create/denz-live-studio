@@ -31,6 +31,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.example.model.QueuedGiftVideo
 import com.example.model.TikTokComment
+import com.example.model.WebSocketStatus
+import com.example.model.WsConnectionHealth
 import com.example.stream.ScreenCaptureService
 import com.example.stream.StreamStateBridge
 import kotlinx.coroutines.CoroutineScope
@@ -62,6 +64,7 @@ class FloatingOverlayService : Service() {
     private var controlBubbleView: LinearLayout? = null
     private var controlMenuLayout: LinearLayout? = null
     private var toggleCommentsBtn: TextView? = null
+    private var wsStatusPill: TextView? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
 
     private var isCommentsVisible = true
@@ -262,7 +265,23 @@ class FloatingOverlayService : Service() {
             }
         }
 
+        val retryWsBtn = TextView(this).apply {
+            text = "Coba Lagi WS"
+            setTextColor(Color.rgb(255, 213, 79))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setOnClickListener {
+                StreamStateBridge.requestWsReconnect()
+            }
+        }
+
         menuLayout.addView(toggleBtn)
+        val retryLp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { marginStart = dp(4) }
+        menuLayout.addView(retryWsBtn, retryLp)
         val stopLp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
@@ -341,7 +360,31 @@ class FloatingOverlayService : Service() {
             }
         })
 
+        val statusPill = TextView(this).apply {
+            text = "WS"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            minHeight = dp(32)
+            background = GradientDrawable().apply {
+                setColor(Color.argb(225, 16, 22, 34))
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.rgb(254, 44, 85))
+            }
+            setOnClickListener {
+                StreamStateBridge.requestWsReconnect()
+            }
+        }
+        wsStatusPill = statusPill
+
         bubbleRow.addView(menuLayout)
+        val pillLp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { marginStart = dp(6) }
+        bubbleRow.addView(statusPill, pillLp)
         val bubbleLp = LinearLayout.LayoutParams(dp(48), dp(48)).apply {
             marginStart = dp(6)
         }
@@ -349,6 +392,31 @@ class FloatingOverlayService : Service() {
 
         wm.addView(bubbleRow, cParams)
         controlBubbleView = bubbleRow
+    }
+
+    private fun renderWsHealthPill(health: WsConnectionHealth) {
+        val pill = wsStatusPill ?: return
+        val (label, strokeColor) = when (health.status) {
+            WebSocketStatus.CONNECTED -> {
+                val ms = health.latencyMs?.let { " ${it}ms" }.orEmpty()
+                "WS$ms" to Color.rgb(34, 197, 94)
+            }
+            WebSocketStatus.RECONNECTING -> {
+                "WS #${health.reconnectAttempt}" to Color.rgb(245, 158, 11)
+            }
+            WebSocketStatus.CONNECTING -> {
+                "WS …" to Color.rgb(245, 158, 11)
+            }
+            WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> {
+                "WS Putus" to Color.rgb(239, 68, 68)
+            }
+        }
+        pill.text = label
+        pill.background = GradientDrawable().apply {
+            setColor(Color.argb(225, 16, 22, 34))
+            cornerRadius = dp(14).toFloat()
+            setStroke(dp(1), strokeColor)
+        }
     }
 
     private fun observeStreamEvents() {
@@ -367,6 +435,12 @@ class FloatingOverlayService : Service() {
                     videoOverlayContainer?.removeAllViews()
                     videoOverlayContainer?.visibility = View.GONE
                 }
+            }
+        }
+
+        serviceScope.launch {
+            StreamStateBridge.wsHealth.collect { health ->
+                renderWsHealthPill(health)
             }
         }
 

@@ -1,11 +1,18 @@
 package com.example.network
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.util.Log
 import com.example.model.TikTokComment
 import com.example.model.TikTokFollowEvent
 import com.example.model.TikTokJoinEvent
 import com.example.model.TikTokLikeEvent
 import com.example.model.WebSocketStatus
+import com.example.model.WsConnectionHealth
+import com.example.model.WsErrorKind
 import com.example.model.WsLogEntry
 import com.example.stream.StreamStateBridge
 import kotlinx.coroutines.CoroutineScope
@@ -58,10 +65,10 @@ class TikTokWebSocketManager {
     private val client: OkHttpClient by lazy {
         hasInitializedClient = true
         OkHttpClient.Builder()
-            .pingInterval(20, TimeUnit.SECONDS)
+            .pingInterval(15, TimeUnit.SECONDS)
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
-            .retryOnConnectionFailure(true)
+            .retryOnConnectionFailure(false) // Handled explicitly with backoff + jitter
             .build()
     }
 
@@ -79,9 +86,42 @@ class TikTokWebSocketManager {
 
     private var reconnectJob: Job? = null
     private var retrySubscribeJob: Job? = null
+    private var heartbeatJob: Job? = null
     private var reconnectAttempt = 0
     private val timeFormatLock = Any()
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+    private val eventDeduplicator = WsEventDeduplicator()
+    private val importantEventBuffer = ArrayDeque<String>()
+
+    @Volatile
+    private var isAppInBackground = false
+
+    @Volatile
+    private var isNetworkAvailable = true
+
+    @Volatile
+    private var lastInboundFrameMs = 0L
+
+    @Volatile
+    private var lastPingSentMs = 0L
+
+    @Volatile
+    private var disconnectedSinceMs = 0L
+
+    @Volatile
+    private var lastErrorKind: WsErrorKind = WsErrorKind.NONE
+
+    @Volatile
+    private var lastShortReason: String = ""
+
+    @Volatile
+    private var lastLatencyMs: Int? = null
+
+    @Volatile
+    private var lastNextRetrySec: Int = 0
+
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val _comments = MutableStateFlow<List<TikTokComment>>(emptyList())
     val comments: StateFlow<List<TikTokComment>> = _comments.asStateFlow()
@@ -149,6 +189,9 @@ class TikTokWebSocketManager {
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
+    private val _wsHealth = MutableStateFlow(WsConnectionHealth())
+    val wsHealth: StateFlow<WsConnectionHealth> = _wsHealth.asStateFlow()
+
     private val connectionLock = Any()
 
     @Volatile
@@ -168,6 +211,131 @@ class TikTokWebSocketManager {
 
     private fun normalizeWsUrl(raw: String): String =
         raw.trim().trimEnd('/')
+
+    private fun publishHealth(statusOverride: WebSocketStatus? = null) {
+        val st = statusOverride ?: _status.value
+        val health = WsConnectionHealth(
+            status = st,
+            latencyMs = if (st == WebSocketStatus.CONNECTED) lastLatencyMs else null,
+            reconnectAttempt = reconnectAttempt,
+            nextRetryDelaySec = if (st == WebSocketStatus.RECONNECTING) lastNextRetrySec else 0,
+            errorKind = if (st == WebSocketStatus.CONNECTED) WsErrorKind.NONE else lastErrorKind,
+            shortReason = if (st == WebSocketStatus.CONNECTED) "" else lastShortReason,
+            isNetworkAvailable = isNetworkAvailable,
+            disconnectedSinceMs = if (st == WebSocketStatus.CONNECTED) 0L else disconnectedSinceMs,
+            bufferedEventCount = synchronized(importantEventBuffer) { importantEventBuffer.size },
+            lastHeartbeatMs = lastInboundFrameMs
+        )
+        _wsHealth.value = health
+        StreamStateBridge.updateWsHealth(health)
+    }
+
+    private fun recordImportantEvent(summary: String) {
+        synchronized(importantEventBuffer) {
+            importantEventBuffer.addLast(summary.take(80))
+            while (importantEventBuffer.size > WsConnectionResilience.MAX_BUFFERED_IMPORTANT_EVENTS) {
+                importantEventBuffer.removeFirst()
+            }
+        }
+        publishHealth()
+    }
+
+    fun setAppInBackground(inBackground: Boolean) {
+        isAppInBackground = inBackground
+    }
+
+    fun attachNetworkMonitor(context: Context) {
+        if (networkCallback != null) return
+        val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java) ?: return
+        connectivityManager = cm
+        isNetworkAvailable = runCatching {
+            val active = cm.activeNetwork
+            val caps = active?.let { cm.getNetworkCapabilities(it) }
+            caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        }.getOrDefault(true)
+        publishHealth()
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val wasOffline = !isNetworkAvailable
+                isNetworkAvailable = true
+                if (!isManualDisconnect && activeWsUrl.isNotBlank()) {
+                    val st = _status.value
+                    if (wasOffline || st == WebSocketStatus.ERROR || st == WebSocketStatus.RECONNECTING || st == WebSocketStatus.DISCONNECTED) {
+                        appendLog("Jaringan pulih — memicu reconnect cepat")
+                        forceReconnect(resetAttempt = false, delayMs = NETWORK_RECOVERY_DELAY_MS)
+                    } else {
+                        publishHealth()
+                    }
+                } else {
+                    publishHealth()
+                }
+            }
+
+            override fun onLost(network: Network) {
+                val stillHasNet = runCatching {
+                    val active = cm.activeNetwork
+                    val caps = active?.let { cm.getNetworkCapabilities(it) }
+                    caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+                }.getOrDefault(false)
+                if (!stillHasNet) {
+                    isNetworkAvailable = false
+                    if (disconnectedSinceMs == 0L) {
+                        disconnectedSinceMs = System.currentTimeMillis()
+                    }
+                    lastErrorKind = WsErrorKind.NETWORK_LOST
+                    lastShortReason = "Jaringan HP putus"
+                    appendLog("Jaringan OS terputus (offline)", isError = true)
+                    if (!isManualDisconnect && activeWsUrl.isNotBlank()) {
+                        _status.value = WebSocketStatus.RECONNECTING
+                        publishHealth(WebSocketStatus.RECONNECTING)
+                    } else {
+                        publishHealth()
+                    }
+                }
+            }
+        }
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        runCatching {
+            cm.registerNetworkCallback(request, callback)
+            networkCallback = callback
+        }.onFailure { err ->
+            Log.w(TAG, "Failed registering NetworkCallback", err)
+        }
+    }
+
+    fun forceReconnect(resetAttempt: Boolean = true, delayMs: Long = 0L) {
+        if (activeWsUrl.isBlank()) return
+        val prev = synchronized(connectionLock) {
+            isManualDisconnect = false
+            socketGeneration++
+            reconnectJob?.cancel()
+            reconnectJob = null
+            retrySubscribeJob?.cancel()
+            retrySubscribeJob = null
+            heartbeatJob?.cancel()
+            heartbeatJob = null
+            isOpeningSocket = false
+            isSubscribeInFlight = false
+            subscribedUsername = ""
+            if (resetAttempt) {
+                reconnectAttempt = 0
+            }
+            val oldSocket = webSocket
+            webSocket = null
+            oldSocket
+        }
+        if (prev != null) {
+            runCatching { prev.cancel() }
+        }
+        if (delayMs <= 0L) {
+            openSocket(activeWsUrl, isReconnect = true)
+        } else {
+            scheduleReconnect(delayMsOverride = delayMs)
+        }
+    }
 
     fun setLiveActive(active: Boolean) {
         isLiveActive = active
@@ -198,8 +366,12 @@ class TikTokWebSocketManager {
         val normalizedUrl = normalizeWsUrl(trimmedUrl)
         val cleanUser = sanitizeUsername(tiktokUsername)
         if (trimmedUrl.isBlank() || (!trimmedUrl.startsWith("ws://") && !trimmedUrl.startsWith("wss://"))) {
+            lastErrorKind = WsErrorKind.INVALID_URL
+            lastShortReason = "URL WS tidak valid"
+            if (disconnectedSinceMs == 0L) disconnectedSinceMs = System.currentTimeMillis()
             _status.value = WebSocketStatus.ERROR
             _errorMessage.value = "URL WebSocket harus diawali ws:// atau wss://"
+            publishHealth(WebSocketStatus.ERROR)
             appendLog("Gagal: URL WS tidak valid ($trimmedUrl)", isError = true)
             return
         }
@@ -319,6 +491,7 @@ class TikTokWebSocketManager {
 
         _status.value = if (isReconnect) WebSocketStatus.RECONNECTING else WebSocketStatus.CONNECTING
         _errorMessage.value = null
+        publishHealth(_status.value)
         appendLog(
             if (pendingTikTokUsername.isNotBlank()) {
                 if (isReconnect) {
@@ -356,17 +529,32 @@ class TikTokWebSocketManager {
                     return
                 }
                 reconnectAttempt = 0
+                lastNextRetrySec = 0
+                lastErrorKind = WsErrorKind.NONE
+                lastShortReason = ""
+                disconnectedSinceMs = 0L
+                val now = System.currentTimeMillis()
+                lastInboundFrameMs = now
+                lastLatencyMs = (response.receivedResponseAtMillis - response.sentRequestAtMillis)
+                    .takeIf { it in 1L..30_000L }?.toInt()
                 _status.value = WebSocketStatus.CONNECTED
                 _connectedUsername.value = pendingTikTokUsername
                 _errorMessage.value = null
-                Log.i(TAG, "WS connected to $trimmedUrl (user=$pendingTikTokUsername)")
+                publishHealth(WebSocketStatus.CONNECTED)
+                val recoveredBuffered = synchronized(importantEventBuffer) {
+                    val count = importantEventBuffer.size
+                    importantEventBuffer.clear()
+                    count
+                }
+                Log.i(TAG, "WS connected to $trimmedUrl (user=$pendingTikTokUsername, rtt=${lastLatencyMs}ms)")
                 appendLog(
-                    if (pendingTikTokUsername.isNotBlank()) {
-                        "WS terbuka (HTTP ${response.code}) -> @$pendingTikTokUsername"
-                    } else {
-                        "WS terbuka (HTTP ${response.code})"
+                    buildString {
+                        append(if (pendingTikTokUsername.isNotBlank()) "WS terbuka (HTTP ${response.code}) -> @$pendingTikTokUsername" else "WS terbuka (HTTP ${response.code})")
+                        lastLatencyMs?.let { append(" • ${it}ms") }
+                        if (recoveredBuffered > 0) append(" • pulih ($recoveredBuffered evt)")
                     }
                 )
+                startHeartbeatLoop(webSocket, generation)
                 // Selalu kirim ulang payload join/connect room TikTok dengan username yang tersimpan
                 sendConnectPayload(webSocket)
             }
@@ -376,6 +564,17 @@ class TikTokWebSocketManager {
                     socketGeneration == generation && this@TikTokWebSocketManager.webSocket === webSocket
                 }
                 if (!isActive) return
+                val now = System.currentTimeMillis()
+                lastInboundFrameMs = now
+                val pingSent = lastPingSentMs
+                if (pingSent > 0L && (text.contains("pong", ignoreCase = true) || now - pingSent < 10_000L)) {
+                    val rtt = (now - pingSent).toInt()
+                    if (rtt in 1..20_000) {
+                        lastLatencyMs = rtt
+                    }
+                    lastPingSentMs = 0L
+                    publishHealth(WebSocketStatus.CONNECTED)
+                }
                 // Antrekan ke Dispatchers.Default agar thread pembaca & Main thread tidak pernah freeze saat banjir penonton
                 incomingJsonQueue.trySend(text)
             }
@@ -395,12 +594,23 @@ class TikTokWebSocketManager {
                 runCatching { webSocket.close(1000, null) }
                 if (!isActiveSocket) return
                 if (isManualDisconnect) {
+                    lastErrorKind = WsErrorKind.NONE
+                    lastShortReason = ""
+                    disconnectedSinceMs = 0L
                     _status.value = WebSocketStatus.DISCONNECTED
+                    publishHealth(WebSocketStatus.DISCONNECTED)
                     appendLog("Koneksi ditutup manual ($code)")
                 } else {
-                    val detail = reason.ifBlank { "server menutup" }
-                    Log.w(TAG, "WS closing (code=$code, reason=$detail), scheduling reconnect")
-                    appendLog("WS menutup ($code): $detail • menyambung ulang", isError = true)
+                    val (kind, shortReason) = WsConnectionResilience.classifyFailure(
+                        throwable = null,
+                        isAppInBackground = isAppInBackground
+                    )
+                    lastErrorKind = kind
+                    lastShortReason = shortReason
+                    if (disconnectedSinceMs == 0L) disconnectedSinceMs = System.currentTimeMillis()
+                    val detail = reason.ifBlank { shortReason }
+                    Log.w(TAG, "WS closing (code=$code, kind=$kind, reason=$detail), scheduling reconnect")
+                    appendLog("WS menutup ($code) [$shortReason]: $detail • menyambung ulang", isError = true)
                     scheduleReconnect()
                 }
             }
@@ -411,6 +621,8 @@ class TikTokWebSocketManager {
                         false
                     } else {
                         this@TikTokWebSocketManager.webSocket = null
+                        heartbeatJob?.cancel()
+                        heartbeatJob = null
                         isOpeningSocket = false
                         isSubscribeInFlight = false
                         subscribedUsername = ""
@@ -419,11 +631,22 @@ class TikTokWebSocketManager {
                 }
                 if (!isActiveSocket) return
                 if (isManualDisconnect) {
+                    lastErrorKind = WsErrorKind.NONE
+                    lastShortReason = ""
+                    disconnectedSinceMs = 0L
                     _status.value = WebSocketStatus.DISCONNECTED
+                    publishHealth(WebSocketStatus.DISCONNECTED)
                 } else {
-                    val detail = reason.ifBlank { "terputus" }
-                    Log.w(TAG, "WS closed unexpectedly (code=$code, reason=$detail)")
-                    appendLog("WS terputus ($code): $detail • menyambung ulang", isError = true)
+                    val (kind, shortReason) = WsConnectionResilience.classifyFailure(
+                        throwable = null,
+                        isAppInBackground = isAppInBackground
+                    )
+                    lastErrorKind = kind
+                    lastShortReason = shortReason
+                    if (disconnectedSinceMs == 0L) disconnectedSinceMs = System.currentTimeMillis()
+                    val detail = reason.ifBlank { shortReason }
+                    Log.w(TAG, "WS closed unexpectedly (code=$code, kind=$kind, reason=$detail)")
+                    appendLog("WS terputus ($code) [$shortReason]: $detail • menyambung ulang", isError = true)
                     scheduleReconnect()
                 }
             }
@@ -434,6 +657,8 @@ class TikTokWebSocketManager {
                         false
                     } else {
                         this@TikTokWebSocketManager.webSocket = null
+                        heartbeatJob?.cancel()
+                        heartbeatJob = null
                         isOpeningSocket = false
                         isSubscribeInFlight = false
                         subscribedUsername = ""
@@ -443,13 +668,22 @@ class TikTokWebSocketManager {
                 if (!isActiveSocket) return
                 if (isManualDisconnect) {
                     _status.value = WebSocketStatus.DISCONNECTED
+                    publishHealth(WebSocketStatus.DISCONNECTED)
                     return
                 }
-                val errDetail = t.localizedMessage ?: "Koneksi WebSocket terputus"
+                val (kind, shortReason) = WsConnectionResilience.classifyFailure(
+                    throwable = t,
+                    httpCode = response?.code,
+                    isAppInBackground = isAppInBackground
+                )
+                lastErrorKind = kind
+                lastShortReason = shortReason
+                if (disconnectedSinceMs == 0L) disconnectedSinceMs = System.currentTimeMillis()
                 val codeInfo = response?.code?.let { " [HTTP $it]" } ?: ""
+                val errDetail = "$shortReason$codeInfo"
                 _errorMessage.value = errDetail
-                Log.w(TAG, "WS failure$codeInfo: $errDetail", t)
-                appendLog("Gagal$codeInfo: $errDetail • menyambung ulang", isError = true)
+                Log.w(TAG, "WS failure ($kind)$codeInfo: ${t.localizedMessage}", t)
+                appendLog("Gagal [$shortReason]$codeInfo • menyambung ulang", isError = true)
                 scheduleReconnect()
             }
         })
@@ -462,14 +696,47 @@ class TikTokWebSocketManager {
         }
     }
 
-    private fun computeReconnectDelayMs(attempt: Int): Long {
-        return when {
-            attempt <= 1 -> RECONNECT_INITIAL_DELAY_MS
-            attempt == 2 -> 5_000L
-            attempt == 3 -> 7_000L
-            else -> RECONNECT_MAX_DELAY_MS
+    private fun startHeartbeatLoop(socket: WebSocket, generation: Long) {
+        synchronized(connectionLock) {
+            heartbeatJob?.cancel()
+            heartbeatJob = scope.launch {
+                while (true) {
+                    delay(WsConnectionResilience.HEARTBEAT_INTERVAL_MS)
+                    val stillActive = synchronized(connectionLock) {
+                        socketGeneration == generation && webSocket === socket && !isManualDisconnect
+                    }
+                    if (!stillActive) break
+
+                    val now = System.currentTimeMillis()
+                    val lastSeen = lastInboundFrameMs
+                    if (lastSeen > 0L && (now - lastSeen) > WsConnectionResilience.ZOMBIE_TIMEOUT_MS) {
+                        Log.w(TAG, "WS zombie detected (${(now - lastSeen) / 1000}s idle), forcing reconnect")
+                        lastErrorKind = WsErrorKind.TIMEOUT
+                        lastShortReason = "Zombie (>45 dtk)"
+                        if (disconnectedSinceMs == 0L) disconnectedSinceMs = now
+                        appendLog("Zombie terdeteksi (>45 dtk tanpa respons) • reconnect", isError = true)
+                        forceReconnect(resetAttempt = false, delayMs = 500L)
+                        break
+                    }
+
+                    lastPingSentMs = now
+                    val pingPayload = "{\"type\":\"ping\",\"ts\":$now}"
+                    val sent = runCatching { socket.send(pingPayload) }.getOrDefault(false)
+                    if (!sent) {
+                        lastErrorKind = WsErrorKind.NETWORK_LOST
+                        lastShortReason = "Gagal kirim ping"
+                        if (disconnectedSinceMs == 0L) disconnectedSinceMs = now
+                        appendLog("Heartbeat gagal dikirim • reconnect", isError = true)
+                        forceReconnect(resetAttempt = false, delayMs = 1_000L)
+                        break
+                    }
+                }
+            }
         }
     }
+
+    private fun computeReconnectDelayMs(attempt: Int): Long =
+        WsConnectionResilience.computeExponentialBackoffMs(attempt)
 
     private fun scheduleReconnect(delayMsOverride: Long? = null) {
         if (isManualDisconnect || activeWsUrl.isBlank()) return
@@ -478,9 +745,11 @@ class TikTokWebSocketManager {
             val nextAttempt = (reconnectAttempt + 1).coerceAtMost(999)
             reconnectAttempt = nextAttempt
             val delayMs = delayMsOverride ?: computeReconnectDelayMs(nextAttempt)
+            val delaySec = (delayMs / 1000L).coerceAtLeast(1L).toInt()
+            lastNextRetrySec = delaySec
             _status.value = WebSocketStatus.RECONNECTING
+            publishHealth(WebSocketStatus.RECONNECTING)
             reconnectJob = scope.launch {
-                val delaySec = (delayMs / 1000L).coerceAtLeast(1L)
                 Log.i(TAG, "Scheduling WS reconnect #$nextAttempt in ${delaySec}s -> $activeWsUrl")
                 appendLog("Menyambung ulang #$nextAttempt dalam ${delaySec} dtk…")
                 delay(delayMs)
@@ -534,7 +803,14 @@ class TikTokWebSocketManager {
             reconnectJob = null
             retrySubscribeJob?.cancel()
             retrySubscribeJob = null
+            heartbeatJob?.cancel()
+            heartbeatJob = null
             reconnectAttempt = 0
+            lastNextRetrySec = 0
+            lastErrorKind = WsErrorKind.NONE
+            lastShortReason = ""
+            disconnectedSinceMs = 0L
+            lastLatencyMs = null
             val prev = webSocket
             webSocket = null
             prev
@@ -545,6 +821,7 @@ class TikTokWebSocketManager {
         }
         _status.value = WebSocketStatus.DISCONNECTED
         _connectedUsername.value = ""
+        publishHealth(WebSocketStatus.DISCONNECTED)
         appendLog("Koneksi WS diputus oleh pengguna")
     }
 
@@ -895,6 +1172,14 @@ class TikTokWebSocketManager {
                     cleanRawString(displayPattern)
                 }
                 if (commentText.isNotBlank()) {
+                    val eventId = optFirstString(
+                        objs = listOf(root, payload, innerData, root.optJSONObject("common")),
+                        keys = listOf("msgId", "msg_id", "eventId", "event_id", "id")
+                    )
+                    if (!eventDeduplicator.markAndCheckIsNew("chat", eventId, uniqueId.ifBlank { user }, commentText)) {
+                        Log.d(TAG, "Deduped duplicate chat event from @$user")
+                        return
+                    }
                     synchronized(connectionLock) {
                         isSubscribeInFlight = false
                         if (pendingTikTokUsername.isNotBlank()) {
@@ -933,6 +1218,17 @@ class TikTokWebSocketManager {
                     keys = listOf("diamondCount", "diamond_count", "coinCount", "coins", "coin", "diamonds", "price"),
                     default = 0
                 ).coerceAtLeast(0)
+                val giftEventId = optFirstString(
+                    objs = listOf(root, payload, innerData, root.optJSONObject("common")),
+                    keys = listOf("msgId", "msg_id", "eventId", "event_id", "groupId", "id")
+                )
+                if (!eventDeduplicator.markAndCheckIsNew("gift", giftEventId, uniqueId.ifBlank { user }, "$giftName:$coinValue")) {
+                    Log.d(TAG, "Deduped duplicate gift event $giftName from @$user")
+                    return
+                }
+                if (_status.value != WebSocketStatus.CONNECTED) {
+                    recordImportantEvent("gift:@$user:$giftName")
+                }
                 val giftComment = TikTokComment(
                     username = user,
                     avatarUrl = avatar,
@@ -952,6 +1248,14 @@ class TikTokWebSocketManager {
             event == "join" || event == "member" || event == "user_join" ||
                 event == "joined" || event == "viewer_join" || event == "room_enter" ||
                 event == "enter" || event == "webcast_member_message" -> {
+                val joinEventId = optFirstString(
+                    objs = listOf(root, payload, innerData, root.optJSONObject("common")),
+                    keys = listOf("msgId", "msg_id", "eventId", "event_id", "id")
+                )
+                if (!eventDeduplicator.markAndCheckIsNew("join", joinEventId, uniqueId.ifBlank { user }, "join")) {
+                    Log.d(TAG, "Deduped duplicate join event from @$user")
+                    return
+                }
                 updateHostAvatarIfSenderMatches(user, uniqueId, avatar)
                 val joinEvent = TikTokJoinEvent(
                     username = user,
@@ -1375,6 +1679,12 @@ class TikTokWebSocketManager {
 
     fun release() {
         disconnect()
+        networkCallback?.let { cb ->
+            runCatching { connectivityManager?.unregisterNetworkCallback(cb) }
+        }
+        networkCallback = null
+        connectivityManager = null
+        eventDeduplicator.clear()
         incomingJsonQueue.close()
         if (hasInitializedClient) {
             client.dispatcher.executorService.shutdown()
@@ -1384,9 +1694,10 @@ class TikTokWebSocketManager {
     companion object {
         private const val TAG = "TikTokWS"
         private const val MAX_COMMENTS = 25
-        private const val MAX_LOG_LINES = 10
-        private const val LIVE_AUTO_RETRY_MS = 3_000L
-        private const val RECONNECT_INITIAL_DELAY_MS = 3_000L
-        private const val RECONNECT_MAX_DELAY_MS = 10_000L
+        private const val MAX_LOG_LINES = 16
+        private const val LIVE_AUTO_RETRY_MS = 2_000L
+        private const val NETWORK_RECOVERY_DELAY_MS = 400L
+        private const val RECONNECT_INITIAL_DELAY_MS = 2_000L
+        private const val RECONNECT_MAX_DELAY_MS = 30_000L
     }
 }

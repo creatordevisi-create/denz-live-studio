@@ -78,6 +78,7 @@ fun WebGameActiveTopBar(
     onToggleLive: () -> Unit,
     onToggleCleanScreen: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenWsStatusPanel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val webState = uiState.webGame
@@ -126,20 +127,12 @@ fun WebGameActiveTopBar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when (uiState.wsStatus) {
-                                        WebSocketStatus.CONNECTED -> ConnectedGreen
-                                        WebSocketStatus.CONNECTING, WebSocketStatus.RECONNECTING -> ConnectingAmber
-                                        WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> LiveRed
-                                    }
-                                )
+                        WsConnectionCornerBadge(
+                            health = uiState.wsHealth,
+                            onClick = onOpenWsStatusPanel
                         )
                         Text(
-                            text = "${if (isLive) "LIVE" else "OFF"} • ${webState.bridgeStats.totalBridged} evt",
+                            text = "${if (isLive) "LIVE" else "OFF"} • ${webState.bridgeStats.totalBridged}",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (isLive) LiveRed else TikTokCyan,
                             maxLines = 1

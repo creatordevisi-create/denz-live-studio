@@ -232,6 +232,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
             )
         }
         voiceRoomManager.updateBaseWsUrl(savedWsUrl)
+        webSocketManager.attachNetworkMonitor(application.applicationContext)
         refreshInstalledApkGames()
 
         val savedBgm = audioPrefs.getFloat(KEY_BGM_VOLUME, 0.35f).coerceIn(0f, 1f)
@@ -263,6 +264,24 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
                     wsConnected = _uiState.value.wsStatus == WebSocketStatus.CONNECTED,
                     ttsLabel = label
                 )
+            }
+        }
+
+        viewModelScope.launch {
+            webSocketManager.wsHealth.collect { health ->
+                _uiState.update { it.copy(wsHealth = health) }
+                BackgroundTtsBridgeService.updateIfRunning(
+                    context = getApplication(),
+                    gameName = _uiState.value.apkLauncher.activeExternalGameName,
+                    wsConnected = health.status == WebSocketStatus.CONNECTED,
+                    ttsLabel = neuralTtsEngine.status.value.displayStatusLabel()
+                )
+            }
+        }
+
+        viewModelScope.launch {
+            StreamStateBridge.wsReconnectSignal.collect {
+                forceReconnectWebSocket()
             }
         }
 
@@ -1035,6 +1054,7 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun onHostResume() {
+        webSocketManager.setAppInBackground(false)
         neuralTtsEngine.refreshModelState()
         refreshInstalledApkGames()
         if (_uiState.value.streamMode == StreamMode.CAMERA) {
@@ -1043,9 +1063,20 @@ class LiveStudioViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun onHostPause() {
+        webSocketManager.setAppInBackground(true)
         if (_uiState.value.streamMode == StreamMode.CAMERA) {
             liveStreamManager.onHostPause()
         }
+    }
+
+    fun forceReconnectWebSocket() {
+        val cfg = _uiState.value.config
+        if (_uiState.value.wsStatus == WebSocketStatus.DISCONNECTED && cfg.wsUrl.isNotBlank()) {
+            webSocketManager.connect(cfg.wsUrl, cfg.tiktokUsername)
+        } else {
+            webSocketManager.forceReconnect(resetAttempt = true, delayMs = 0L)
+        }
+        _uiState.update { it.copy(statusMessage = "Menyambung ulang WebSocket Bridge…") }
     }
 
     // --- Installed APK Game Launcher controls ---

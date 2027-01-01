@@ -60,6 +60,31 @@ enum class WebSocketStatus {
     ERROR
 }
 
+enum class WsErrorKind {
+    NONE,
+    DNS_RESOLVE,
+    TLS_CONNECT,
+    TIMEOUT,
+    BACKGROUND_DISCONNECT,
+    NETWORK_LOST,
+    SERVER_CLOSED,
+    INVALID_URL,
+    UNKNOWN
+}
+
+data class WsConnectionHealth(
+    val status: WebSocketStatus = WebSocketStatus.DISCONNECTED,
+    val latencyMs: Int? = null,
+    val reconnectAttempt: Int = 0,
+    val nextRetryDelaySec: Int = 0,
+    val errorKind: WsErrorKind = WsErrorKind.NONE,
+    val shortReason: String = "",
+    val isNetworkAvailable: Boolean = true,
+    val disconnectedSinceMs: Long = 0L,
+    val bufferedEventCount: Int = 0,
+    val lastHeartbeatMs: Long = 0L
+)
+
 enum class LiveSettingField {
     RTMP_URL,
     STREAM_KEY,
@@ -188,6 +213,7 @@ data class LiveStudioUiState(
     val isGiftMappingSheetOpen: Boolean = false,
     val streamState: StreamConnectionState = StreamConnectionState.OFFLINE,
     val wsStatus: WebSocketStatus = WebSocketStatus.DISCONNECTED,
+    val wsHealth: WsConnectionHealth = WsConnectionHealth(),
     val wsConnectedUsername: String = "",
     val wsLogs: List<WsLogEntry> = emptyList(),
     val wsRawMessageCount: Int = 0,
