@@ -236,6 +236,7 @@ fun LiveStudioScreen(
     onConnectWebSocket: (String, String) -> Unit,
     onDisconnectWebSocket: () -> Unit,
     onForceReconnectWs: () -> Unit = {},
+    openWsPanelSignal: Int = 0,
     onClearWsLogs: () -> Unit = {},
     onClearStatusMessage: () -> Unit,
     onOpenCameraEffects: () -> Unit = {},
@@ -295,6 +296,12 @@ fun LiveStudioScreen(
     var isAudioMixerSheetOpen by rememberSaveable { mutableStateOf(false) }
     var isWsStatusDialogOpen by rememberSaveable { mutableStateOf(false) }
     var showWsDisconnectWarning by remember { mutableStateOf(false) }
+
+    LaunchedEffect(openWsPanelSignal) {
+        if (openWsPanelSignal > 0) {
+            isWsStatusDialogOpen = true
+        }
+    }
 
     LaunchedEffect(uiState.wsHealth.status, uiState.wsHealth.disconnectedSinceMs) {
         val disconnectedSince = uiState.wsHealth.disconnectedSinceMs

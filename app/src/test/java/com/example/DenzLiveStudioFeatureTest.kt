@@ -495,4 +495,44 @@ class DenzLiveStudioFeatureTest {
         assertTrue(dedupe.markAndCheckIsNew("chat", "", "siti", "halo bang", nowMs = 1_000L))
         assertFalse(dedupe.markAndCheckIsNew("chat", "", "siti", "halo bang", nowMs = 5_000L))
     }
+
+    @Test
+    fun `live connection formatter outputs exact overlay pill tones and labels`() {
+        val ok = com.example.overlay.LiveConnectionFormatter.formatPill(
+            com.example.overlay.LiveConnectionSnapshot(
+                netState = com.example.overlay.NetState.ONLINE,
+                wsState = com.example.overlay.WsConnState.Connected,
+                latencyMs = 42
+            )
+        )
+        assertEquals(com.example.overlay.PillTone.GREEN, ok.tone)
+        assertEquals("WS OK · 42ms", ok.label)
+
+        val retryDns = com.example.overlay.LiveConnectionFormatter.formatPill(
+            com.example.overlay.LiveConnectionSnapshot(
+                netState = com.example.overlay.NetState.ONLINE,
+                wsState = com.example.overlay.WsConnState.Reconnecting(attempt = 2, reason = "DNS")
+            )
+        )
+        assertEquals(com.example.overlay.PillTone.AMBER, retryDns.tone)
+        assertEquals("Retry #2 · DNS", retryDns.label)
+
+        val offline = com.example.overlay.LiveConnectionFormatter.formatPill(
+            com.example.overlay.LiveConnectionSnapshot(
+                netState = com.example.overlay.NetState.OFFLINE,
+                wsState = com.example.overlay.WsConnState.Reconnecting(attempt = 3, reason = "TLS")
+            )
+        )
+        assertEquals(com.example.overlay.PillTone.AMBER, offline.tone)
+        assertEquals("Offline HP", offline.label)
+
+        val disconnected = com.example.overlay.LiveConnectionFormatter.formatPill(
+            com.example.overlay.LiveConnectionSnapshot(
+                netState = com.example.overlay.NetState.ONLINE,
+                wsState = com.example.overlay.WsConnState.Disconnected("TLS")
+            )
+        )
+        assertEquals(com.example.overlay.PillTone.RED, disconnected.tone)
+        assertEquals("Putus · Tap Retry", disconnected.label)
+    }
 }

@@ -120,6 +120,9 @@ class TikTokWebSocketManager {
     @Volatile
     private var lastNextRetrySec: Int = 0
 
+    @Volatile
+    private var lastForceReconnectMs: Long = 0L
+
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -308,7 +311,13 @@ class TikTokWebSocketManager {
 
     fun forceReconnect(resetAttempt: Boolean = true, delayMs: Long = 0L) {
         if (activeWsUrl.isBlank()) return
+        val now = System.currentTimeMillis()
         val prev = synchronized(connectionLock) {
+            if (resetAttempt && delayMs <= 0L && (now - lastForceReconnectMs) < FORCE_RECONNECT_DEBOUNCE_MS && isOpeningSocket) {
+                Log.d(TAG, "Skipping duplicate forceReconnect within debounce window")
+                return
+            }
+            lastForceReconnectMs = now
             isManualDisconnect = false
             socketGeneration++
             reconnectJob?.cancel()
@@ -1697,6 +1706,7 @@ class TikTokWebSocketManager {
         private const val MAX_LOG_LINES = 16
         private const val LIVE_AUTO_RETRY_MS = 2_000L
         private const val NETWORK_RECOVERY_DELAY_MS = 400L
+        private const val FORCE_RECONNECT_DEBOUNCE_MS = 1_500L
         private const val RECONNECT_INITIAL_DELAY_MS = 2_000L
         private const val RECONNECT_MAX_DELAY_MS = 30_000L
     }

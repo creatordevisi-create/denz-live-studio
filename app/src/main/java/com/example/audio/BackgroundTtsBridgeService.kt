@@ -8,34 +8,56 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
-import com.example.model.WebSocketStatus
-import com.example.model.WsConnectionHealth
+import com.example.overlay.ConnectionOverlayPillController
+import com.example.overlay.LiveConnectionFormatter
+import com.example.overlay.LiveConnectionSnapshot
+import com.example.overlay.NetState
+import com.example.overlay.WsConnState
 import com.example.stream.StreamStateBridge
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 
 /**
  * Keeps the app process in foreground (`mediaPlayback`) while the host switches
  * to an external APK game so the existing Railway WebSocket connection and
- * Neural TTS priority queue (greeting, chat reply, gift/GIF thank-you) keep
- * running without being killed by Android background restrictions.
+ * Neural TTS priority queue keep running.
+ *
+ * Also acts as the Single Source of Truth ([connectionSnapshot]) driving BOTH:
+ * - The draggable floating connection pill above full-screen APK games (`SYSTEM_ALERT_WINDOW`)
+ * - The persistent foreground notification (fallback when overlay permission is revoked or hidden)
  */
 class BackgroundTtsBridgeService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var pillController: ConnectionOverlayPillController? = null
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val serviceNetState = MutableStateFlow(NetState.ONLINE)
+    private var observersStarted = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                _isRunning.value = false
-                _activeGameName.value = null
+                cleanupResources()
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -43,17 +65,7 @@ class BackgroundTtsBridgeService : Service() {
 
             ACTION_RETRY_WS -> {
                 StreamStateBridge.requestWsReconnect()
-                if (_isRunning.value) {
-                    val manager = getSystemService(NotificationManager::class.java)
-                    manager?.notify(
-                        NOTIFICATION_ID,
-                        buildNotification(
-                            _activeGameName.value,
-                            StreamStateBridge.wsHealth.value,
-                            lastTtsLabel
-                        )
-                    )
-                }
+                updateNotificationAndOverlay()
             }
 
             ACTION_UPDATE -> {
@@ -63,12 +75,8 @@ class BackgroundTtsBridgeService : Service() {
                 lastTtsLabel = ttsLabel
                 _activeGameName.value = gameName
                 if (_isRunning.value) {
-                    createNotificationChannel()
-                    val manager = getSystemService(NotificationManager::class.java)
-                    manager?.notify(
-                        NOTIFICATION_ID,
-                        buildNotification(gameName, StreamStateBridge.wsHealth.value, ttsLabel)
-                    )
+                    pillController?.ensureShown()
+                    updateNotificationAndOverlay()
                 }
             }
 
@@ -77,7 +85,13 @@ class BackgroundTtsBridgeService : Service() {
                 val ttsLabel = intent?.getStringExtra(EXTRA_TTS_LABEL).orEmpty()
                 lastTtsLabel = ttsLabel
                 createNotificationChannel()
-                val notification = buildNotification(gameName, StreamStateBridge.wsHealth.value, ttsLabel)
+                registerNetworkMonitor()
+                val snapshot = LiveConnectionFormatter.fromHealth(
+                    health = StreamStateBridge.wsHealth.value,
+                    netStateOverride = serviceNetState.value
+                )
+                _connectionSnapshot.value = snapshot
+                val notification = buildNotification(gameName, snapshot, ttsLabel)
                 val started = runCatching {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         ServiceCompat.startForeground(
@@ -93,8 +107,9 @@ class BackgroundTtsBridgeService : Service() {
                 if (started) {
                     _isRunning.value = true
                     _activeGameName.value = gameName
+                    ensurePillAndObservers()
                 } else {
-                    _isRunning.value = false
+                    cleanupResources()
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -104,18 +119,106 @@ class BackgroundTtsBridgeService : Service() {
     }
 
     override fun onDestroy() {
+        cleanupResources()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun ensurePillAndObservers() {
+        val controller = pillController ?: ConnectionOverlayPillController(this, serviceScope).also {
+            pillController = it
+        }
+        controller.ensureShown()
+        if (observersStarted) return
+        observersStarted = true
+
+        serviceScope.launch {
+            combine(
+                serviceNetState,
+                StreamStateBridge.wsHealth
+            ) { netState, health ->
+                LiveConnectionFormatter.fromHealth(health = health, netStateOverride = netState)
+            }.collect { snapshot ->
+                _connectionSnapshot.value = snapshot
+                val presentation = LiveConnectionFormatter.formatPill(snapshot)
+                pillController?.ensureShown()
+                pillController?.update(presentation)
+                if (_isRunning.value) {
+                    val manager = getSystemService(NotificationManager::class.java)
+                    manager?.notify(
+                        NOTIFICATION_ID,
+                        buildNotification(_activeGameName.value, snapshot, lastTtsLabel)
+                    )
+                }
+            }
+        }
+    }
+
+    private fun updateNotificationAndOverlay() {
+        val snapshot = _connectionSnapshot.value
+        val presentation = LiveConnectionFormatter.formatPill(snapshot)
+        pillController?.update(presentation)
+        if (_isRunning.value) {
+            createNotificationChannel()
+            val manager = getSystemService(NotificationManager::class.java)
+            manager?.notify(
+                NOTIFICATION_ID,
+                buildNotification(_activeGameName.value, snapshot, lastTtsLabel)
+            )
+        }
+    }
+
+    private fun registerNetworkMonitor() {
+        if (networkCallback != null) return
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        connectivityManager = cm
+        serviceNetState.value = if (hasInternet(cm)) NetState.ONLINE else NetState.OFFLINE
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                serviceNetState.value = NetState.ONLINE
+            }
+
+            override fun onLost(network: Network) {
+                serviceNetState.value = if (hasInternet(cm)) NetState.ONLINE else NetState.OFFLINE
+            }
+        }
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        runCatching {
+            cm.registerNetworkCallback(request, callback)
+            networkCallback = callback
+        }
+    }
+
+    private fun hasInternet(cm: ConnectivityManager): Boolean = runCatching {
+        val active = cm.activeNetwork ?: return@runCatching false
+        val caps = cm.getNetworkCapabilities(active) ?: return@runCatching false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(false)
+
+    private fun cleanupResources() {
         _isRunning.value = false
         _activeGameName.value = null
-        super.onDestroy()
+        observersStarted = false
+        pillController?.detach()
+        pillController = null
+        networkCallback?.let { cb ->
+            runCatching { connectivityManager?.unregisterNetworkCallback(cb) }
+        }
+        networkCallback = null
+        connectivityManager = null
     }
 
     private fun buildNotification(
         gameName: String?,
-        health: WsConnectionHealth,
+        snapshot: LiveConnectionSnapshot,
         ttsLabel: String
     ): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(ConnectionOverlayPillController.EXTRA_OPEN_WS_PANEL, true)
         }
         val openPendingIntent = PendingIntent.getActivity(
             this,
@@ -140,25 +243,11 @@ class BackgroundTtsBridgeService : Service() {
             getString(R.string.bg_tts_notif_title_default)
         }
 
-        val wsText = when (health.status) {
-            WebSocketStatus.CONNECTED -> {
-                val rtt = health.latencyMs?.let { " ($it ms)" }.orEmpty()
-                "${getString(R.string.bg_tts_notif_ws_on)}$rtt"
-            }
-            WebSocketStatus.RECONNECTING -> {
-                val reason = health.shortReason.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
-                "WS Menyambung #${health.reconnectAttempt}$reason"
-            }
-            WebSocketStatus.CONNECTING -> "WS Menghubungkan…"
-            WebSocketStatus.ERROR, WebSocketStatus.DISCONNECTED -> {
-                val reason = health.shortReason.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
-                "WS Terputus$reason"
-            }
-        }
+        val presentation = LiveConnectionFormatter.formatPill(snapshot)
         val body = if (ttsLabel.isNotBlank()) {
-            "$wsText • $ttsLabel"
+            "${presentation.notificationText} • $ttsLabel"
         } else {
-            "$wsText • ${getString(R.string.bg_tts_notif_body_default)}"
+            "${presentation.notificationText} • ${getString(R.string.bg_tts_notif_body_default)}"
         }
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -172,7 +261,7 @@ class BackgroundTtsBridgeService : Service() {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(openPendingIntent)
 
-        if (health.status != WebSocketStatus.CONNECTED) {
+        if (snapshot.wsState !is WsConnState.Connected || snapshot.netState == NetState.OFFLINE) {
             val retryIntent = Intent(this, BackgroundTtsBridgeService::class.java).apply {
                 action = ACTION_RETRY_WS
             }
@@ -223,6 +312,9 @@ class BackgroundTtsBridgeService : Service() {
 
         private val _activeGameName = MutableStateFlow<String?>(null)
         val activeGameName: StateFlow<String?> = _activeGameName.asStateFlow()
+
+        private val _connectionSnapshot = MutableStateFlow(LiveConnectionSnapshot())
+        val connectionSnapshot: StateFlow<LiveConnectionSnapshot> = _connectionSnapshot.asStateFlow()
 
         fun start(
             context: Context,

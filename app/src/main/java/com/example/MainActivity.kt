@@ -36,6 +36,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.StreamConnectionState
 import com.example.model.StreamMode
 import com.example.model.WebGameOrientation
+import com.example.overlay.ConnectionOverlayPillController
 import com.example.ui.LiveStudioScreen
 import com.example.ui.LiveStudioViewModel
 import com.example.ui.components.installTikTokAvatarImageLoader
@@ -43,8 +44,13 @@ import com.example.ui.theme.DenzLiveStudioTheme
 
 class MainActivity : ComponentActivity() {
 
+    private var openWsPanelSignal by mutableStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra(ConnectionOverlayPillController.EXTRA_OPEN_WS_PANEL, false) == true) {
+            openWsPanelSignal++
+        }
         installTikTokAvatarImageLoader(applicationContext)
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -259,6 +265,7 @@ class MainActivity : ComponentActivity() {
                     onConnectWebSocket = studioViewModel::connectWebSocket,
                     onDisconnectWebSocket = studioViewModel::disconnectWebSocket,
                     onForceReconnectWs = studioViewModel::forceReconnectWebSocket,
+                    openWsPanelSignal = openWsPanelSignal,
                     onClearWsLogs = studioViewModel::clearWebSocketLogs,
                     onClearStatusMessage = studioViewModel::clearStatusMessage,
                     onOpenCameraEffects = studioViewModel::openCameraEffectsSheet,
@@ -314,6 +321,14 @@ class MainActivity : ComponentActivity() {
                     onKickVoiceSpeaker = studioViewModel::kickVoiceSpeaker
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(ConnectionOverlayPillController.EXTRA_OPEN_WS_PANEL, false)) {
+            openWsPanelSignal++
         }
     }
 
